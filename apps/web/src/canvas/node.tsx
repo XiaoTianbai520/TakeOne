@@ -6,11 +6,11 @@ import { Generation } from "./generation";
 import { VideoEditorCard } from "./videoEditorCard";
 import { InlinePromptComposer } from "./inlinePromptComposer";
 import { isComposedVideo, waitingInputs } from "./connections";
-import { Handle, NodeToolbar, Position, type Node, type NodeProps } from "@xyflow/react";
-import { AudioLines, Box, Clock, Film, Image, NotebookPen, Sparkles, Type, Video } from "lucide-react";
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import { AudioLines, Box, UserRound, Clock, Film, Image, NotebookPen, Sparkles, Type, Video } from "lucide-react";
 import { Button } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { PromptToolbar } from "./promptToolbar";
 import { previewKey } from "../markdown/draft";
 import { stripMarkdownPreview } from "../markdown/outline";
 import { nodeLabels as baseLabels } from "@/nodes/catalog";
@@ -21,7 +21,7 @@ import type { CanvasNode } from "./files";
 export const nodeLabels = { ...baseLabels, subjectNode: "主体" };
 type NodeType = keyof typeof nodeLabels;
 export const kinds = {
-  subjectNode: { icon: Box, output: "subject", inputs: ["image", "audio", "video"] },
+  subjectNode: { icon: UserRound, output: "subject", inputs: ["image", "audio", "video"] },
   textNode: { icon: Type, output: "text", inputs: ["text", "image", "video"] },
   imageGenerationNode: { icon: Image, output: "image", inputs: ["text", "image", "subject"] },
   videoGenerationNode: { icon: Video, output: "video", inputs: ["text", "image", "video", "audio", "subject"] },
@@ -65,7 +65,7 @@ export function Preview({ node }: { node: CanvasNode }) {
     if (typeof result.value === "string") return <>{result.value}</>;
     if (typeof result.value === "object") return <MediaPreview nodeId={node.id} key={result.value.url} file={result.value} name={label(node)} output={output} />;
   }
-  if (typeof data?.prompt === "string" && data.prompt) return <>{data.prompt}</>;
+  if (typeof data?.prompt === "string" && data.prompt) return <span className="line-clamp-6">{data.prompt}</span>;
   const Icon = kind(node)?.icon ?? Box;
   return <Icon className="m-auto" size={28} strokeWidth={1.25} />;
 }
@@ -75,20 +75,21 @@ export type FlowNode = Node<{ node: CanvasNode }>;
 export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
   const { openScript } = useEditor();
   const document = useCanvas(state => state.document);
-  const [modalOpen, setModalOpen] = useState(false);
+  const single = useCanvas(state => state.selected?.size === 1 && state.selected.has(node.id));
   const definition = kind(node);
   const Icon = definition?.icon ?? Box;
   const group = node.type === "canvasGroup";
   const isEditorNode = node.type === "videoEditorNode";
-  const isVideoPromptNode = node.type === "videoNode" || node.type === "videoGenerationNode";
+  const original = node.type === "videoNode" ? "video" : node.type === "imageNode" ? "image" : node.type === "audioNode" ? "audio" : undefined;
   const composed = isComposedVideo(node);
   const waiting = !group && (node.type?.endsWith("GenerationNode") || isEditorNode)
     ? waitingInputs(document, node.id)
     : { waiting: false, missing: [], reason: "" };
   const showWaiting = waiting.waiting && !node.data?.generation;
-  const cardWidth = isEditorNode ? "w-80" : "w-72";
+  const appearance = isEditorNode ? "editor" : definition?.output ?? "other";
 
-  return <article className={group ? "size-full rounded-2xl bg-foreground/5" : `${cardWidth} rounded-2xl bg-surface shadow-lg`}
+  return <article className={group ? "size-full rounded-2xl bg-foreground/5" : "ws-node kind-" + appearance}
+    data-selected={selected || undefined}
     style={{
       border: selected ? "1px solid var(--foreground)" : "1px solid var(--border)",
       borderStyle: showWaiting && !selected ? "dashed" : "solid",
@@ -117,17 +118,15 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
         : isEditorNode ? <VideoEditorCard node={node} />
         : <div
           onDoubleClick={node.type === "textNode" ? () => openScript(node.id) : undefined}
-          className="mx-2 mb-2 flex min-h-32 items-center overflow-hidden rounded-xl bg-background px-3 py-2 text-sm leading-6 whitespace-pre-wrap text-muted">
-          <div className="line-clamp-6 w-full break-all"><Preview node={node} /></div>
+          className="ws-body">
+          <div className="w-full break-all"><Preview node={node} /></div>
         </div>}
-      {node.type === "imageGenerationNode" && <Generation node={node} type="image" onOpenChange={setModalOpen} />}
-      {node.type === "videoGenerationNode" && <Generation node={node} type="video" onOpenChange={setModalOpen} />}
-      {node.type === "audioGenerationNode" && <Generation node={node} type="audio" onOpenChange={setModalOpen} />}
-      {isVideoPromptNode && (
-        <NodeToolbar isVisible={!!selected && !modalOpen} position={Position.Bottom} offset={14} className="nodrag nopan nowheel">
-          <InlinePromptComposer node={node} />
-        </NodeToolbar>
-      )}
+      {node.type === "imageGenerationNode" && <Generation inline={single} node={node} type="image" />}
+      {node.type === "videoGenerationNode" && <Generation inline={single} node={node} type="video" />}
+      {node.type === "audioGenerationNode" && <Generation inline={single} node={node} type="audio" />}
+      {single && original && <PromptToolbar>
+        <InlinePromptComposer node={node} type={original} />
+      </PromptToolbar>}
       {!!definition?.inputs.length && <Handle type="target" aria-label={label(node) + "输入"} id="in" position={Position.Left} />}
       {!!definition?.output && (node.type !== "subjectNode" || completeSubject(node)) && <Handle type="source" aria-label={label(node) + "输出"} id={definition.output} position={Position.Right} />}
     </>}

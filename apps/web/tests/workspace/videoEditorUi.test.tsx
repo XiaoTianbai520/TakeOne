@@ -239,7 +239,7 @@ describe("VideoEditorModal 全屏多轨剪辑器", () => {
 
     // 真实 <video> 使用当前已采用的 5 秒版本
     await waitFor(() => {
-      const video = dialog.querySelector("video") as HTMLVideoElement | null;
+      const video = dialog.querySelector('video[aria-label^="时间轴主预览"]') as HTMLVideoElement | null;
       expect(video).toBeTruthy();
       expect(video?.getAttribute("src")).toBe("blob:mock/assets/v1-5s.mp4");
     });

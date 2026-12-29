@@ -1172,15 +1172,27 @@ public class AssetLibraryService {
     }
 
     public RawContent openRaw(long userId, String rawId, String range) {
+        return openStream(userId, rawId, range, false);
+    }
+
+    /** 无缩略图时仅供网格加载图片或视频首帧，浏览列表不改变最近使用。 */
+    public RawContent openCover(long userId, String rawId, String range) {
+        return openStream(userId, rawId, range, true);
+    }
+
+    private RawContent openStream(long userId, String rawId, String range, boolean cover) {
         // 每次拖动播放都先查实时权限，再解析 Range，未授权者也不能从 416 推断文件大小。
         var row = resolveReadable(userId, rawId).asset();
+        if (cover && !("image".equals(row.mediaType()) || "video".equals(row.mediaType()))) {
+            throw be(400, "封面仅支持图片或视频", "INVALID_MEDIA_TYPE");
+        }
         PersonalSubjectService.Preview part;
         try {
             part = PersonalSubjectService.Preview.open(storage, row.objectKey(), row.sizeBytes(), row.mimeType(), range);
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
         }
-        if (part.stream() != null) {
+        if (!cover && part.stream() != null) {
             try {
                 touchAssetLastUsed(userId, row.id());
             } catch (RuntimeException failure) {

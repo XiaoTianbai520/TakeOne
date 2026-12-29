@@ -593,9 +593,12 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(copied.path("sharedByUserId").asLong()).isEqualTo(bobId);
         assertThat(copied.path("sharedByName").asText()).isEqualTo(bobName);
 
+        // 同 ID 换图后，项目列表必须给成员新的封面版本。
+        assertThat(projectCoverVersion(bob, p1, sourceId)).isOne();
         // #54 原件通过真实公开 HTTP 内容更新接口升到 v2：副本不自动同步
         updateOriginalContent(alice, sourceId, 1L, "更新版-" + m + ".png", bytesD, "image/png",
                 "proj-orig-v2-" + m);
+        assertThat(projectCoverVersion(bob, p1, sourceId)).isEqualTo(2L);
         assertThat(raw(bob, copyId)).isEqualTo(bytesC);
         assertThat(getAsset(bob, copyId).path("version").asLong()).isEqualTo(1L);
 
@@ -750,6 +753,17 @@ class AssetCopyUpdateIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(fetchSameOrigin(alice, "/api/asset-library/assets/" + assetId + "/content")).isEqualTo(bytesV2);
         assertThat(followPresigned(alice, "/api/asset-library/assets/" + assetId + "/thumbnail").status())
                 .isEqualTo(200);
+    }
+
+    private long projectCoverVersion(TestHttp member, long projectId, String assetId) throws Exception {
+        var response = api(member, "GET", "/api/workspaces/projects", null, null);
+        assertOk(response);
+        for (JsonNode card : response.json().path("data")) {
+            if (card.path("id").asLong() != projectId) continue;
+            assertThat(card.at("/cover/id").asText()).isEqualTo(assetId);
+            return card.at("/cover/version").asLong();
+        }
+        throw new AssertionError("项目不在成员的项目列表中");
     }
 
     private void cleanupEligibleObjectsOutsideTransaction(String expectedDeletedKey) {

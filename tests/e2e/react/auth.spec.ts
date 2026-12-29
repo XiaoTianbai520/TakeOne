@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { loginOrBootstrapAdmin } from "../e2eAdmin";
+import { logoutFromAccountMenu } from "./account";
 
 test("已有账号登录失败可重试，刷新恢复会话，退出后无法返回首页", async ({ page }) => {
   const admin = await loginOrBootstrapAdmin(page);
@@ -16,8 +17,7 @@ test("已有账号登录失败可重试，刷新恢复会话，退出后无法�
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/#\/home$/);
   await page.reload();
-  await page.getByRole("button", { name: "退出登录" }).click();
-  await expect(page).toHaveURL(/#\/login$/);
+  await logoutFromAccountMenu(page);
   await page.goto("/#/home");
   await expect(page).toHaveURL(/#\/login/);
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
@@ -55,7 +55,8 @@ test("退出后其他标签页同步清除账号内容", async ({ page }) => {
   const other = await page.context().newPage();
   await other.goto("/#/home");
   await expect(other.getByRole("button", { name: "设置", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "退出登录" }).click();
+  await page.getByRole("button", { name: "收起导航" }).click();
+  await logoutFromAccountMenu(page);
   await expect(other).toHaveURL(/#\/login$/);
   await expect(other.getByRole("heading", { name: "登录工作台" })).toBeVisible();
 });

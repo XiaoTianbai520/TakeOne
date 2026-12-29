@@ -466,6 +466,15 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(twice.path("edges")).isEmpty();
     }
 
+    private JsonNode projectCard(TestHttp actor, long project) throws Exception {
+        var response = actor.request("GET", "/api/workspaces/projects", null);
+        assertThat(response.status()).isEqualTo(200);
+        for (var item : response.data()) {
+            if (item.path("id").asLong() == project) return item;
+        }
+        return null;
+    }
+
     @Test
     void placementRequiresConfirmationAndRetainsIndependentContent() throws Exception {
         long source = createProject(alice, "个人素材");
@@ -473,6 +482,9 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         addMember(alice, target, bobName, "editor");
         byte[] bytes = png(27, 18, Color.GREEN);
         JsonNode upload = privateUpload(alice, source, "夏禾.png", bytes);
+        JsonNode empty = projectCard(alice, source);
+        assertThat(empty.path("canvasCount").asLong(-1)).isZero();
+        assertThat(empty.hasNonNull("cover")).isFalse();
         String id = upload.path("id").asText();
         Map<String, Object> request = Map.of("projectId", target, "path", "new.json", "create", true,
                 "idempotencyKey", marker(), "sources", List.of(Map.of("id", id, "version", 1)));
@@ -496,7 +508,16 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         JsonNode node = canvas.path("nodes").get(0);
         assertThat(node.at("/data/label").asText()).isEqualTo("夏禾");
         String url = node.at("/data/outputs/image/value/url").asText();
+        JsonNode card = projectCard(bob, target);
+        assertThat(card.path("canvasCount").asInt()).isOne();
+        assertThat(card.at("/cover/kind").asText()).isEqualTo("canvas");
+        assertThat("assets/canvas-media/" + card.at("/cover/id").asText()).isEqualTo(url);
+        assertThat(card.toString()).doesNotContain(id, "objectKey");
+        assertThat(projectCard(admin, target)).isNull();
         assertOk(confirmedDelete(alice, id));
+        String coverUrl = path + url + "&expectedFileId=" + card.at("/cover/id").asText() + "&expectedRevision=1";
+        assertBytesEqual(api(bob, "GET", coverUrl, null, null).body(), bytes);
+        assertForbidden(api(admin, "GET", coverUrl, null, null));
         assertBytesEqual(api(bob, "GET", path + url, null, null).body(), bytes);
         assertForbidden(api(admin, "GET", path + url, null, null));
     }
@@ -667,6 +688,10 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         byte[] imageA = png(64, 48, new Color(30, 120, 220));
         JsonNode assetA = upload(alice, "project", p1, "共享主视觉-" + marker() + ".png", "image/png", imageA, "image/png");
         String assetAId = assetA.path("id").asText();
+        JsonNode shared = projectCard(bob, p1);
+        assertThat(shared.at("/cover/kind").asText()).isEqualTo("asset");
+        assertThat(shared.at("/cover/id").asText()).isEqualTo(assetAId);
+        assertThat(projectCard(carol, p1)).isNull();
         assertThat(assetA.path("scope").asText()).isEqualTo("project");
         assertThat(assetA.path("projectId").asLong()).isEqualTo(p1);
         assertThat(assetA.path("mediaType").asText()).isEqualTo("image");

@@ -6,10 +6,10 @@ import { removeAsset } from "./assetActions";
 import { Button } from "@heroui/react";
 import { positionView } from "./layout";
 import { CanvasTools } from "./tools";
-import { Background, ReactFlow, addEdge, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
+import { Background, MiniMap, ReactFlow, addEdge, useKeyPress, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSettings } from "../settings/store";
-import { CanvasArea } from "./manager";
+import { ViewControls } from "./tools";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
 import { kind, label, NodeCard, type FlowNode } from "./node";
@@ -49,18 +49,36 @@ function flowNodes(nodes: CanvasNode[], selected: Set<string>, measure: (node: C
 }
 
 export function CanvasStage({ projectId }: { projectId: number }) {
+  const [hand, setHand] = useState(false);
+  const pan = useKeyPress("Space");
+  const gesture = useRef<symbol | undefined>(undefined);
+  const movedBeyondClick = useRef(false);
+  const [map, setMap] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number }>();
   const editor = useEditor();
   const { edit, store } = editor;
   const locateId = useCanvas(state => state.locateId);
   const ready = useStore(state => !!(locateId && state.nodeLookup.get(locateId)?.measured?.width && state.width && state.height));
+  const stage = useStore(state => state.domNode);
   const width = useStore(state => state.width);
   const height = useStore(state => state.height);
   const flow = useReactFlow();
   const document = useCanvas(state => state.document);
+  const revealId = useCanvas(state => state.revealId);
   const [selected, select] = useState(new Set<string>());
-  useEffect(() => { store.setState({ selected }); }, [selected, store]);
   const [chosen, choose] = useState<string>();
+  // 撤销、工具栏删除和协作刷新均可能移除节点，React Flow 不会为已消失的节点补发取消选择。
+  useLayoutEffect(() => {
+    const live = new Set(document.nodes.map(node => node.id));
+    const current = new Set([...selected].filter(id => live.has(id)));
+    const valid = current.size === selected.size ? selected : current;
+    if (valid !== selected) select(valid);
+    if (store.getState().selected !== valid) store.setState({ selected: valid });
+    if (revealId && !live.has(revealId)) store.setState({ revealId: undefined });
+  }, [selected, store, document.nodes, revealId]);
+  useLayoutEffect(() => {
+    if (chosen && !document.edges.some(edge => edge.id === chosen)) choose(undefined);
+  }, [chosen, document.edges]);
   const [connectError, setConnectError] = useState("");
   const connectStart = useRef<{ nodeId: string; handleId?: string | null; handleType?: string | null } | null>(null);
   useEffect(() => {
@@ -71,6 +89,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   // 与发送时绑定的编辑器共存。切换画布后，旧会话不能控制新视图。
   useLayoutEffect(() => {
     store.setState({ view: {
+      measure: id => flow.getInternalNode(id)?.measured,
       select(ids) { choose(undefined); select(new Set(ids)); },
       fit: ids => positionView(editor, flow, width, height, ids),
       arrange: () => positionView(editor, flow, width, height),
@@ -89,10 +108,29 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     edit(current => disconnect(current, id), true);
     choose(undefined);
   }
+  // 点击面板标题等不可聚焦区域会让焦点退回 body，记录按下时的真实归属。
+  const canvasIntent = useRef(false);
+  useEffect(() => {
+    function rememberTarget(event: Event) {
+      const target = event.target;
+      canvasIntent.current = target instanceof Element && !!stage?.contains(target) &&
+        !target.closest("textarea,input,button,select,[contenteditable],[role=textbox],.nodrag");
+    }
+    window.addEventListener("pointerdown", rememberTarget, true);
+    window.addEventListener("focusin", rememberTarget, true);
+    return () => {
+      window.removeEventListener("pointerdown", rememberTarget, true);
+      window.removeEventListener("focusin", rememberTarget, true);
+    };
+  }, [stage]);
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (event.defaultPrevented || !["Backspace", "Delete"].includes(event.key) || window.document.querySelector('[role="dialog"]')
-        || event.target instanceof Element && event.target.closest("textarea,input,[contenteditable],[role=textbox]")) return;
+      if (event.defaultPrevented || event.isComposing || event.repeat || menu || !["Backspace", "Delete"].includes(event.key)
+        || window.document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      const target = event.target;
+      if (!canvasIntent.current || !(target instanceof Element) || (target !== window.document.body &&
+        (!target.closest(".canvasStage") || target.closest("textarea,input,button,select,[contenteditable],[role=textbox],.nodrag")))) return;
+      if (edge || selected.size) event.preventDefault();
       if (edge) unlink(edge.id);
       else if (selected.size) {
         const ids = document.nodes.filter(n => selected.has(n.id) && n.type !== "canvasGroup");
@@ -102,12 +140,23 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [edge, selected, document.nodes, edit]);
-  const nodes = useMemo(() => flowNodes(document.nodes, selected, node => {
-    // 按下鼠标会先清除旧选择。保留未变节点的尺寸，避免重新测量时隐藏松开鼠标的目标。
-    const current = flow.getInternalNode(node.id);
-    return current?.data.node === node ? current.measured : undefined;
-  }), [document.nodes, selected, flow]);
+  }, [edge, selected, document.nodes, edit, menu]);
+  // 小地图读取受控节点的尺寸。测量值只属于视图，不能序列化进画布文件。
+  const [sizes, setSizes] = useState(new Map<string, { width: number; height: number }>());
+  const nodes = useMemo(() => flowNodes(document.nodes, selected, node => sizes.get(node.id)),
+    [document.nodes, selected, sizes]);
+  useLayoutEffect(() => {
+    if (!revealId || !sizes.has(revealId) || !width || !height) return;
+    const box = flow.getNodesBounds([revealId]);
+    if (!box.width || !box.height) return;
+    store.setState({ revealId: undefined });
+    stage?.focus({ preventScroll: true });
+    const viewport = flow.getViewport();
+    const zoom = Math.min(viewport.zoom, Math.max(0.05, (width - 96) / box.width), Math.max(0.05, (height - 166) / box.height));
+    const x = Math.max(74 - box.x * zoom, Math.min(viewport.x, width - 22 - (box.x + box.width) * zoom));
+    const y = Math.max(102 - box.y * zoom, Math.min(viewport.y, height - 64 - (box.y + box.height) * zoom));
+    if (x !== viewport.x || y !== viewport.y || zoom !== viewport.zoom) void flow.setViewport({ x, y, zoom });
+  }, [revealId, sizes, width, height, flow, store, stage]);
   const [dragging, setDragging] = useState<Set<string>>();
   const highlight = useSettings().general?.canvasEdgeColorMode !== "none" ? dragging ?? selected : undefined;
   const edges = useMemo(() => {
@@ -122,33 +171,91 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   function onNodesChange(changes: NodeChange<FlowNode>[]) {
     const moved = new Map<string, CanvasNode["position"]>();
     const next = new Set(selected);
+    let measured = sizes;
     for (const change of changes) {
+      if (change.type === "dimensions" && change.dimensions) {
+        const old = sizes.get(change.id);
+        if (old?.width !== change.dimensions.width || old.height !== change.dimensions.height) {
+          if (measured === sizes) measured = new Map(sizes);
+          measured.set(change.id, change.dimensions);
+        }
+      }
       if (change.type === "select") {
         if (change.selected) next.add(change.id);
         else next.delete(change.id);
       }
       if (change.type === "position" && change.position) moved.set(change.id, change.position);
     }
+    if (measured !== sizes) setSizes(measured);
     if (changes.some(item => item.type === "select")) select(next);
-    if (moved.size) edit(current => ({ ...current, nodes: current.nodes.map(node => {
-      const position = moved.get(node.id);
-      return position ? { ...node, position } : node;
-    }) }));
+    if (moved.size && gesture.current && !movedBeyondClick.current) {
+      // React Flow 的启动阈值会丢掉第一段位移。保留指针起点，只过滤尚未越过点击容差的位置。
+      movedBeyondClick.current = document.nodes.some(node => {
+        const p = moved.get(node.id);
+        return p && Math.hypot(p.x - node.position.x, p.y - node.position.y) * flow.getZoom() > 6;
+      });
+      if (!movedBeyondClick.current) return;
+    }
+    if (moved.size) edit(current => {
+      let changed = false;
+      const nodes = current.nodes.map(node => {
+        const position = moved.get(node.id);
+        if (!position || position.x === node.position.x && position.y === node.position.y) return node;
+        changed = true;
+        return { ...node, position };
+      });
+      return changed ? { ...current, nodes } : current;
+    }, gesture.current ?? true);
   }
 
-  return <CanvasArea>
-    <ReactFlow className="canvasStage" aria-label="画布" nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+  function connect(connection: { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }) {
+    const check = validateConnection(document, connection);
+    if (!check.valid) {
+      setConnectError(check.reason);
+      return;
+    }
+    setConnectError("");
+    edit(current => {
+      if (current.nodes.some(node => node.id === connection.target && node.type === "subjectNode")) {
+        return connectSubject(current, connection.source, connection.target);
+      }
+      if (current.nodes.some(node => node.id === connection.target && node.type?.endsWith("GenerationNode"))) {
+        return connectReference(current, connection.source, connection.target);
+      }
+      const sourceNode = current.nodes.find(node => node.id === connection.source);
+      const sourceHandle = connection.sourceHandle ?? (sourceNode ? kind(sourceNode)?.output : undefined);
+      const withEdge = {
+        ...current,
+        edges: addEdge({ ...connection, sourceHandle, targetHandle: "in", id: crypto.randomUUID() }, current.edges),
+      };
+      if (current.nodes.some(node => node.id === connection.target && node.type === "videoEditorNode")) {
+        return appendConnectedSourceToEditor(withEdge, connection.target, connection.source);
+      }
+      return withEdge;
+    }, true);
+  }
+
+  const panning = hand || pan;
+  return <>
+    <ReactFlow tabIndex={-1} className="canvasStage" aria-label="画布" nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+      nodesDraggable={!panning} panOnDrag={panning || [1]} selectionOnDrag={!panning} panActivationKeyCode={null}
       zoomOnDoubleClick={false} onMoveStart={() => setMenu(undefined)}
       onEdgeClick={(_, item) => { select(new Set()); choose(item.id); }}
       onNodeClick={() => choose(undefined)}
-      onNodeDragStart={(_, _node, moving) => { choose(undefined); setDragging(new Set(moving.map(item => item.id))); }}
-      onNodeDragStop={() => setDragging(undefined)}
-      onPaneClick={event => { choose(undefined); setMenu(event.detail === 2 ? { x: event.clientX, y: event.clientY } : undefined); }}
+      onNodeDragStart={(_, _node, moving) => { gesture.current = Symbol(); movedBeyondClick.current = false; choose(undefined); setDragging(new Set(moving.map(item => item.id))); }}
+      onNodeDragStop={() => { gesture.current = undefined; setDragging(undefined); }}
+      onSelectionStart={() => choose(undefined)}
+      onPaneClick={() => { choose(undefined); setMenu(undefined); }}
+      onDoubleClick={event => {
+        if (event.target instanceof Element && event.target.classList.contains("react-flow__pane")) {
+          setMenu({ x: event.clientX, y: event.clientY });
+        }
+      }}
       onPaneContextMenu={event => {
         event.preventDefault();
         setMenu({ x: event.clientX, y: event.clientY });
       }}
-      deleteKeyCode={null} nodeDragThreshold={0} selectNodesOnDrag={false} defaultViewport={document.viewport} onNodesChange={onNodesChange}
+      deleteKeyCode={null} nodeDragThreshold={0} nodeClickDistance={6} selectNodesOnDrag={false} defaultViewport={document.viewport} onNodesChange={onNodesChange}
       minZoom={0.05} maxZoom={4}
       onConnectStart={(_, params) => {
         connectStart.current = params.nodeId ? { nodeId: params.nodeId, handleId: params.handleId, handleType: params.handleType } : null;
@@ -165,39 +272,19 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         const attempt = start.handleType === "target"
           ? { source: dropId, target: start.nodeId, sourceHandle: kind(dropNode)?.output, targetHandle: start.handleId ?? "in" }
           : { source: start.nodeId, target: dropId, sourceHandle: start.handleId, targetHandle: "in" };
-        const check = validateConnection(document, attempt);
-        if (!check.valid) setConnectError(check.reason);
-      }}
-      isValidConnection={connection => validateConnection(document, connection).valid}
-      onConnect={connection => {
-        const check = validateConnection(document, connection);
-        if (!check.valid) {
-          setConnectError(check.reason);
+        if (event.target instanceof Element && event.target.closest(".react-flow__handle")) {
+          const check = validateConnection(document, attempt);
+          if (!check.valid) setConnectError(check.reason);
           return;
         }
-        setConnectError("");
-        edit(current => {
-          if (current.nodes.some(node => node.id === connection.target && node.type === "subjectNode")) {
-            return connectSubject(current, connection.source, connection.target);
-          }
-          if (current.nodes.some(node => node.id === connection.target && node.type?.endsWith("GenerationNode"))) {
-            return connectReference(current, connection.source, connection.target);
-          }
-          const sourceNode = current.nodes.find(node => node.id === connection.source);
-          const sourceHandle = connection.sourceHandle ?? (sourceNode ? kind(sourceNode)?.output : undefined);
-          const withEdge = {
-            ...current,
-            edges: addEdge({ ...connection, sourceHandle, targetHandle: "in", id: crypto.randomUUID() }, current.edges),
-          };
-          if (current.nodes.some(node => node.id === connection.target && node.type === "videoEditorNode")) {
-            return appendConnectedSourceToEditor(withEdge, connection.target, connection.source);
-          }
-          return withEdge;
-        }, true);
-      }} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
-      <Background gap={22} size={1} color="color-mix(in srgb, var(--foreground) 18%, transparent)" />
+        connect(attempt);
+      }}
+      isValidConnection={connection => validateConnection(document, connection).valid}
+      onConnect={connect} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
+      {map && <MiniMap style={{ bottom: 62 }} position="bottom-right" ariaLabel="小地图" pannable zoomable nodeColor="var(--muted)" maskColor="color-mix(in srgb, var(--background) 65%, transparent)" />}
+      <Background gap={22} size={1.1} color="var(--dot)" />
     </ReactFlow>
-    <CanvasTools projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
+    <CanvasTools empty={!nodes.length} projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
 
     {connectError && <div className="canvasIsland top-20 left-1/2 -translate-x-1/2 px-3 py-1.5 text-sm" role="alert">
       <span>{connectError}</span>
@@ -206,6 +293,6 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     {edge && <div className="canvasIsland bottom-20 left-1/2 -translate-x-1/2">
       <Button size="sm" variant="ghost" onPress={() => unlink(edge.id)}>断开连线</Button>
     </div>}
-    {!nodes.length && <p className="pointer-events-none absolute top-1/2 left-1/2 -translate-1/2 text-sm text-muted">双击空白处添加节点</p>}
-  </CanvasArea>;
+  <ViewControls hand={panning} setHand={setHand} map={map} toggleMap={() => setMap(value => !value)} />
+  </>;
 }

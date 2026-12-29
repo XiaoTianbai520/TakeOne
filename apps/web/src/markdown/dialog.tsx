@@ -45,6 +45,7 @@ type Props = {
   match?: { line: number; column: number; text: string };
   load?: (signal: AbortSignal) => Promise<Snapshot>;
   loadSource?: (signal: AbortSignal) => Promise<{ source: CanvasTextRef; text: string }>;
+  onDraft?: (draft?: TextDraft) => void;
   onClose: () => void;
 };
 
@@ -54,7 +55,7 @@ export function MarkdownDialog(props: Props) {
   return <FileDialog key={JSON.stringify([props.files.projectId, props.path])} {...props} />;
 }
 
-function FileDialog({ files, path, load, loadSource, onClose, title, ariaLabel, match }: Props) {
+function FileDialog({ files, path, load, loadSource, onDraft, onClose, title, ariaLabel, match }: Props) {
   const [draft, setDraft] = useState<TextDraft>();
   const [full, setFull] = useState(false);
   const [error, setError] = useState("");
@@ -75,6 +76,12 @@ function FileDialog({ files, path, load, loadSource, onClose, title, ariaLabel, 
     return () => controller.abort();
   }, [files, path]);
 
+  useLayoutEffect(() => {
+    if (!draft || !onDraft) return;
+    onDraft(draft);
+    return () => onDraft(undefined);
+  }, [draft, onDraft]);
+
   async function close() {
     if (draft && !await draft.flush()) return;
     void queryClient.invalidateQueries({ queryKey: previewKey(files, path) });
@@ -83,10 +90,10 @@ function FileDialog({ files, path, load, loadSource, onClose, title, ariaLabel, 
 
   return (
     <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => { if (!open) void close(); }}>
-      <Modal.Container placement="center" size={full ? "full" : "lg"}>
+      <Modal.Container className={full ? undefined : "ws-container"} placement="center" size={full ? "full" : "lg"}>
         <Modal.Dialog
           aria-label={ariaLabel ?? "编辑正文"}
-          className={"flex flex-col gap-0 overflow-hidden p-0 " + (full ? "" : "h-[82vh] w-[min(980px,92vw)] max-w-none")}>
+          className={"ws-writing flex flex-col gap-0 overflow-hidden p-0 " + (full ? "" : "ws-writing-window")}>
           {draft ? (
             <Writing
               projectId={files.projectId}

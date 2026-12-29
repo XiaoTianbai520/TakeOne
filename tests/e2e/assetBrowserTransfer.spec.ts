@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./browserTest";
 import { configuredMember } from "./react/account";
 
 test("浏览器直传、重试幂等与预签名音视频分段读取", async ({ page }) => {

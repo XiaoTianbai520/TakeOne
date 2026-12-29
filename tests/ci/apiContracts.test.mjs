@@ -1,11 +1,72 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = file => readFileSync(join(root, file), "utf8");
+
+test("配对契约文档全部存在（#111–#119）", () => {
+  for (const doc of [
+    "docs/api/111-text.md",
+    "docs/api/113-approval.md",
+    "docs/api/115-storyboard.md",
+    "docs/api/117-timeline.md",
+    "docs/api/119-export.md",
+  ]) {
+    assert.ok(existsSync(join(root, doc)), `缺少配对契约文档: ${doc}`);
+  }
+});
+
+test("#115/#116 契约：media preview 与 media tasks 的 canvasInput 均携带 fileId", () => {
+  const refInput = read("apps/web/src/canvas/referenceInput.ts");
+  assert.match(refInput, /canvasInput\s*:\s*\{[^}]*\bfileId\b/s, "referenceInput.ts 必须在 canvasInput 中传入 fileId");
+
+  const genTask = read("apps/web/src/canvas/generationTask.ts");
+  assert.match(genTask, /canvasInput\s*=[^;]*\bfileId\b/s, "generationTask.ts 必须在 canvasInput 中传入 fileId");
+});
+
+test("#111/#119 契约：assistant/delivery.tsx 支持 writeCanvasText 与 canvasVideo 交付定位", () => {
+  const delivery = read("apps/web/src/assistant/delivery.tsx");
+  assert.match(delivery, /["']writeCanvasText["']/, "delivery.tsx 必须处理 writeCanvasText 正文交付");
+  assert.match(delivery, /["']canvasVideo["']/, "delivery.tsx 必须解析 canvasVideo 导出交付");
+});
+
+test("#113/#114 契约：对话审批模式遵循 required/autonomous 与统一停止接口，不含旧 /api/agent/tasks", () => {
+  const runtime = read("apps/web/src/assistant/runtime.ts");
+  assert.match(runtime, /\/api\/agent\/approval-mode/, "runtime.ts 必须调用 PATCH /api/agent/approval-mode");
+  assert.match(runtime, /\/api\/agent\/stop/, "runtime.ts 必须调用 POST /api/agent/stop");
+  assert.doesNotMatch(runtime, /\/api\/agent\/tasks/, "ADR 0013 禁止保留旧 /api/agent/tasks 调用");
+});
+
+test("#117/#118 契约：剪辑器选材传入 editorId，bgm 不可关联镜头且采用画布媒体时清理旧 assetId", () => {
+  const placement = read("apps/web/src/library/placement.tsx");
+  assert.match(placement, /\beditorId\b/, "placement.tsx 必须支持向 /api/asset-library/placements/prepare 传入 editorId");
+
+  const draft = read("apps/web/src/canvas/videoEditorDraft.ts");
+  assert.match(draft, /kind\s*===\s*["']bgm["']/, "videoEditorDraft.ts 必须阻止 bgm 轨关联镜头");
+  assert.match(draft, /adoptedAssetId\s*:\s*_/, "adoptSourceVersion 切换为画布持有输出时须清理旧 adoptedAssetId");
+});
+
+test("#119/#120 契约：导出成片使用 Idempotency-Key 且不在客户端伪造 origin=composed 节点，历史支持 origin 筛选", () => {
+  const exportMod = read("apps/web/src/canvas/videoEditorExport.ts");
+  assert.match(exportMod, /Idempotency-Key/, "videoEditorExport.ts 必须传递 Idempotency-Key 请求头");
+  assert.match(exportMod, /\/api\/compositions/, "videoEditorExport.ts 必须提交至 /api/compositions");
+  assert.doesNotMatch(
+    exportMod,
+    /origin\s*:\s*["']composed["']/,
+    "videoEditorExport.ts 不得在客户端伪造 origin='composed' 视频节点",
+  );
+
+  const libraryDialog = read("apps/web/src/library/dialog.tsx");
+  assert.match(libraryDialog, /\borigin\b/, "library/dialog.tsx 必须支持生成历史 origin 来源筛选");
+});
+
+test("#111/#112 契约：画布复制文本节点须剥离 originalPath 避免 409 冲突", () => {
+  const actions = read("apps/web/src/canvas/assetActions.tsx");
+  assert.match(actions, /delete\s+data\.originalPath/, "assetActions.tsx 复制文本节点时必须剥离 originalPath");
+});
 
 const contract122 = "docs/api/122-four-nodes.md";
 const samples = group => JSON.parse(read(`docs/api/122/${group}.json`));

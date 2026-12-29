@@ -1,7 +1,8 @@
-import { Button, Input, Label, Switch } from "@heroui/react";
+import { Button, Input } from "@heroui/react";
 import { useState, type FormEvent } from "react";
 import { LogoutButton } from "../logout";
 import { errorText, refreshSession, request, useUser } from "../session";
+import { PreferenceRow } from "./preferenceRow";
 import { saveSettings, useSettings } from "./store";
 
 export function Profile() {
@@ -42,16 +43,18 @@ export function Profile() {
     }
   }
 
-  return <div className="grid gap-5 text-sm">
-    <div className="flex items-center justify-between">
-      <p>{user.username} · {user.role === "admin" ? "系统管理员" : "普通成员"} · {new Date(user.createdAt).toLocaleDateString("zh-CN")} 加入</p>
-      <LogoutButton />
+  return <div className="grid gap-3 text-sm">
+    <div className="settings-card grid gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <p className="wrap-anywhere">{user.username} · {user.role === "admin" ? "系统管理员" : "普通成员"} · {new Date(user.createdAt).toLocaleDateString("zh-CN")} 加入</p>
+        <LogoutButton />
+      </div>
+      <form className="flex items-end gap-3" onSubmit={save}>
+        <label className="flex-1">昵称<Input fullWidth name="nickname" defaultValue={user.nickname} required maxLength={32} autoComplete="nickname" /></label>
+        <Button type="submit" isDisabled={pending}>保存资料</Button>
+      </form>
     </div>
-    <form className="flex items-end gap-3" onSubmit={save}>
-      <label className="flex-1">昵称<Input fullWidth name="nickname" defaultValue={user.nickname} required maxLength={32} autoComplete="nickname" /></label>
-      <Button type="submit" isDisabled={pending}>保存资料</Button>
-    </form>
-    <form className="grid grid-cols-2 gap-4 border-t border-border pt-5" onSubmit={save}>
+    <form className="settings-card grid grid-cols-2 gap-4" onSubmit={save}>
       <label className="col-span-2">当前密码<Input fullWidth name="oldPassword" type="password" required autoComplete="current-password" /></label>
       <label>新密码<Input fullWidth name="newPassword" type="password" required placeholder="8–72 个字符" autoComplete="new-password" /></label>
       <label>确认新密码<Input fullWidth name="confirm" type="password" required autoComplete="new-password" /></label>
@@ -74,13 +77,8 @@ export function Preferences() {
     }
   }
   return <div className="grid gap-2">
-    <Switch isSelected={general?.canvasEdgeColorMode !== "none"} onChange={enabled => void toggle(enabled)}>
-      <Switch.Content className="w-full justify-between">
-        <Label>高亮直接连线</Label>
-        <Switch.Control><Switch.Thumb /></Switch.Control>
-      </Switch.Content>
-    </Switch>
-    <p className="text-sm text-muted">在画布上选中或拖动节点时，突出与它直接相连的线条。</p>
+    <PreferenceRow label="高亮直接连线" description="选中或拖动画布节点时，仅用高对比实线突出与该节点直接相连的边"
+      selected={general?.canvasEdgeColorMode !== "none"} onChange={enabled => void toggle(enabled)} />
     {error && <p role="alert" className="text-danger">{error}</p>}
   </div>;
 }

@@ -3,8 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import apiMart from "@toonflow/providers/media/apiMart";
 import compshare from "@toonflow/providers/media/compshare";
 import metaso from "@toonflow/providers/media/metaso";
-import { Clapperboard, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, Image, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { mediaModelsKey, type MediaMode, type ModelDefinition } from "../mediaModels";
@@ -51,7 +51,9 @@ function modeLabel(mode: MediaMode, type: ModelDefinition["type"]) {
   }[mode];
 }
 
-function AddProvider({ installed, onAdded }: { installed: Provider[]; onAdded: (id: string) => Promise<void> }) {
+function AddProvider({ installed, onAdded, onCancel }: {
+  installed: Provider[]; onAdded: (id: string) => Promise<void>; onCancel: () => void;
+}) {
   const [source, setSource] = useState<string | null>(null);
   const [preview, setPreview] = useState<Provider>();
   const [pending, setPending] = useState(false);
@@ -84,7 +86,7 @@ function AddProvider({ installed, onAdded }: { installed: Provider[]; onAdded: (
           setPreview(undefined);
           void check(value);
         }}>{template.label}</Button>)}
-      <Button size="sm" variant="outline" isDisabled={pending}
+      <Button size="sm" variant="outline" autoFocus={installed.length > 0} isDisabled={pending}
         onPress={() => { setSource(""); setPreview(undefined); setError(""); }}>声明式 JSON</Button>
     </div>
     {source !== null && <TextArea rows={7} className="w-full font-mono text-xs" aria-label="供应商模板"
@@ -95,11 +97,14 @@ function AddProvider({ installed, onAdded }: { installed: Provider[]; onAdded: (
     <div className="flex gap-2">
       {source !== null && <Button variant="secondary" isDisabled={pending || !source.trim()} onPress={() => void check(source)}>校验模板</Button>}
       {preview && source && <Button isDisabled={pending} onPress={() => void check(source, true)}>添加供应商</Button>}
+      {!!installed.length && <Button size="sm" variant="ghost" isDisabled={pending} onPress={onCancel}>取消</Button>}
     </div>
   </div>;
 }
 
-function ProviderEditor({ provider, refresh }: { provider: Provider; refresh: (id?: string) => Promise<void> }) {
+function ProviderEditor({ provider, expanded, refresh }: {
+  provider: Provider; expanded: boolean; refresh: () => Promise<void>;
+}) {
   const owner = useUser().id;
   const settings = useSettings();
   const connection = providersOf(settings)[provider.id];
@@ -115,6 +120,12 @@ function ProviderEditor({ provider, refresh }: { provider: Provider; refresh: (i
       labels: provider.models.map(model => model.label),
     },
   });
+
+  // 收起时卸载输入框，保留当前分类内的表单草稿和进行中的保存结果。
+  if (!expanded) {
+    if (error) return <p role="alert" className="px-4 pb-3 text-danger">{error}</p>;
+    return status ? <span role="status" className="sr-only">{provider.label} · {status}</span> : null;
+  }
 
   async function run(action: () => Promise<void>) {
     setError("");
@@ -157,7 +168,7 @@ function ProviderEditor({ provider, refresh }: { provider: Provider; refresh: (i
       throw new Error("模型名称已保存，连接设置未保存。" + errorText(reason));
     }
     reset({ fields, labels: models.map(model => model.label) });
-    await refresh(provider.id);
+    await refresh();
     setStatus("已保存");
   }));
 
@@ -169,7 +180,7 @@ function ProviderEditor({ provider, refresh }: { provider: Provider; refresh: (i
       reset({ fields: getValues("fields"), labels: restored.models.map(model => model.label) });
     }
     confirm(undefined);
-    await refresh(action === "delete" ? undefined : provider.id);
+    await refresh();
   }
 
   async function balance() {
@@ -233,9 +244,16 @@ function ProviderEditor({ provider, refresh }: { provider: Provider; refresh: (i
   </form>;
 }
 
+const mediaTypes = { image: "图片", video: "视频", audio: "音频" };
+
 function MediaSettings() {
   const { id } = useUser();
-  const [selection, select] = useState<string>();
+  const [selection, select] = useState<{ id: string; added?: boolean } | "add" | "cancelled">();
+  const [opened, setOpened] = useState<string[]>([]);
+  const activeSummary = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (typeof selection === "object" && selection.added) activeSummary.current?.focus();
+  }, [selection]);
   const query = useQuery({
     queryKey: ["mediaProviders", id],
     queryFn: ({ signal }) => request<Provider[]>({ url: providerApi + "list", signal }),
@@ -244,25 +262,44 @@ function MediaSettings() {
   if (query.isPending) return <p role="status">正在加载供应商…</p>;
   if (query.isError) return <p role="alert">{errorText(query.error)} <Button onPress={() => void query.refetch()}>重试</Button></p>;
   const providers = query.data;
-  const selected = selection === undefined ? providers[0] : providers.find(item => item.id === selection);
-  async function refresh(next?: string) {
+  const adding = !providers.length || selection === "add";
+  async function refresh() {
     await Promise.all([query.refetch(), queryClient.invalidateQueries({ queryKey: mediaModelsKey(id) }),
       queryClient.invalidateQueries({ queryKey: ["settings", id] })]);
-    select(next);
   }
-  return <div className="grid grid-cols-[154px_minmax(0,1fr)] gap-6">
-    <nav aria-label="媒体供应商" className="grid min-w-0 content-start gap-2">
-      {providers.map(provider => <Button key={provider.id} fullWidth className="justify-start"
-        variant={provider === selected ? "secondary" : "ghost"} onPress={() => select(provider.id)}>
-        <span className="truncate">{provider.label}</span>
-      </Button>)}
-      <Button variant="outline" onPress={() => select("")}><Plus size={15} />添加</Button>
-    </nav>
-    {selected ? <ProviderEditor provider={selected} key={selected.id} refresh={refresh} />
-      : <AddProvider installed={providers} onAdded={refresh} />}
+  function expand(id: string, added = false) {
+    setOpened(ids => ids.includes(id) ? ids : [...ids, id]);
+    select({ id, added });
+  }
+  async function added(id: string) {
+    await refresh();
+    expand(id, true);
+  }
+  return <div className="settings-models">
+    {providers.map(provider => {
+      const expanded = typeof selection === "object" && selection.id === provider.id;
+      const kinds = [...new Set(provider.models.map(model => mediaTypes[model.type]))].join("、");
+      return <article className="settings-card settings-media" key={provider.id}>
+        <Button className="settings-summary" variant="ghost" aria-expanded={expanded} ref={expanded ? activeSummary : undefined}
+          isDisabled={adding} aria-label={"配置 " + provider.label} onPress={() => expanded ? select(undefined) : expand(provider.id)}>
+          <span className="grid min-w-0 gap-1">
+            <strong>{provider.label}{kinds && " · " + kinds + "生成"}</strong>
+            <span className="settings-caption">{provider.models.length} 个模型 · {provider.loadError ? "加载失败" :
+              provider.enabled ? "已启用" : "已停用"}{provider.supportsBalance && " · 支持余额查询"}</span>
+          </span>
+          <ChevronDown size={16} />
+        </Button>
+        {opened.includes(provider.id) && <ProviderEditor provider={provider} expanded={expanded} refresh={refresh} />}
+      </article>;
+    })}
+    {adding ? <div className="settings-card">
+      <AddProvider installed={providers} onAdded={added} onCancel={() => select("cancelled")} />
+    </div> : <Button className="settings-add" autoFocus={selection === "cancelled"} onPress={() => select("add")}>
+      <Plus size={15} />添加供应商
+    </Button>}
   </div>;
 }
 
 export const mediaSections: SettingsSection[] = [
-  { id: "media", label: "媒体模型", icon: Clapperboard, component: MediaSettings },
+  { id: "media", label: "媒体模型", icon: Image, component: MediaSettings },
 ];

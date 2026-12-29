@@ -112,11 +112,14 @@ pipeline {
 
     post {
         always {
-            archiveArtifacts(
-                artifacts: 'output/**,apps/server/target/surefire-reports/**',
-                allowEmptyArchive: true,
-                fingerprint: false
-            )
+            script {
+                if (env.RELEASE_SHA && fileExists('deploy/ci/reports.sh')) {
+                    def reports = sh(returnStdout: true, script: "bash deploy/ci/reports.sh ${currentBuild.startTimeInMillis}").trim()
+                    if (reports) {
+                        archiveArtifacts(artifacts: reports, followSymlinks: false, fingerprint: false)
+                    }
+                }
+            }
         }
         success {
             echo "TakeOne ${env.RELEASE_SHA} 已通过发布闸门并完成宿主部署：http://192.168.1.102"

@@ -1,6 +1,7 @@
 package com.toonflow.server.controller.asset;
 
 import com.toonflow.server.common.ApiResponse;
+import com.toonflow.server.service.asset.PersonalLibraryMoves;
 import com.toonflow.server.service.asset.PersonalMediaService;
 import com.toonflow.server.service.asset.PersonalMediaService.Item;
 import com.toonflow.server.service.asset.PersonalMediaService.Page;
@@ -22,7 +23,10 @@ public class PersonalMediaController {
     private final UserIdentity identity;
     private final PersonalMediaService media;
 
-    public PersonalMediaController(UserIdentity identity, PersonalMediaService media) {
+    private final PersonalLibraryMoves moves;
+
+    public PersonalMediaController(UserIdentity identity, PersonalMediaService media, PersonalLibraryMoves moves) {
+        this.moves = moves;
         this.identity = identity;
         this.media = media;
     }
@@ -30,13 +34,20 @@ public class PersonalMediaController {
     @GetMapping
     public ApiResponse<Page> list(HttpServletRequest request, @RequestParam(required = false) String folderId,
             @RequestParam(required = false) String mediaType, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "36") int size) {
-        return ApiResponse.success(media.list(identity.resolve(request), folderId, mediaType, page, size));
+            @RequestParam(defaultValue = "36") int size,
+            @RequestParam(required = false) String q) {
+        return ApiResponse.success(media.list(identity.resolve(request), folderId, mediaType, page, size, q));
     }
 
     @GetMapping("/{id}")
     public ApiResponse<PersonalMediaService.Detail> detail(HttpServletRequest request, @PathVariable String id) {
         return ApiResponse.success(media.detail(identity.resolve(request), id));
+    }
+
+    @PostMapping("/move")
+    public ApiResponse<Void> move(HttpServletRequest request, @RequestBody PersonalLibraryMoves.Move body) {
+        moves.move(identity.resolve(request), body);
+        return ApiResponse.success(null);
     }
 
     @PostMapping("/from-reference")

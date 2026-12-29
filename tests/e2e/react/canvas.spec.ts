@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 import { saveNodeText, unboundTextNodes } from "./canvasFixture";
 
@@ -39,7 +39,6 @@ test("全屏画布打开现行分镜，移动后重开保留编组、连线与�
   const textPath = "assets/story/content.md";
   const url = "assets/scene/result.png";
   const path = "第一集/开场.json";
-  await files.put(textPath, "夜班列车进站");
   await files.put(url, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
   const scene = {
     toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
@@ -47,15 +46,20 @@ test("全屏画布打开现行分镜，移动后重开保留编组、连线与�
       { id: "group", type: "canvasGroup", position: { x: 100, y: 100 }, style: { width: "400px", height: "360px" }, data: { label: "序章" } },
       { id: "story", type: "textNode", parentNode: "group", position: { x: 40, y: 60 }, data: { label: "开场", textPath } },
       { id: "scene", type: "imageGenerationNode", position: { x: 600, y: 160 }, data: {
-        label: "车站", model: '["local","studio"]', prompt: "夜景", outputs: { image: { dataType: "IMAGE", value: { url, mimeType: "image/png" } } },
+        label: "车站", model: '["local","studio"]', prompt: "夜景",
+      } },
+      // 文件上传的图片作为参考，只有真实生成任务才可写入生成节点的产物。
+      { id: "source", type: "imageNode", position: { x: 600, y: 460 }, data: {
+        label: "车站参考", outputs: { image: { dataType: "IMAGE", value: { url, mimeType: "image/png" } } },
       } },
     ],
     edges: [{ id: "ref", source: "story", sourceHandle: "text", target: "scene", targetHandle: "in" }],
   };
-  await files.put(path, JSON.stringify(scene));
+  const canvas = await files.put(path, JSON.stringify({ ...scene, nodes: unboundTextNodes(scene.nodes) }));
+  await saveNodeText(page, canvas, "story", "夜班列车进站");
   await files.open();
   await expect(page.getByText("夜班列车进站")).toBeVisible();
-  await expect.poll(() => page.getByRole("img", {name: "车站"}).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
+  await expect.poll(() => page.getByRole("img", {name: "车站参考"}).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
   await expect(page.getByLabel("开场 → 车站")).toBeVisible();
   await drag(page, 180, 180, 30, 45);
   await expect(page.getByText("已保存", {exact:true})).toBeVisible();
@@ -69,6 +73,113 @@ test("全屏画布打开现行分镜，移动后重开保留编组、连线与�
   expect(box?.y).toBeCloseTo(205, 0);
 });
 
+test("选择工具框选、整组移动一次撤销，菜单键盘不影响画布", async ({ page }) => {
+  const files = await project(page, "canvas_gestures");
+  const path = "手势.json";
+  const nodes = [
+    { id: "a", type: "imageGenerationNode", position: { x: 180, y: 150 }, data: { label: "甲" } },
+    { id: "b", type: "videoEditorNode", position: { x: 650, y: 150 }, data: { label: "乙" } },
+  ];
+  await files.put(path, JSON.stringify({ toonflowCanvas: true, nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } }));
+  await files.open();
+  const first = page.getByRole("group", { name: "甲", exact: true });
+  const second = page.getByRole("group", { name: "乙", exact: true });
+  await expect(second).toBeVisible();
+  await button(page, "小地图").click();
+  await expect(page.getByRole("img", { name: "小地图" }).locator("rect")).toHaveCount(2);
+  await drag(page, 112, 94, 1020, 428);
+  await expect(first.locator("[data-selected]")).toBeVisible();
+  await expect(second.locator("[data-selected]")).toBeVisible();
+  await drag(page, 740, 230, 60, 32);
+  await expect.poll(async () => (await first.boundingBox())?.x).toBe(240);
+  await expect.poll(async () => (await second.boundingBox())?.x).toBe(710);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await first.boundingBox())?.x).toBe(180);
+  await expect.poll(async () => (await second.boundingBox())?.x).toBe(650);
+  await page.mouse.click(1270, 540, { button: "right" });
+  await expect(page.getByRole("menu", { name: "添加节点" })).toBeVisible();
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Escape");
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+});
+
+test("全屏画布管理标题隔离删除，撤销和标题删除后能重新单选提及", async ({ page }) => {
+  const files = await project(page, "canvas_focus_cleanup");
+  const nodes = [
+    { id: "a", type: "imageGenerationNode", position: { x: 180, y: 150 }, data: { label: "甲" } },
+    { id: "b", type: "textNode", position: { x: 740, y: 180 }, data: { label: "乙" } },
+  ];
+  await files.put("选择.json", JSON.stringify({ toonflowCanvas: true, nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } }));
+  await files.open();
+  const first = page.getByRole("heading", { name: "甲", exact: true });
+  const second = page.getByRole("heading", { name: "乙", exact: true });
+  const prompt = page.getByRole("textbox", { name: "图片提示词", exact: true });
+  await first.click();
+  await expect(prompt).toBeVisible();
+  await button(page, "画布管理").click();
+  await page.getByRole("heading", { name: "画布管理", exact: true }).click();
+  await page.keyboard.press("Delete");
+  await button(page, "关闭画布管理").click();
+  await expect(first).toBeVisible();
+  await button(page, "添加文本节点").click();
+  await expect(page.getByRole("heading", { name: "文本", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await first.click();
+  await expect(prompt).toBeVisible();
+  await second.hover();
+  await button(page, "复制 乙").click();
+  await expect(page.getByRole("heading", { name: "乙 1", exact: true })).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await first.click();
+  await expect(prompt).toBeVisible();
+  await prompt.fill("开场");
+  await prompt.press("End");
+  await prompt.pressSequentially("@");
+  await expect(button(page, "行内提及 乙")).toBeVisible();
+  await prompt.press("Home");
+  await prompt.press("Enter");
+  await expect(prompt).toHaveValue("\n开场@");
+  await expect(page.getByLabel("乙 → 甲")).toHaveCount(0);
+  await second.click();
+  await button(page, "删除 乙").click();
+  await first.click();
+  await expect(prompt).toBeVisible();
+});
+
+test("全屏画布选中容差、主体连线、键盘提及和边缘悬浮栏", async ({ page }) => {
+  const files = await project(page, "canvas_node_targets");
+  const path = "输入.json";
+  const nodes = [
+    { id: "a", type: "imageGenerationNode", position: { x: 180, y: 150 }, data: { label: "甲" } },
+    { id: "b", type: "videoGenerationNode", position: { x: 780, y: 165 }, data: { label: "乙" } },
+    { id: "c", type: "textNode", position: { x: 950, y: 580 }, data: { label: "丙" } },
+    { id: "d", type: "audioGenerationNode", position: { x: 180, y: 735 }, data: { label: "丁" } },
+  ];
+  await files.put(path, JSON.stringify({ toonflowCanvas: true, nodes, edges: [], viewport: { x: 0, y: 0, zoom: 1 } }));
+  await files.open();
+  const first = page.getByRole("group", { name: "甲", exact: true });
+  await expect(first).toBeVisible();
+  await drag(page, 265, 220, 4, 4);
+  await expect(page.getByRole("textbox", { name: "图片提示词" })).toBeVisible();
+  expect((await first.boundingBox())!.x).toBe(180);
+  const from = (await page.getByLabel("甲输出", { exact: true }).boundingBox())!;
+  await drag(page, from.x + 6, from.y + 6, 920 - from.x, 220 - from.y);
+  await expect(page.getByLabel("甲 → 乙")).toBeVisible();
+  await page.mouse.click(870, 204);
+  const prompt = page.getByRole("textbox", { name: "视频提示词", exact: true });
+  await prompt.press("End");
+  await prompt.pressSequentially("@");
+  await expect(button(page, "行内提及 丙")).toBeVisible();
+  await prompt.press("ArrowDown");
+  await prompt.press("Enter");
+  await expect(page.getByLabel("丙 → 乙")).toBeVisible();
+  await page.mouse.click(253, 778);
+  await expect(page.getByRole("textbox", { name: "音频提示词", exact: true })).toBeVisible();
+  await button(page, "编辑音频生成").click();
+  await expect(page.getByRole("dialog", { name: "音频生成", exact: true })).toBeVisible();
+});
+
 test("全屏画布深浅主题下菜单、画布边界、平移和缩放可达", async ({ page }) => {
   test.setTimeout(90000);
   const files = await project(page, "canvas_layout_73");
@@ -79,7 +190,9 @@ test("全屏画布深浅主题下菜单、画布边界、平移和缩放可达",
   const node = page.getByRole("group", {name:"文本", exact:true});
   await expect(node).toBeVisible();
   const start = (await node.boundingBox())!;
+  await page.keyboard.down("Space");
   await drag(page, 300, 300, 50, 80);
+  await page.keyboard.up("Space");
   await expect.poll(async () => (await node.boundingBox())!.x).toBeGreaterThan(start.x + 40);
   await expect.poll(async () => (await node.boundingBox())!.y).toBeGreaterThan(start.y + 70);
   for (const theme of ["dark", "light"]) {
@@ -89,7 +202,7 @@ test("全屏画布深浅主题下菜单、画布边界、平移和缩放可达",
       await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
       await page.keyboard.press("Escape");
     }
-    await expect(stage).toHaveCSS("background-color", theme === "light" ? "rgb(247, 247, 247)" : "rgb(13, 13, 13)");
+    await expect(stage).toHaveCSS("background-color", theme === "light" ? "rgb(246, 246, 246)" : "rgb(13, 13, 13)");
     await expect(button(page, "编辑正文")).toHaveCSS("color", await node.getByRole("heading").evaluate(el => getComputedStyle(el).color));
     const brightness = await button(page, "添加文本节点").evaluate(el => {
       const ctx = document.createElement("canvas").getContext("2d")!;
@@ -199,7 +312,7 @@ async function groupedCanvas(page: Page, account: string) {
   const scene = {
     toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
     nodes: [group("g", "序幕", 100), text("a", "开场", "g", 32), text("b", "列车", "g", 400),
-      group("h", "终章", 1800), text("c", "街道", "h", 32), text("d", "散场", "h", 400)],
+      group("h", "终章", 3800), text("c", "街道", "h", 32), text("d", "散场", "h", 400)],
     edges: [link("a", "b"), link("b", "c"), link("c", "d")],
   };
   const nodes = unboundTextNodes(scene.nodes);
@@ -252,14 +365,14 @@ test("画布管理按编组和引用定位已有节点，不增加副本", async
     }
     for (const width of [1280, 1600, 2560]) {
       await page.setViewportSize({width, height:720});
-      await expect.poll(async () => (await page.getByLabel("画布", {exact:true}).boundingBox())!.width).toBe(width - 400 - 16 - (await panel.boundingBox())!.width);
+      await expect.poll(async () => (await page.getByLabel("画布", {exact:true}).boundingBox())!.width).toBe(width - (await page.getByRole("complementary", { name: "AI 对话" }).boundingBox())!.width - (await panel.boundingBox())!.width);
       await button(page, "定位 散场").click();
       const card = node("散场");
       await expect.poll(async () => (await card.boundingBox())!.x).toBeGreaterThan((await button(page, "添加主体节点").boundingBox())!.x + 48);
       await expect.poll(async () => {
         const box = (await card.boundingBox())!;
         return box.x + box.width;
-      }).toBeLessThan(width - 400);
+      }).toBeLessThan((await page.getByRole("complementary", { name: "AI 对话" }).boundingBox())!.x);
       await page.screenshot({path: ".tmp/react/manager-" + theme + "-" + width + ".png", animations:"disabled"});
     }
   }
@@ -280,8 +393,8 @@ test("画布管理深浅主题只高亮选中或拖动节点的直接连线，�
       await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
       await button(page, "关闭设置").click();
     }
-    const muted = dark ? "rgb(170, 170, 170)" : "rgb(98, 98, 98)";
-    const active = dark ? "rgb(250, 250, 250)" : "rgb(20, 20, 20)";
+    const muted = dark ? "rgb(158, 158, 158)" : "rgb(102, 102, 102)";
+    const active = dark ? "rgb(244, 244, 244)" : "rgb(20, 20, 20)";
     await title("列车").click();
     await expect(lines[0]).toHaveCSS("stroke", active);
     await expect(lines[1]).toHaveCSS("stroke", active);
@@ -304,11 +417,11 @@ test("画布管理深浅主题只高亮选中或拖动节点的直接连线，�
   await page.getByText("高亮直接连线", {exact:true}).click();
   await expect(page.getByRole("switch", {name:"高亮直接连线"})).not.toBeChecked();
   await button(page, "关闭设置").click();
-  for (const line of lines) await expect(line).toHaveCSS("stroke", "rgb(98, 98, 98)");
+  for (const line of lines) await expect(line).toHaveCSS("stroke", "rgb(102, 102, 102)");
   await expect(page.getByText("已保存", {exact:true})).toBeVisible();
   await page.reload();
   await title("列车").click();
-  for (const line of lines) await expect(line).toHaveCSS("stroke", "rgb(98, 98, 98)");
+  for (const line of lines) await expect(line).toHaveCSS("stroke", "rgb(102, 102, 102)");
   expect((await read()).edges).toEqual(scene.edges);
 });
 

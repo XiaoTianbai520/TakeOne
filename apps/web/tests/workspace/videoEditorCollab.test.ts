@@ -388,6 +388,79 @@ describe("助手时间轴协作：整批一次撤销与 409 版本冲突保留�
     expect(afterUndo.videoClips[0].trimEndSec).toBe(3);
   });
 
+  it.each(["成功", "暂时失败", "持续失败", "冲突"])("助手写入%s时人工移动必须实际保存或保持离开保护", async outcome => {
+    const { files } = makeFiles();
+    const original = multiEditorDoc();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let stored = original;
+    const versions: string[] = [];
+    files.writeJsonSnapshot = async (_path, data, revision) => {
+      versions.push(String(revision));
+      if (versions.length === 1) {
+        started.resolve();
+        await release.promise;
+        if (outcome === "冲突") throw Error("409 FILE_VERSION_CONFLICT");
+        if (outcome !== "成功") throw Error("503");
+      }
+      if (outcome === "持续失败") throw Error("503");
+      stored = data as CanvasDocument;
+      return String(Number(revision) + 1);
+    };
+    const editor = createEditor(files, "ep1.json", { document: original, revision: "1", fileId: "file-canvas-1" });
+    const writing = editor.commitUndoable(doc => ({
+      ...doc, nodes: doc.nodes.map(n => n.id === "ed-1" ? { ...n, data: { ...n.data, label: "助手修改" } } : n),
+    }));
+    await started.promise;
+    editor.edit(doc => ({
+      ...doc, nodes: doc.nodes.map(n => n.id === "ed-1" ? { ...n, position: { x: 80, y: 90 } } : n),
+    }), Symbol());
+    const leaving = editor.flush();
+    release.resolve();
+    expect((await writing).ok).toBe(outcome === "成功");
+    const saved = outcome === "成功" || outcome === "暂时失败";
+    expect(await leaving).toBe(saved);
+    const state = editor.store.getState();
+    expect(state.document.nodes.find(n => n.id === "ed-1")?.position.x).toBe(80);
+    expect(state.status).toBe(saved ? "saved" : outcome === "冲突" ? "conflict" : "error");
+    expect(versions).toEqual(outcome === "冲突" ? ["1"] : ["1", outcome === "成功" ? "2" : "1"]);
+    if (saved) {
+      expect(stored).toEqual(state.document);
+      expect(stored.nodes.find(n => n.id === "ed-1")?.data?.label).toBe(outcome === "成功" ? "助手修改" : "剪辑器 1");
+    }
+  });
+
+  it.each(["检查版本时修改", "写入时修改", "写入时删除"])("同一剪辑器人工%s，助手不能回报已应用", async phase => {
+    const { files } = makeFiles();
+    const editor = createEditor(files, "ep1.json", { document: multiEditorDoc(), revision: "1", fileId: "file-canvas-1" });
+    function manualEdit() {
+      editor.edit(doc => {
+        if (phase === "写入时删除") return removeAsset(doc, "ed-1");
+        const draft = readEditorDraft(doc.nodes.find(n => n.id === "ed-1")!);
+        return writeEditorDraft(doc, "ed-1", { ...draft, subtitles: draft.subtitles.map(s => ({ ...s, text: "人工字幕" })) });
+      }, true);
+    }
+    const stat = files.stat;
+    files.stat = async (...args) => {
+      if (phase === "检查版本时修改") manualEdit();
+      return stat(...args);
+    };
+    const write = files.writeJsonSnapshot;
+    files.writeJsonSnapshot = async (...args) => {
+      const result = await write(...args);
+      if (phase !== "检查版本时修改" && args[2] === "1") manualEdit();
+      return result;
+    };
+    await expect(scriptCall(editor, {
+      name: "updateVideoEditorDraft",
+      args: { editorId: "ed-1", expectedRevision: "1", subtitleUpdates: [{ id: "sub-1", text: "助手字幕" }] },
+    }, new AbortController().signal)).rejects.toThrow(/冲突/);
+    expect(editor.store.getState().status).toBe("saved");
+    const current = editor.store.getState().document.nodes.find(n => n.id === "ed-1");
+    if (phase === "写入时删除") expect(current).toBeUndefined();
+    else expect(readEditorDraft(current!).subtitles[0].text).toBe("人工字幕");
+  });
+
   it("助手写入遇到非 409 保存错误时干净回滚，不残留未落库草稿也不污染撤销栈", async () => {
     const { files } = makeFiles("1", { failWriteError: "500 Internal Server Error" });
     const editor = createEditor(files, "ep1.json", {

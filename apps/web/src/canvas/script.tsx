@@ -62,6 +62,7 @@ export function ScriptDialog() {
         path={path}
         title={node ? label(node) : "正文"}
         ariaLabel="编辑正文"
+        onDraft={textDraft => editor.store.setState({ textDraft })}
         loadSource={signal => openBody(editor, id, path, signal)}
         onClose={() => editor.store.setState({ scriptId: undefined, scriptFileId: undefined })}
       />

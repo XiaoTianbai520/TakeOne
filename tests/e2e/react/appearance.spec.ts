@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../browserTest";
 import { configuredMember } from "./account";
 
 for (const [width, height] of [[1280, 720], [1600, 960], [2560, 1440]]) {
@@ -22,10 +22,15 @@ for (const [width, height] of [[1280, 720], [1600, 960], [2560, 1440]]) {
     await expect(dialog).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: ".tmp/react/dark-" + width + ".png", animations: "disabled" });
     await expect(dialog.getByText("系统管理")).toHaveCount(0);
+    const categories = dialog.getByRole("navigation", { name: "设置分类" }).getByRole("button");
+    await expect(categories).toHaveText(["外观", "界面偏好", "个性化", "个人账号", "文本模型", "媒体模型", "ComfyUI", "个人记忆", "技能", "使用帮助"]);
     await dialog.getByRole("button", { name: "使用帮助" }).click();
     await expect(dialog.getByRole("heading", { level: 1, name: "TakeOne 使用手册" })).toBeVisible();
     await expect(dialog.getByRole("heading", { name: /从首页完成第一件作品/ })).toBeVisible();
-    await dialog.getByRole("button", { name: "外观" }).click();
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeFocused();
+    await settings.click();
+    await expect(dialog.getByRole("button", { name: "外观" })).toHaveAttribute("aria-current", "page");
     const body = page.locator("body");
     await expect(body).toHaveCSS("background-color", "rgb(13, 13, 13)");
     await expect(dialog.getByRole("radio", { name: "深色" })).toBeChecked();
@@ -38,6 +43,7 @@ for (const [width, height] of [[1280, 720], [1600, 960], [2560, 1440]]) {
     await expect(body).toHaveCSS("color-scheme", "dark");
     await page.emulateMedia({ colorScheme: "light" });
     await expect(body).toHaveCSS("color-scheme", "light");
+    await expect(dialog.getByRole("radio", { name: "跟随系统" })).toBeChecked();
     await dialog.getByText("减少动态效果", { exact: true }).click();
     await expect(dialog.getByRole("switch")).toBeChecked();
     await page.keyboard.press("Escape");

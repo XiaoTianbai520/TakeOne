@@ -7,6 +7,7 @@ import { useCanvas, useEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
 import { disconnect, rewriteReferences } from "./mentions";
 import { subjectCopyName, subjectEdges, subjectNameError, subjectOf } from "./subject";
+import { adjacentPosition } from "./attachMedia";
 import { label } from "./node";
 
 export function assetNames(nodes: CanvasNode[], except?: string) {
@@ -77,13 +78,13 @@ export function AssetActions({ node }: { node: CanvasNode }) {
         if (!current.nodes.some(item => item.id === node.id)) return current;
         const subject = subjectOf(node);
         data.label = subject ? subjectCopyName(assetNames(current.nodes), title) : nextAssetName(current.nodes, title);
-        const position = { x: node.position.x + 48, y: node.position.y + 48 };
-        const duplicate = { ...node, id, position, data };
+        const duplicate = { ...node, id, ...adjacentPosition(current.nodes, node, editor.store.getState().view?.measure), data };
         const inputs = subject ? subjectEdges(id, subject, []) : current.edges.filter(edge => edge.target === node.id)
           .map(edge => ({ ...edge, id: crypto.randomUUID(), target: id }));
         const edges = [...current.edges, ...inputs];
         return { ...current, nodes: [...current.nodes, duplicate], edges };
       }, true);
+      editor.reveal(id);
     } catch (error) {
       report(errorText(error));
     } finally {
@@ -132,8 +133,8 @@ export function UndoAction() {
     if (!until && !redoUntil) return;
     function onKey(e: KeyboardEvent) {
       if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)
-        || document.querySelector('[role="dialog"]')
-        || e.target instanceof Element && e.target.closest("input,textarea,[contenteditable]")) return;
+        || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')
+        || e.target instanceof Element && e.target.closest("input,textarea,[contenteditable],#agentPanel,#canvasManager")) return;
       const lower = e.key.toLowerCase();
       if (!e.shiftKey && lower === "z" && until) {
         e.preventDefault();

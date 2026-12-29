@@ -1,20 +1,19 @@
-import { Button, Checkbox, ListBox, Modal, Select } from "@heroui/react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { Input, Button, Checkbox, ListBox, Modal, Select } from "@heroui/react";
+import { useLibraryMedia } from "./queries";
 import { AudioLines, Images, Video } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { useProjects, type Project } from "../projects";
-import { errorText, request, useUser } from "../session";
-import { FolderPicker, PersonalButton, savedUrl } from "./personal";
+import { errorText, useUser } from "../session";
+import { FolderPicker, PersonalButton } from "./personal";
 import { MediaDetail } from "./detail";
 import {
   formatDurationClock,
-  generationUrl,
   isComposedHistoryItem,
   itemName,
   permissionErrorText,
   type MediaItem,
 } from "./history";
-import { assetUrl, mediaNames, uploadsKey, uploadsUrl } from "./upload";
+import { mediaCoverUrl, mediaNames } from "./upload";
 import { UploadButton } from "./uploadButton";
 import { CloseLibrary, PlacementButton } from "./placement";
 import { SubjectGrid, SubjectFilter, useSubjects } from "./subjects";
@@ -23,7 +22,6 @@ import "./library.css";
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
 
 type LibraryProps = { projectId?: number; usage?: { canvasFileId: string; subjectId: string } };
-type MediaPage = { items: MediaItem[]; total: number; page: number; size: number };
 
 type LibraryTab = "生成历史" | "我保存的" | "我上传的";
 type HistoryOriginFilter = "" | "generated" | "composed";
@@ -36,6 +34,7 @@ type PersistedBrowserState = {
   category: string;
   selected: MediaItem[];
   scrollTop: number;
+  query: string;
 };
 
 type BrowserStateStore = MutableRefObject<Partial<Record<LibraryTab, PersistedBrowserState>>>;
@@ -46,7 +45,7 @@ export function LibraryModal({
   projectId,
   initialTab,
 }: LibraryProps & { open: boolean; onOpenChange: (open: boolean) => void; initialTab?: LibraryTab }) {
-  const [tab, setTab] = useState<LibraryTab>(initialTab ?? "我上传的");
+  const [tab, setTab] = useState<LibraryTab>(initialTab ?? "生成历史");
   const persistedRef = useRef<Partial<Record<LibraryTab, PersistedBrowserState>>>({});
   useEffect(() => {
     if (open && initialTab !== undefined) setTab(initialTab);
@@ -54,10 +53,10 @@ export function LibraryModal({
   return (
     <CloseLibrary value={() => onOpenChange(false)}>
       <Modal.Backdrop isOpen={open} onOpenChange={onOpenChange} variant="opaque">
-        <Modal.Container placement="center">
-          <Modal.Dialog aria-label="素材库" className="libraryDialog">
+        <Modal.Container className="ws-container" placement="center">
+          <Modal.Dialog aria-label="素材库" className="libraryDialog ws-library">
             <Modal.CloseTrigger aria-label="关闭素材库" />
-            <header className="flex items-center gap-8 border-b border-border px-7 py-5">
+            <header className="ws-library-head">
               <Modal.Heading className="text-lg font-semibold">素材库</Modal.Heading>
               <nav aria-label="素材来源" className="flex items-center gap-2">
                 {(["生成历史", "我保存的", "我上传的"] as const).map(label => (
@@ -84,13 +83,13 @@ export function LibraryModal({
   );
 }
 
-export function LibraryButton({ compact, projectId }: LibraryProps & { compact?: boolean }) {
+export function LibraryButton({ compact, projectId, ref }: LibraryProps & { ref?: React.Ref<HTMLButtonElement>; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button
         variant="ghost"
-        aria-label="素材库"
+        aria-label="素材库" ref={ref}
         onPress={() => setOpen(true)}
         isIconOnly={compact}
         fullWidth={!compact}
@@ -153,13 +152,14 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
   const user = useUser();
   const persisted = tabKey ? persistedStore?.current[tabKey] : undefined;
   const [scope, setScope] = useState(persisted?.scope ?? (projectId ? "here" : "all"));
+  const [query, setQuery] = useState(persisted?.query ?? "");
   const [folder, setFolder] = useState(persisted?.folder ?? "all");
   const [mediaType, setMediaType] = useState(persisted?.mediaType ?? "");
   const [origin, setOrigin] = useState<HistoryOriginFilter>(persisted?.origin ?? "");
   const onlySubjects = mediaType === "subject";
   const [category, classify] = useState(persisted?.category ?? "all");
   const showSubjects = !!saved && (!mediaType || onlySubjects);
-  const subjects = useSubjects(folder, onlySubjects ? category : "all", showSubjects);
+  const subjects = useSubjects(folder, onlySubjects ? category : "all", showSubjects, query.trim() || undefined);
   const [selected, select] = useState<MediaItem[]>(persisted?.selected ?? []);
   const [savedCount, setSavedCount] = useState(0);
   const [detail, inspect] = useState<string>();
@@ -175,9 +175,9 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
       origin,
       category,
       selected,
-      scrollTop: scrollTopRef.current,
+      query, scrollTop: scrollTopRef.current,
     };
-  }, [tabKey, persistedStore, scope, folder, mediaType, origin, category, selected]);
+  }, [tabKey, persistedStore, scope, folder, mediaType, origin, category, query, selected]);
 
   useLayoutEffect(() => {
     if (scrollRef.current && scrollTopRef.current > 0) {
@@ -186,32 +186,8 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
   }, []);
 
   const source = scope === "all" ? undefined : scope === "here" ? projectId : Number(scope);
-  const history = useInfiniteQuery({
-    enabled: !onlySubjects,
-    queryKey: [
-      ...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey),
-      user.id,
-      membership,
-      source,
-      mediaType,
-      generated ? origin : "",
-      usage,
-    ],
-    gcTime: 0,
-    initialPageParam: 0,
-    queryFn: ({ signal, pageParam }) => request<MediaPage>({
-      url: saved ? savedUrl : generated ? generationUrl : uploadsUrl, signal,
-      params: {
-        ...usage,
-        projectId: source,
-        folderId: saved ? folder : undefined,
-        mediaType: mediaType || undefined,
-        origin: generated && origin ? origin : undefined,
-        page: pageParam,
-        size: 36,
-      },
-    }),
-    getNextPageParam: last => (last.page + 1) * last.size < last.total ? last.page + 1 : undefined,
+  const history = useLibraryMedia({
+    userId: user.id, saved, generated, membership, source, folder, mediaType, origin, usage, q: query.trim() || undefined,
   });
   const records = onlySubjects ? [] : history.data?.pages.flatMap(p => p.items) ?? [];
   const subjectTotal = showSubjects ? subjects.data?.pages[0]?.total ?? 0 : 0;
@@ -226,7 +202,7 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
   ];
 
   return <>
-    <div className="flex flex-wrap items-center gap-2 px-7 py-4">
+    <div className="ws-filters">
       {usage ? null : saved ? <FolderPicker filter value={folder} onChange={setFolder} /> : <Select aria-label="来源项目" value={scope} onChange={key => setScope(String(key))}>
         <Select.Trigger className="w-48"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
         <Select.Popover>
@@ -256,12 +232,13 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
         </div>
       )}
       {onlySubjects && <SubjectFilter value={category} change={classify} />}
-      <span className="mr-auto text-sm text-muted">{subjectTotal + (onlySubjects ? 0 : history.data?.pages[0]?.total ?? 0)} 份</span>
+      {!usage && <Input type="search" aria-label="搜索素材" placeholder="搜索名称" value={query} onChange={event => setQuery(event.target.value)} />}
+      <span className="text-xs text-muted">{subjectTotal + (onlySubjects ? 0 : history.data?.pages[0]?.total ?? 0)} 份</span>
       {!saved && !generated && <UploadButton projects={projects} projectId={source} userId={user.id} onFinish={() => setMediaType("")} />}
     </div>
     <section
       ref={scrollRef}
-      key={scope + mediaType + origin + folder}
+      key={JSON.stringify([scope, mediaType, origin, folder, query.trim()])}
       aria-label={title}
       onScroll={event => {
         scrollTopRef.current = event.currentTarget.scrollTop;
@@ -278,13 +255,13 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
       </div>}
       {!onlySubjects && history.isPending && <p className="mt-20 text-center text-sm text-muted" role="status">正在读取{title}…</p>}
       {history.isSuccess && !records.length && (!showSubjects || (subjects.isSuccess && !subjectTotal)) && <div className="grid h-full place-content-center justify-items-center gap-3">
-        <Images size={32} className="text-muted" /><p>还没有{title}</p>
+        <Images size={32} className="text-muted" /><p>{query.trim() ? "没有匹配的素材" : "还没有" + title}</p>
         <p className="text-sm text-muted">{saved ? "从生成历史或上传记录保存作品，或在画布上保存完整主体，之后即可跨项目使用" : generated ? "项目成员和助手成功生成的图片、视频和音频会显示在这里"
           : projects.length ? "上传的图片、视频和音频仅你可见" : "创建项目后即可上传媒体"}</p>
       </div>}
       {Array.from(groups, ([day, items]) => <section key={day} className="mb-6">
         <h3 className="mb-3 text-sm font-medium">{day}</h3>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(156px,1fr))] gap-4">
+        <div className="ws-tiles">
           {items.map(item => <MediaCard key={item.id} item={item} inspect={() => inspect(item.id)}
             selected={selected.some(s => s.id === item.id)}
             toggle={checked => {
@@ -305,7 +282,7 @@ function Browser({ projectId, projects, membership, generated, saved, usage, tab
       }} />}
       {!!selected.length && <PlacementButton sources={selected} />}
     </footer>
-    {detail && <MediaDetail saved={saved} generated={generated} id={detail} close={() => inspect(undefined)}
+    {detail && <MediaDetail canvas saved={saved} generated={generated} id={detail} close={() => inspect(undefined)}
       onEdited={() => select(items => items.filter(i => i.id !== detail))} />}
   </>;
 }
@@ -314,20 +291,18 @@ function MediaCard({ item, inspect, selected, toggle }: {
   item: MediaItem; inspect: () => void; selected: boolean; toggle: (checked: boolean) => void;
 }) {
   const name = itemName(item);
-  const url = assetUrl(item.id);
+  const url = mediaCoverUrl(item);
   const composed = "origin" in item && isComposedHistoryItem(item);
   const durationBadge = item.mediaType === "video" ? formatDurationClock(item.durationMs) : "";
   return <article className="relative min-w-0">
     <Button variant="ghost" aria-label={"查看 " + name} onPress={inspect}
       className="block h-auto min-w-0 whitespace-normal p-0 w-full cursor-pointer rounded-xl text-left outline-offset-2 hover:opacity-85">
-      <span className={"relative grid aspect-[4/3] place-items-center overflow-hidden rounded-xl bg-default " +
+      <span className={"relative grid aspect-[1.72] place-items-center overflow-hidden rounded-xl bg-default " +
         (selected ? "ring-2 ring-foreground" : "ring-1 ring-border/60")}>
         {item.mediaType === "audio" ? <AudioLines size={36} />
-          : item.hasThumbnail
-            ? <img loading="lazy" src={url + "/thumbnail"} alt="" className="size-full min-h-0 object-cover" />
-            : item.mediaType === "video"
-              ? <video src={url + "/raw"} preload="metadata" muted className="size-full min-h-0 object-cover" />
-              : <img loading="lazy" src={url + "/raw"} alt="" className="size-full min-h-0 object-cover" />}
+          : item.mediaType === "video" && !item.hasThumbnail
+            ? <video src={url} preload="metadata" muted className="size-full min-h-0 object-cover" />
+            : <img loading="lazy" src={url} alt="" className="size-full min-h-0 object-cover" />}
         {(composed || item.mediaType === "video") && (
           <span className="absolute top-2 right-2 flex items-center gap-1">
             {composed && (

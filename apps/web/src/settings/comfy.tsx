@@ -129,8 +129,8 @@ function Instances() {
     </div>
     {error}
     {list.isPending ? <p role="status">正在读取实例…</p> : list.error ? <p role="alert">{errorText(list.error)}</p> :
-      list.data.length === 0 ? <p className="text-sm text-muted">暂无可用实例。可以添加个人实例，或联系管理员申请授权。</p> :
-      list.data.map(item => <article key={item.id} aria-label={item.name} className="grid gap-2 border-t border-border pt-4">
+      list.data.length === 0 ? <p className="settings-card text-sm text-muted">暂无可用实例。可以添加个人实例，或联系管理员申请授权。</p> :
+      list.data.map(item => <article key={item.id} aria-label={item.name} className="settings-card grid gap-2">
         <div className="flex justify-between gap-3">
           <h3 className="font-semibold wrap-anywhere">{item.name}</h3>
           <span className="shrink-0 text-sm">{item.enabled ? getComfyUiStatusMeta(item.lastCheckStatus).label : "已停用"}</span>

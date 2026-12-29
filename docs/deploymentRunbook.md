@@ -95,12 +95,13 @@ TOONFLOW_DB_PASSWORD=<与数据库角色一致的密码>
 同一提交在 CI 工具镜像与 Jenkins 中执行：
 
 ```bash
-bun run verify:all   # verify:all = verify + test:integration + test:e2e:built
+bun run verify:all   # verify:all = verify + test:ui-smoke + test:integration + test:e2e:built
 ```
 
 - `verify`：门禁测试、`check:architecture`、Web 机械约束/旧品牌词检查、前端类型检查、Web 单元测试、Maven 后端编译与快速测试（排除 integration 组）、前端生产构建 `build/web`。
+- `test:ui-smoke` 使用 Playwright Chromium 和模拟接口，在 1280、1600、2560 像素宽度下检查生产构建的深浅主题布局与交互。截图保存在工作区 `.tmp/ui-smoke/`，不随 Jenkins 测试报告归档。
 - `test:integration`：经独立角色在远程 `TakeOne` 的临时 Schema 上验证登录、权限、项目与迁移；不碰 `public` 真实数据。
-- `test:e2e:built`：编译 `tests/e2e` 后运行 `BrowserIT`，用真实 Java 后端、生产前端产物与 Playwright Chromium 验证；结果在 `output/` 与 `apps/server/target/surefire-reports/`，Jenkins 每次构建归档。
+- `test:e2e:built` 编译 `tests/e2e` 后运行 `BrowserIT`，用真实 Java 后端、生产前端产物与 Playwright Chromium 验证。Jenkins 仅归档本次构建生成的 `output/playwright/` 脱敏报告和 `apps/server/target/surefire-reports/` 测试结果，详见[排障说明](agents/verification.md)。
 - E2E 服务只监听随机本机端口，`BrowserIT` 为它追加 `--toonflow.media.allow-private-network=true`，让含占位公网 URL 的测试模板不依赖运行环境的 DNS/代理解析；全部 Java 集成测试与生产 `deploy/compose.yaml` 均不启用该覆盖。
 - 前端构建输出由 `apps/web/vite.config.ts` 固定到仓库根 `build/web`。
 

@@ -82,7 +82,7 @@ public class PersonalMediaService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Page list(long user, String folderId, String type, int page, int size) {
+    public Page list(long user, String folderId, String type, int page, int size, String q) {
         if (page < 0 || size < 1 || size > 100) throw be(400, "无效的分页范围", "INVALID_PAGINATION");
         var params = new MapSqlParameterSource("user", user);
         String where = PERSONAL;
@@ -98,6 +98,7 @@ public class PersonalMediaService {
             where += " AND a.media_type = :type";
             params.addValue("type", type);
         }
+        where += AssetLibraryCodec.filterName(params, "a.display_name", q);
         Long total = jdbc.queryForObject("SELECT count(*) " + where, params, Long.class);
         params.addValue("size", size).addValue("offset", (long) page * size);
         List<Item> items = jdbc.query(FIELDS + where + " ORDER BY a.created_at DESC, a.id DESC LIMIT :size OFFSET :offset",

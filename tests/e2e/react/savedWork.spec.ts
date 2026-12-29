@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 import { dressScene, recordingProvider } from "./modelInput";
 import { uploadFixture } from "./placement";
@@ -18,11 +18,11 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     const doc = await scene.read();
     Object.assign(doc.nodes.at(-1).data, { model: JSON.stringify(["atelier", "color"]), ratio: "4:3", n: 1 });
     await scene.write(doc);
-    const { revision } = (await (await page.request.get("/api/workspaces/files/read", {
+    const { fileId, revision } = (await (await page.request.get("/api/workspaces/files/read", {
       params: { projectId, path, snapshot: true },
     })).json()).data;
     const input = { projectId, mediaType: "image", providerId: "atelier", modelId: "color", ratio: "4:3", n: 1,
-      canvasInput: { path, revision, nodeId: "shot" } };
+      canvasInput: { path, fileId, revision, nodeId: "shot" } };
     const preview = await page.request.post("/api/ai/media/preview", { data: input });
     await expect(preview).toBeOK();
     await expect(await page.request.post("/api/ai/media/tasks", {
@@ -41,7 +41,7 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     await button("生成历史").click();
     await member.getByRole("region", { name: "生成历史" }).getByRole("button", { name: /^查看 / }).click();
     await button("保存到素材库").click();
-    await member.getByLabel("素材名称").fill("回眸");
+    await member.getByLabel("素材名称", { exact: true }).fill("回眸");
     await button("确认保存").click();
     await expect(member.getByText("已存入「我保存的」")).toBeVisible();
     expect((await read(saved)).total).toBe(1);

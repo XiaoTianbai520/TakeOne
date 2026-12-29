@@ -1,6 +1,7 @@
+import { waitForCompletedTask } from "../mediaTask";
 import { chooseOption } from "./selection";
 import { createServer, type ServerResponse } from "node:http";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -33,11 +34,8 @@ test("批量生成 16、17、100 张均保留全部候选与历史", async ({ pa
       const idempotencyKey = crypto.randomUUID();
       const data = { projectId, idempotencyKey, mediaType: "image", providerId: "batch", modelId: "series", prompt: "海岸", n };
       await expect(await page.request.post("/api/ai/media/tasks", { data })).toBeOK();
-      await expect.poll(async () => {
-        const response = await page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
-        const task = (await response.json()).data;
-        return [task.status, task.resultFiles?.length];
-      }, { timeout: 60000 }).toEqual(["completed", n]);
+      const task = await waitForCompletedTask(page.request, { projectId, idempotencyKey }, 60000);
+      expect(task.resultFiles).toHaveLength(n);
       const history = await page.request.get("/api/asset-library/generation-history", { params: { projectId } });
       expect((await history.json()).data.total).toBe(n);
     }

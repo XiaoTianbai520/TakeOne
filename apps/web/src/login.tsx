@@ -14,9 +14,9 @@ export function Login() {
   const canRegister = bootstrap.data && (!bootstrap.data.hasUsers || bootstrap.data.allowRegistration);
   const signingUp = !!canRegister && register;
 
-  return <main className="grid min-h-screen place-items-center py-6">
-    <div className="grid w-[360px] gap-4">
-      <div className="grid justify-items-center gap-4">
+  return <main className="entry-screen">
+    <div className="entry-panel">
+      <div className="entry-heading">
         <Brand />
         <h1 className="text-2xl font-semibold">{signingUp ? "创建账号" : "登录工作台"}</h1>
         {signingUp && !bootstrap.data?.hasUsers && <p className="text-sm text-muted">首个账号将成为系统管理员。</p>}

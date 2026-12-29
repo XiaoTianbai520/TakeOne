@@ -88,7 +88,7 @@ public class GenerationHistoryService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page list(long userId, Long projectId, String mediaType, int page, int size,
-            String canvasFileId, String subjectId, String origin) {
+            String canvasFileId, String subjectId, String origin, String q) {
         if (page < 0 || size < 1 || size > 100) {
             throw be(400, "页码从 0 开始，每页 1 至 100 条", "INVALID_PAGINATION");
         }
@@ -123,6 +123,7 @@ public class GenerationHistoryService {
                     """;
             params.addValue("file", canvasFileId).addValue("subject", subjectId);
         }
+        where += AssetLibraryCodec.filterName(params, "a.display_name", q);
         Long total = jdbc.queryForObject("SELECT count(*) " + where, params, Long.class);
         params.addValue("size", size).addValue("offset", (long) page * size);
         var items = jdbc.query(SELECT + where + " ORDER BY a.generated_at DESC, a.id DESC LIMIT :size OFFSET :offset",

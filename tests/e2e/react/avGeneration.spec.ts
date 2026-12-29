@@ -1,7 +1,7 @@
 import { chooseOption, expectChoiceCount, selection } from "./selection";
 import { readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 
 async function project(page: Page, user: string, port: number) {

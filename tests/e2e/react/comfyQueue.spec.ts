@@ -1,6 +1,6 @@
 import { chooseOption } from "./selection";
 import { createServer } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { loginOrBootstrapAdmin } from "../e2eAdmin";
 import { dressScene } from "./modelInput";
 

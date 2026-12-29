@@ -140,6 +140,7 @@ export function useAttachments(
             isIconOnly
             size="sm"
             variant="ghost"
+            className="attachment-trigger"
             aria-label="添加附件"
             isDisabled={disabled}
             onPress={() => input.current?.click()}>
@@ -156,7 +157,8 @@ export function useAttachments(
             {items.map(item => (
               <div
                 key={item.key}
-                className="flex max-w-full items-center gap-1.5 rounded-xl border border-border bg-default px-2 py-1">
+                className="attachment-chip flex max-w-full items-center gap-1.5 rounded-xl border border-border bg-default px-2 py-1">
+                {item.kind === "media" && <Paperclip size={12} className="attachment-media-icon hidden shrink-0" />}
                 {item.kind === "privateMarkdownFile" && <Lock size={12} className="shrink-0 text-muted" />}
                 {item.kind === "canvasText" && <FileText size={12} className="shrink-0 text-muted" />}
                 <span className="truncate" title={item.name}>{item.name}</span>
@@ -188,6 +190,7 @@ export function useAttachments(
                   variant="ghost"
                   isIconOnly
                   isDisabled={disabled}
+                  className="attachment-remove"
                   aria-label={"移除附件 " + item.name}
                   onPress={() => updateRef.current(itemsRef.current.filter(entry => entry.key !== item.key))}>
                   <X size={13} />

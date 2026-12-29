@@ -115,4 +115,13 @@
             </plugin>
         </plugins>
     </build>
+    <!-- 开发服务长期运行，隔离其类路径，避免测试阶段的 clean 移除运行中的类。 -->
+    <profiles>
+        <profile>
+            <id>takeone-dev</id>
+            <build>
+                <directory>${project.basedir}/../../.tmp/dev-stack/target</directory>
+            </build>
+        </profile>
+    </profiles>
 </project>

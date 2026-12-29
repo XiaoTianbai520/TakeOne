@@ -1,15 +1,21 @@
 import { Button, Modal } from "@heroui/react";
 import { Upload as UploadIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Project } from "../projects";
 import { errorText, queryClient, type AuthUser } from "../session";
 import { uploadExternalMedia } from "./upload";
 
 type Transfer = { file: File; key: string; projectId: number };
 
-export function UploadButton({ projectId, projects, userId, onFinish }: {
+export function UploadButton({ projectId, projects, userId, onFinish, label = "上传媒体" }: {
+  label?: string;
   projectId?: number; projects: Project[]; userId: number; onFinish: () => void;
 }) {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const input = useRef<HTMLInputElement>(null);
   const target = useRef<number>(undefined);
   const [choose, setChoose] = useState(false);
@@ -37,7 +43,7 @@ export function UploadButton({ projectId, projects, userId, onFinish }: {
       }
     }
     setProgress("");
-    if (done) onFinish();
+    if (mounted.current && done === jobs.length) onFinish();
   }
 
   return <>
@@ -53,7 +59,7 @@ export function UploadButton({ projectId, projects, userId, onFinish }: {
       <Button size="sm" variant="ghost" onPress={() => setFailed(undefined)}>取消</Button>
     </>}
     {!failed && <Button isDisabled={!!progress || !projects.length} onPress={() => projectId ? pick(projectId) : setChoose(true)}>
-      <UploadIcon size={16} />{progress || "上传媒体"}
+      <UploadIcon size={16} />{progress || label}
     </Button>}
     {choose && <Modal.Backdrop isOpen variant="opaque" onOpenChange={setChoose}>
       <Modal.Container placement="center">

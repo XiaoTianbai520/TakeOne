@@ -14,6 +14,11 @@ export type Project = {
   lastOpenedAt: string | null;
 };
 
+export type ListedProject = Project & {
+  canvasCount: number;
+  cover: { kind: "asset" | "canvas"; id: string; version: number; hasThumbnail: boolean } | null;
+};
+
 export const roleNames = { owner: "所有者", manager: "项目管理员", editor: "编辑者" };
 export const projectsUrl = "/api/workspaces/projects";
 export const workspacePath = (projectId: number) => "/workspace?projectId=" + requireProjectId(projectId);
@@ -22,7 +27,7 @@ export function useProjects() {
   const user = useUser();
   return useQuery({
     queryKey: ["projects", user.id],
-    queryFn: ({ signal }) => request<Project[]>({ url: projectsUrl, signal }),
+    queryFn: ({ signal }) => request<ListedProject[]>({ url: projectsUrl, signal }),
     refetchInterval: 5000,
     gcTime: 0,
   });

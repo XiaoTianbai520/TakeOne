@@ -1,0 +1,29 @@
+.entry-screen {
+  min-height:100dvh;display:grid;place-items:center;
+  padding:24px 32px;
+  --entry-bg:#0d0d0d;--entry-ink:#f4f4f4;--entry-surface:#1a1a1a;--entry-line:#303030;
+  --field-background:var(--entry-bg);--field-border:var(--entry-line);
+  --border:var(--entry-line);
+  color:var(--entry-ink);background:var(--entry-bg);
+  font:14px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+}
+:root[data-theme=light] .entry-screen {
+  --entry-bg:#f6f6f6;--entry-ink:#141414;--entry-surface:white;--entry-line:#e2e2e2;
+}
+.entry-panel {
+  display:grid;gap:22px;padding:30px 34px;width:428px;
+  border:1px solid var(--entry-line);border-radius:20px;background:var(--entry-surface);
+  box-shadow:0 12px 40px #0001;
+}
+.entry-screen .entry-panel :is(button,input) {border-radius:10px;font-size:14px}
+.entry-panel label {font-size:13px}
+.entry-panel button[type=submit] {font-weight:600}
+.entry-panel h1 {font-size:23px;font-weight:600;letter-spacing:-0.02em}
+.entry-heading {display:grid;gap:22px}
+.entry-heading > div,.entry-setup header > div {font-size:16px;font-weight:600}
+.entry-heading img,.entry-setup header img {width:32px;height:32px}
+.entry-setup {width:726px;gap:18px;padding:24px 30px}
+.entry-setup > form > fieldset {padding:0;border:0;border-radius:0}
+.entry-setup form fieldset > div:first-child {flex-wrap:wrap}
+.entry-setup form label {display:grid;gap:4px}
+.entry-setup form input {height:36px}

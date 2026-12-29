@@ -30,12 +30,12 @@ export async function createCanvas(files: ProjectFiles, path: string) {
   await files.writeJson(path, { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
 }
 
-export async function firstCanvas(files: ProjectFiles, signal: AbortSignal) {
+export async function firstCanvas(files: ProjectFiles, signal: AbortSignal, initialPath = "画布1.json") {
   const paths = await listCanvases(files, signal);
   if (paths.length) return paths;
   for (let i = 1; ; i++) {
     signal.throwIfAborted();
-    const path = "画布" + i + ".json";
+    const path = i === 1 ? initialPath : "画布" + i + ".json";
     try {
       await createCanvas(files, path);
       return [path];

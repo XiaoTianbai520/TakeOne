@@ -9,13 +9,16 @@ export default defineConfig({
   workers: 1,
   timeout: 45000,
   expect: { timeout: 10000 },
-  outputDir: "../../output/playwright",
-  reporter: "list",
+  // 原始失败截图与 error-context 仅供本地排障，不能进入 Jenkins 的 output/** 归档。
+  outputDir: "../../.tmp/playwright-local",
+  preserveOutput: "failures-only",
+  reporter: [["./browserProgress.ts", { outputDir: "output/playwright" }]],
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     viewport: { width: 1600, height: 960 },
     channel: !existsSync(chromium.executablePath()) && process.platform === "win32" ? "msedge" : "chromium",
     screenshot: "only-on-failure",
+    trace: "off",
     actionTimeout: 10000,
   },
 });

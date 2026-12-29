@@ -1,6 +1,5 @@
 package com.toonflow.server.service.workspace;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.entity.SysUser;
@@ -14,7 +13,6 @@ import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +35,7 @@ public class ProjectAccessService {
     private static final Pattern USERNAME = Pattern.compile("^[a-zA-Z0-9_-]{3,32}$");
     private static final int NAME_MAX_CODEPOINTS = 56;
 
+    private final ProjectCardRepository cards;
     private final WorkspaceProjectMapper projectMapper;
     private final WorkspaceProjectMemberMapper memberMapper;
     private final SysUserMapper userMapper;
@@ -44,7 +43,9 @@ public class ProjectAccessService {
     private final TransactionTemplate transaction;
 
     public ProjectAccessService(WorkspaceProjectMapper projectMapper, WorkspaceProjectMemberMapper memberMapper,
-            SysUserMapper userMapper, StorageCleanupService cleanup, PlatformTransactionManager transactionManager) {
+            SysUserMapper userMapper, StorageCleanupService cleanup, PlatformTransactionManager transactionManager,
+            ProjectCardRepository cards) {
+        this.cards = cards;
         this.projectMapper = projectMapper;
         this.memberMapper = memberMapper;
         this.userMapper = userMapper;
@@ -114,56 +115,12 @@ public class ProjectAccessService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public List<ProjectView> list(long userId, String scope) throws IOException {
+    public List<ProjectCardRepository.Card> list(long userId, String scope) {
         String normalized = scope == null || scope.isBlank() ? "all" : scope.trim();
         if (!List.of("all", "owned", "shared").contains(normalized)) {
             throw new BusinessException(400, "scope 必须为 all、owned 或 shared", null);
         }
-        List<WorkspaceProjectMember> memberships = memberMapper.selectList(
-                Wrappers.<WorkspaceProjectMember>lambdaQuery().eq(WorkspaceProjectMember::getUserId, userId));
-        if (memberships.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, WorkspaceProjectMember> byProject = new HashMap<>();
-        memberships.forEach(member -> byProject.put(member.getProjectId(), member));
-        List<WorkspaceProject> projects = projectMapper.selectList(new LambdaQueryWrapper<WorkspaceProject>()
-                .in(WorkspaceProject::getId, byProject.keySet()));
-        Map<Long, SysUser> owners = new HashMap<>();
-        Map<Long, Long> memberCounts = new HashMap<>();
-        for (WorkspaceProject project : projects) {
-            if (project.getOwnerUserId() != null && !owners.containsKey(project.getOwnerUserId())) {
-                owners.put(project.getOwnerUserId(), userMapper.selectById(project.getOwnerUserId()));
-            }
-            memberCounts.put(project.getId(), memberMapper.selectCount(Wrappers.<WorkspaceProjectMember>lambdaQuery()
-                    .eq(WorkspaceProjectMember::getProjectId, project.getId())));
-        }
-        List<ProjectView> views = new ArrayList<>();
-        for (WorkspaceProject project : projects) {
-            WorkspaceProjectMember member = byProject.get(project.getId());
-            ProjectRole role = ProjectRole.of(member.getRole());
-            if (role == null) {
-                continue;
-            }
-            boolean owned = Objects.equals(project.getOwnerUserId(), userId);
-            if ("owned".equals(normalized) && !owned) {
-                continue;
-            }
-            if ("shared".equals(normalized) && (owned || role == ProjectRole.OWNER)) {
-                continue;
-            }
-            // 列表只依据成员关系与项目记录，物理目录缺失不再隐藏项目。
-            SysUser owner = owners.get(project.getOwnerUserId());
-            views.add(new ProjectView(project.getId(), project.getName(),
-                    role.value(), project.getOwnerUserId(),
-                    owner == null ? null : owner.getUsername(),
-                    owner == null ? null : owner.getNickname(),
-                    memberCounts.getOrDefault(project.getId(), 0L),
-                    member.getLastOpenedAt() == null ? null : member.getLastOpenedAt().toString(),
-                    project.getCreatedAt() == null ? null : project.getCreatedAt().toString()));
-        }
-        views.sort(Comparator.comparing(ProjectView::lastOpenedAt, Comparator.nullsLast(Comparator.reverseOrder()))
-                .thenComparing(ProjectView::createdAt, Comparator.nullsLast(Comparator.reverseOrder())));
-        return views;
+        return cards.list(userId, normalized);
     }
 
     public ProjectView create(String name, long userId) throws IOException {

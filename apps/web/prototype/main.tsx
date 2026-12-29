@@ -263,13 +263,12 @@ api.defaults.adapter = async (config) => {
     : await mock(config.method!, config.url!, body, config.params ?? {});
   if (data?.origin === "composed")
     Object.assign(data, {
-      width: 1280,
-      height: 720,
-      fps: 24,
+      width: data.cuts ? (data.ratio>=1 ? Math.round(1080*data.ratio):1080) :1280,
+      height: data.cuts ? (data.ratio>=1?1080:Math.round(1080/data.ratio)):720,
+      fps: data.cuts ? 30:24,
       canvasPath: "第一集.json",
       canvasFileId: "demo",
-      sourceEditorNodeId: "e",
-      durationMs: 6000,
+      durationMs: data.durationMs??6000,
     });
   return { config, status: 200, statusText: "OK", headers: {}, data: { code: 200, data } };
 };
@@ -404,11 +403,10 @@ async function demoJump() {
     await new Promise((r) => setTimeout(r, 200));
     await click("适应画布");
   }
-  if (scene === "video-editor") await click("打开剪辑器");
-  if (scene === "subject") await click("主体设置");
+  if (scene === "splice") await click("拼接视频");
   if (scene === "text-toc") await click("编辑正文");
-  if (scene === "video-inline" || focusKind) {
-    const el = await wait(() => document.querySelector('[data-id="v"] h3'));
+  if (scene === "video-inline" || scene === "text-inline" || focusKind) {
+    const el = await wait(() => document.querySelector(scene === "text-inline" ? '[data-id="t"] h3' : '[data-id="v"] h3'));
     for (const type of ["mousedown", "mouseup", "click"])
       el.dispatchEvent(new MouseEvent(type, { view: window, bubbles: true, cancelable: true, buttons: type === "mousedown" ? 1 : 0 }));
   }

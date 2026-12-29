@@ -1,7 +1,8 @@
+import { waitForCompletedTask } from "../mediaTask";
 import { readFileSync } from "node:fs";
 import { editableCanvas } from "./canvasFixture";
 import { placeFixtures, uploadFixture } from "./placement";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "../browserTest";
 import { dressScene, recordingProvider } from "./modelInput";
 import { configuredMember } from "./account";
 
@@ -161,11 +162,7 @@ test("生成快照只保留直接的上一件成品，删除上游历史和逻�
       await expect(await page.request.post("/api/ai/media/tasks",{
         data:{...input,...(await preview.json()).data.fields,idempotencyKey},
       })).toBeOK();
-      const getTask = async () => (await (await page.request.get("/api/ai/media/tasks/by-key",{
-        params:{projectId, idempotencyKey},
-      })).json()).data;
-      await expect.poll(async () => (await getTask()).status).toBe("completed");
-      const result = await getTask();
+      const result = await waitForCompletedTask(page.request, { projectId, idempotencyKey });
       return {url:result.resultFiles[0],assetId:result.resultAssets[0].assetId,mimeType:"image/png"};
     };
     const model = {model:JSON.stringify(["atelier","color"]),n:1,ratio:"1:1"};

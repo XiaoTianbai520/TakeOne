@@ -210,17 +210,17 @@ try {
     首页素材库: page.getByRole("main", { name: "素材库" }),
     设置: heading("外观"),
     使用帮助: heading("使用帮助"),
-    全流程画布: button("打开剪辑器"),
+    全流程画布: heading("镜头 03 · 灯塔"),
     空白画布: button("与 AI 创作"),
     画布管理与助手: page.getByLabel("AI 对话", { exact: true }),
     快速搜索: dialog("快速定位画布节点"),
     画布素材库: dialog("素材库"),
     长文编辑: dialog("编辑正文"),
-    主体设置: dialog("主体设置"),
+    文本写作: page.getByRole("region", { name: /文本提示词面板/ }),
     图片提示词: page.getByRole("region", { name: /图片提示词面板/ }),
     音频提示词: page.getByRole("region", { name: /音频提示词面板/ }),
     视频提示词: page.getByRole("region", { name: /视频提示词面板/ }),
-    全屏剪辑器: dialog(/全屏剪辑工作区/),
+    拼接视频: dialog("拼接视频"),
     成片详情: dialog("生成详情"),
     登录: heading("登录工作台"),
     注册: heading("创建账号"),
@@ -274,6 +274,70 @@ try {
       }
       console.log(width, theme, entries.length, "个场景通过");
     }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const theme of ["dark", "light"]) {
+    async function scene(name) {
+      await page.goto(url.href + "?scene=" + name + "&theme=" + theme);
+    }
+    await scene("flow");
+    await page.locator('[data-id="shot4"] h3').click();
+    await page.locator(".nc-tools").getByRole("link", { name: "下载" }).click({ trial: true });
+    await page.keyboard.down("Control");
+    for (const id of ["v", "shot5"]) await page.locator('[data-id="' + id + '"] .nc-media').click();
+    await page.keyboard.up("Control");
+    await button("拼接视频").click();
+    assert.equal(await page.locator(".nc-shot").count(), 3);
+    await button("取消").click();
+    await scene("splice");
+    await button("后移 镜头 01 · 站台").click();
+    await page.locator(".nc-trim input").first().fill("2");
+    await page.locator(".nc-modal select").selectOption("1");
+    await page.getByLabel("保留原声").uncheck();
+    await button("开始拼接").click();
+    const sequence = page.locator(".nc-media .nc-sequence");
+    await sequence.waitFor();
+    assert.match(await sequence.innerText(), /00:16/);
+    assert.equal(await sequence.locator("video").evaluate((v) => v.muted), true);
+    await button("素材库").click();
+    await button("生成历史").click();
+    await dialog("素材库").getByText("拼接成片", { exact: true }).first().click();
+    const detail = page.locator('[aria-label="完整媒体"] .nc-sequence');
+    await detail.waitFor();
+    assert.match(await detail.innerText(), /00:16/);
+    const first = await detail.locator("video").evaluate((v) => v.src);
+    assert.equal(first, await page.locator('[data-id="shot5"] video').evaluate((v) => v.src));
+    await button("添加到画布").click();
+    await sequence.nth(1).waitFor();
+    assert.equal(await page.locator(".react-flow__edge").count(), 2);
+    await scene("text-inline");
+    const prompt = page.getByLabel("创作提示词");
+    await prompt.fill("让气氛更紧张");
+    const original = await page.locator(".nc-body").innerText();
+    await button("写作").click();
+    await button("放弃").click();
+    assert.equal(await page.locator(".nc-body").innerText(), original);
+    await button("写作").click();
+    await button("接受").click();
+    await page.locator(".nc-body").getByText(/海雾/).waitFor();
+    await scene("flow");
+    const origin = page.locator('[data-id="a"]');
+    await origin.locator("h3").click();
+    await button("生成视频").click();
+    await button("移除参考 海岬灯塔").waitFor();
+    assert.equal(await page.locator(".react-flow__edge").count(), 3);
+    await button("更多设置").click();
+    await page.getByLabel("分辨率", { exact: true }).selectOption("720P");
+    await button("更多设置").click();
+    const current = await page.locator(".react-flow__node.selected").getAttribute("data-id");
+    await origin.locator("h3").click();
+    await page.locator('[data-id="' + current + '"] h3').click();
+    await button("更多设置").click();
+    assert.equal(await page.getByLabel("分辨率", { exact: true }).inputValue(), "720P");
+    await button("移除参考 海岬灯塔").click();
+    assert.equal(await prompt.inputValue(), "");
+    assert.equal(await page.locator(".react-flow__edge").count(), 2);
+    console.log(theme, "拼接、历史放回、文本建议、衍生和设置保留通过");
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -20,6 +20,8 @@ test("素材库上传后查看详情，关闭保留选择与位置，项目撤�
     await button(page, "素材库").click();
     const picker = page.getByRole("dialog", { name: "素材库", exact: true });
     await expect(picker.getByText("本项目", { exact: true }).first()).toBeVisible();
+    await expect(button(page, "生成历史")).toHaveAttribute("aria-pressed", "true");
+    await button(page, "我上传的").click();
     const files = Array.from({ length: 19 }, (_, i) => ({ name: "镜头" + i + ".png", mimeType: "image/png", buffer: png }));
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "上传媒体").click()]);
     await chooser.setFiles(files);
@@ -55,6 +57,7 @@ test("素材库上传后查看详情，关闭保留选择与位置，项目撤�
     await expect.poll(() => grid.evaluate(node => node.scrollTop)).toBe(scrollTop);
     await page.goto("/#/workspace?projectId=" + other.id);
     await button(page, "素材库").click();
+    await button(page, "我上传的").click();
     await expect(picker.getByText("还没有上传记录")).toBeVisible();
     await page.goto("/#/home");
     await button(page, "设置").click();
@@ -62,26 +65,31 @@ test("素材库上传后查看详情，关闭保留选择与位置，项目撤�
     await page.keyboard.press("Escape");
     await page.setViewportSize({ width: 2560, height: 1240 });
     await button(page, "素材库").click();
-    await expect(picker.getByText("全项目", { exact: true }).first()).toBeVisible();
+    const library = page.getByRole("main", { name: "素材库" });
+    await expect(library).toBeVisible();
+    await expect(picker).toHaveCount(0);
+    await button(page, "我上传的").click();
+    await expect(library.getByText("全部可访问项目", { exact: true }).first()).toBeVisible();
     await expect(button(page, "查看 镜头0.png")).toBeVisible();
     await page.screenshot({ path: ".tmp/react/uploadGrid.png", animations: "disabled" });
-    await picker.getByRole("button", { name: "来源项目" }).click();
+    await library.getByRole("button", { name: "来源项目" }).click();
     const sources = page.getByRole("listbox", { name: "来源项目", exact: true });
     await sources.getByRole("option", { name: "第二集", exact: true }).click();
-    await expect(picker.getByText("还没有上传记录")).toBeVisible();
-    await picker.getByRole("button", { name: "来源项目" }).click();
-    await sources.getByRole("option", { name: "全项目", exact: true }).click();
+    await expect(library.getByText("还没有上传记录")).toBeVisible();
+    await library.getByRole("button", { name: "来源项目" }).click();
+    await sources.getByRole("option", { name: "全部可访问项目", exact: true }).click();
     await expect(button(page, "查看 镜头0.png")).toBeVisible();
     await button(page, "视频").click();
-    await expect(picker.getByText("还没有上传记录")).toBeVisible();
+    await expect(library.getByText("还没有上传记录")).toBeVisible();
     await button(page, "图片").click();
     await button(page, "查看 镜头0.png").click();
     await peer.goto("/#/home");
     await button(peer, "素材库").click();
+    await button(peer, "我上传的").click();
     await expect(peer.getByText("还没有上传记录")).toBeVisible();
     await expect(await peer.request.delete(members + "/" + me.id)).toBeOK();
     await expect(detail).toHaveCount(0);
-    await expect(picker.getByText("还没有上传记录")).toBeVisible();
+    await expect(library.getByText("还没有上传记录")).toBeVisible();
   } finally {
     await peer.close();
   }

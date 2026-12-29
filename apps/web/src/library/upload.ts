@@ -44,3 +44,7 @@ export type Upload = {
 };
 
 export const assetUrl = (id: string) => "/api/asset-library/assets/" + encodeURIComponent(id);
+
+export function mediaCoverUrl(item: { id: string; hasThumbnail: boolean }) {
+  return assetUrl(item.id) + (item.hasThumbnail ? "/thumbnail" : "/cover");
+}

@@ -1,6 +1,12 @@
 import { expect, type Page } from "@playwright/test";
 import { loginOrBootstrapAdmin } from "../e2eAdmin";
 
+export async function logoutFromAccountMenu(page: Page) {
+  await page.getByRole("button", { name: "账号菜单", exact: true }).click();
+  await page.getByRole("menuitem", { name: "退出登录", exact: true }).click();
+  await expect(page).toHaveURL(/#\/login$/);
+}
+
 export async function registerMember(page: Page, username: string) {
   await loginOrBootstrapAdmin(page);
   await page.context().clearCookies();

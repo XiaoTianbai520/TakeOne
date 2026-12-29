@@ -40,7 +40,10 @@ export function localFile(file: File): Enclosure {
 
 // 私人 Markdown 走 /api/workspaces/text/attachments（仅本人与助手可读，不先写入共享项目）；
 // 画布正文选段直接传 S + UTF-16 range，不重复发送全文；媒体仍沿用素材上传入口。
-export async function prepareAttachments(files: ProjectFiles, items: Enclosure[], signal: AbortSignal) {
+export async function prepareAttachments(
+  files: ProjectFiles, items: Enclosure[], signal: AbortSignal,
+  onUploaded?: (item: Extract<Enclosure, { kind: "privateMarkdownFile" }>) => void,
+) {
   if (items.length > 20) throw new Error("每条消息最多 20 个附件");
   const attachments: AgentAttachment[] = [];
   const mentions: AgentMention[] = [];
@@ -65,6 +68,7 @@ export async function prepareAttachments(files: ProjectFiles, items: Enclosure[]
           },
           signal,
         );
+        onUploaded?.({ ...item, uploaded, text: parsed.text });
         attachments.push(cleanTextSource(uploaded));
       }
       continue;

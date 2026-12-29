@@ -16,13 +16,10 @@ export type Saved = Omit<Upload, "projectId" | "projectName" | "uploader" | "upl
 type Folder = { id: string; name: string; parentId: string | null };
 const foldersUrl = "/api/asset-library/folders";
 
-export function FolderPicker({ value, onChange, filter, disabled }: {
-  value: string; onChange: (id: string) => void; filter?: boolean; disabled?: boolean;
+export function FolderPicker({ value, onChange, filter, disabled, separateCreate }: {
+  value: string; onChange: (id: string) => void; filter?: boolean; disabled?: boolean; separateCreate?: boolean;
 }) {
   const user = useUser();
-  const [editing, edit] = useState<Partial<Folder>>();
-  const [busy, setBusy] = useState(false);
-  const [error, report] = useState("");
   const folders = useQuery({
     queryKey: [foldersUrl, user.id], gcTime: 0,
     queryFn: ({ signal }) => request<{ items: Folder[] }>({ url: foldersUrl, params: { scope: "personal" }, signal }),
@@ -30,6 +27,26 @@ export function FolderPicker({ value, onChange, filter, disabled }: {
   const items = folders.data?.items ?? [];
   const current = items.find(item => item.id === value);
   const options = [...(filter ? [{ id: "all", name: "全部文件夹" }] : []), { id: "root", name: "根目录" }, ...items];
+  return <>
+    <Select aria-label={filter ? "筛选文件夹" : "目标文件夹"} value={value}
+      isDisabled={disabled || !folders.data} onChange={key => onChange(String(key))}>
+      <Select.Trigger className={separateCreate ? "lib-project" : "w-48"}><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+      <Select.Popover><ListBox>{options.map(({ id, name }) =>
+        <ListBox.Item key={id} id={id} textValue={name}>{name}</ListBox.Item>)}</ListBox></Select.Popover>
+    </Select>
+    {!separateCreate && <FolderButton disabled={disabled} onChange={onChange} />}
+    {filter && current && <FolderButton current={current} disabled={disabled} onChange={onChange} />}
+    {folders.isError && <p role="alert">{errorText(folders.error)}</p>}
+  </>;
+}
+
+export function FolderButton({ current, onChange, disabled }: {
+  current?: Folder; onChange: (id: string) => void; disabled?: boolean;
+}) {
+  const user = useUser();
+  const [editing, edit] = useState<Partial<Folder>>();
+  const [busy, setBusy] = useState(false);
+  const [error, report] = useState("");
   function start(folder: Partial<Folder>) {
     report("");
     edit(folder);
@@ -42,7 +59,7 @@ export function FolderPicker({ value, onChange, filter, disabled }: {
       const folder = await request<Folder>(editing.id
         ? { method: "PATCH", url: foldersUrl + "/" + editing.id, data: { name: editing.name } }
         : { method: "POST", url: foldersUrl, data: { scope: "personal", name: editing.name } });
-      await folders.refetch();
+      await queryClient.invalidateQueries({ queryKey: [foldersUrl, user.id] });
       await queryClient.invalidateQueries({ queryKey: [savedUrl] });
       onChange(folder.id);
       edit(undefined);
@@ -54,17 +71,10 @@ export function FolderPicker({ value, onChange, filter, disabled }: {
   }
 
   return <>
-    <Select aria-label={filter ? "筛选文件夹" : "目标文件夹"} value={value}
-      isDisabled={disabled || !folders.data} onChange={key => onChange(String(key))}>
-      <Select.Trigger className="w-48"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-      <Select.Popover><ListBox>{options.map(({ id, name }) =>
-        <ListBox.Item key={id} id={id} textValue={name}>{name}</ListBox.Item>)}</ListBox></Select.Popover>
-    </Select>
-    <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => start({ name: "" })}>
-      <FolderPlus size={16} />新建文件夹
+    <Button size="sm" className={current ? "" : "folderCreate"} variant={current ? "ghost" : "secondary"}
+      isDisabled={disabled} onPress={() => start(current ?? { name: "" })}>
+      {current ? "重命名文件夹" : <><FolderPlus size={16} />新建文件夹</>}
     </Button>
-    {filter && current && <Button size="sm" variant="ghost" onPress={() => start(current)}>重命名文件夹</Button>}
-    {folders.isError && <p role="alert">{errorText(folders.error)}</p>}
     {editing && <Modal.Backdrop isOpen variant="opaque" isDismissable={!busy}
       onOpenChange={open => !open && !busy && edit(undefined)}>
       <Modal.Container placement="center">

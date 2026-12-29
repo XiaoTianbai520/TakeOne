@@ -43,6 +43,7 @@ WORKDIR /workspace
 
 # 将 ffmpeg 放在 Playwright Chromium 层之后安装，复用既有 3GB 浏览器镜像层缓存。
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg util-linux \
+    && command -v flock \
     && rm -rf /var/lib/apt/lists/* \
     && ffmpeg -version && ffprobe -version

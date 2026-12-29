@@ -10,8 +10,8 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -72,28 +72,15 @@ class BrowserIT extends AbstractServerIntegrationTest {
             runner.command().add("--grep");
             runner.command().add(grep);
         }
-        runner.directory(root.toFile()).redirectErrorStream(true);
+        runner.directory(root.toFile());
         var env = runner.environment();
         env.keySet().removeIf(key -> key.startsWith("TOONFLOW_"));
         env.put("E2E_PORT", Integer.toString(port));
         env.put("TEMP", tempDirectory.toString());
         env.put("TMP", tempDirectory.toString());
         env.put("TMPDIR", tempDirectory.toString());
-        Path log = tempDirectory.resolve("playwright.log");
-        Process process = runner.redirectOutput(log.toFile()).start();
-        try {
-            // React 约 120 条串行用例。Playwright 仍单独限制每条用例和每个操作。
-            int minutes = 20;
-            boolean finished = process.waitFor(minutes, TimeUnit.MINUTES);
-            String report = Files.readString(log);
-            System.out.println(report);
-            assertTrue(finished, "Playwright 总执行时间超过 " + minutes + " 分钟");
-            assertEquals(0, process.exitValue(), "Playwright 测试失败，详见上方报告");
-        } finally {
-            if (process.isAlive()) {
-                process.descendants().forEach(ProcessHandle::destroyForcibly);
-                process.destroyForcibly().waitFor();
-            }
-        }
+        int exit = BrowserProcess.run(runner, root.resolve(".tmp/playwright-process.log"),
+                root.resolve("output/playwright/playwright.log"), System.out, Duration.ofMinutes(20));
+        assertEquals(0, exit, "Playwright 测试失败，详见 output/playwright/ 和本机 .tmp/playwright-process.log");
     }
 }

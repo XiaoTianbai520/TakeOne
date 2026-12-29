@@ -6,7 +6,10 @@ const pic = (id: string, label: string, n: number, x: number, y: number) => ({
   id,
   type: "imageNode",
   position: { x, y },
-  data: { label, outputs: { image: { dataType: "IMAGE", value: { url: "assets/canvas-media/scene" + n + ".jpg", mimeType: "image/jpeg" } } } },
+  data: {
+    label,
+    outputs: { image: { dataType: "IMAGE", value: { url: "assets/canvas-media/scene" + n + ".jpg", mimeType: "image/jpeg" } } },
+  },
 });
 const sample: Record<string, any>[] = [
   {
@@ -42,29 +45,25 @@ const sample: Record<string, any>[] = [
       outputs: { video: { dataType: "VIDEO", value: { url: "clip2.mp4", mimeType: "video/mp4", durationMs: 6000 } } },
     },
   },
-  { id: "e", type: "videoEditorNode", position: { x: 822, y: 429 }, data: { label: "第一集 · 剪辑器" } },
+  ...[5, 4].map((n, i) => ({
+    id: "shot" + n,
+    type: "videoGenerationNode",
+    position: { x: 822, y: 300 + i * 252 },
+    data: {
+      label: i ? "镜头 03 · 灯塔" : "镜头 02 · 月台",
+      outputs: { video: { dataType: "VIDEO", value: { url: "clip" + n + ".mp4", mimeType: "video/mp4", durationMs: 6000 } } },
+    },
+  })),
   {
     id: "s",
     type: "audioNode",
     position: { x: 398, y: 562 },
-    data: { label: "潮声与海风", outputs: { audio: { dataType: "AUDIO", value: { url: "sea.wav", mimeType: "audio/wav", durationMs: 4000 } } } },
+    data: {
+      label: "潮声与海风",
+      outputs: { audio: { dataType: "AUDIO", value: { url: "sea.wav", mimeType: "audio/wav", durationMs: 4000 } } },
+    },
   },
 ];
-if (scene === "subject") {
-  sample[0] = {
-    id: "t",
-    type: "subjectNode",
-    position: { x: 10, y: 120 },
-    data: {
-      label: "夏禾",
-      subject: {
-        category: "角色",
-        description: "海边长大的女孩，短发，穿一件橙色的外套。",
-        images: [{ sourceId: "b", file: { url: "assets/canvas-media/scene1.jpg", mimeType: "image/jpeg" } }],
-      },
-    },
-  };
-}
 export const focusKind = scene === "image-inline" ? "image" : scene === "audio-inline" ? "audio" : null;
 if (focusKind)
   sample[3] = {
@@ -77,7 +76,7 @@ if (focusKind)
       prompt: focusKind === "image" ? "海边的车站，逆光。" : "在黄昏的海边等最后一班车。",
     },
   };
-const z = Math.min((innerWidth - 185) / 1240, (innerHeight - 162) / 935, 1.25);
+const z = Math.min((innerWidth - 185) / 1240, (innerHeight - 204) / 770, 1.25);
 const doc = {
   toonflowCanvas: true,
   nodes: scene === "empty" ? [] : sample,
@@ -85,17 +84,14 @@ const doc = {
     scene === "empty" || focusKind
       ? []
       : [
-          ["t", "a"],
           ["a", "v"],
           ["b", "v"],
-          ["v", "e"],
-          ["s", "e"],
         ].map(([source, target], i) => ({ source, target, id: "edge" + i })),
   viewport: focusKind
-    ? { x: innerWidth / 2 - 974 * 0.73, y: 84, zoom: 0.73 }
+    ? { x: innerWidth / 2 - 974 * 0.73, y: 129, zoom: 0.73 }
     : scene === "video-inline"
-      ? { x: innerWidth / 2 - 1010 * 0.73, y: 69, zoom: 0.73 }
-      : { x: (innerWidth - 1202 * z) / 2 + 22, y: (innerHeight - 930 * z) / 2 + 8, zoom: z },
+      ? { x: innerWidth / 2 - 1010 * 0.73, y: 125, zoom: 0.73 }
+      : { x: (innerWidth - 1202 * z) / 2 + 22, y: (innerHeight - 770 * z) / 2 + 44, zoom: z },
 };
 // 仅在离线原型中使用，刷新后重置。每个项目各自保留画布，正文按节点读取。
 type RecordFile = { id: string; revision: number; doc: any };
@@ -184,7 +180,9 @@ export function textRequest(path: string, payload: any) {
     const refs = new Set(["parentId", "sourceId", "sourceNodeId", "nodeId"]);
     const next = add(
       payload.target,
-      JSON.parse(JSON.stringify(copy, (key, value) => (refs.has(key) && typeof value === "string" ? (ids.get(value) ?? value) : value))),
+      JSON.parse(
+        JSON.stringify(copy, (key, value) => (refs.has(key) && typeof value === "string" ? (ids.get(value) ?? value) : value)),
+      ),
     );
     return { projectId, path: payload.target, fileId: next.id, revision: "1" };
   }

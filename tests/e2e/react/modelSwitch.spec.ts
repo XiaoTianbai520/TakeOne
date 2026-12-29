@@ -1,5 +1,5 @@
 import { chooseOption, selection } from "./selection";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { dressScene, recordingProvider } from "./modelInput";
 
 async function videoScene(page: Page, user: string, baseUrl: string) {

@@ -1,5 +1,5 @@
 import { chooseOption, selection } from "./selection";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 import { dressScene, recordingProvider } from "./modelInput";
 
@@ -20,11 +20,11 @@ async function generate(page: Page, account: string, baseUrl: string) {
   }});
   doc.edges.push({id:"hair",source:image.sourceId,target:"autumn",sourceHandle:"image",targetHandle:"in"});
   await write(doc);
-  const revision = (await (await page.request.get("/api/workspaces/files/read",{
+  const { fileId, revision } = (await (await page.request.get("/api/workspaces/files/read",{
     params:{projectId,path,snapshot:true},
-  })).json()).data.revision;
+  })).json()).data;
   const input = {projectId,mediaType:"image",providerId:"atelier",modelId:"color",ratio:"4:3",n:1,
-    canvasInput:{path,nodeId:"shot",revision}};
+    canvasInput:{path,fileId,nodeId:"shot",revision}};
   const preview = await page.request.post("/api/ai/media/preview",{data:input});
   await expect(preview).toBeOK();
   const data = {...input,...(await preview.json()).data.fields,idempotencyKey:crypto.randomUUID()};
@@ -156,8 +156,11 @@ test("去画布编辑重新校验权限，离开项目后仅本人可恢复个�
     expect(doc.nodes.at(-1).data).toMatchObject({prompt:original,modelLabel:"水彩",ratio:"4:3",n:1});
     const invalid = doc.nodes.at(-1).data.mentions[0];
     invalid.sourceId = "xia";
+    const current = (await (await guest.request.get("/api/workspaces/files/read", {
+      params: {projectId: other, path, snapshot: true},
+    })).json()).data;
     const broken = await guest.request.put("/api/workspaces/files/write", {
-      params:{projectId:other,path}, data: Buffer.from(JSON.stringify(doc)), headers:{"Content-Type":"application/octet-stream"},
+      params:{projectId:other,path,expectedFileId:current.fileId,expectedRevision:current.revision}, data: Buffer.from(JSON.stringify(doc)), headers:{"Content-Type":"application/octet-stream"},
     });
     expect(broken.status()).toBe(400);
     expect((await (await guest.request.get(historyUrl)).json()).data.total).toBe(0);
@@ -211,6 +214,7 @@ test("删除与回收，项目历史、上传、个人作品和主体独立，�
     const transfer = "/api/asset-library/assets/" + upload.id;
     expect((await guest.request.post(transfer + "/delete-confirmation")).status()).toBe(404);
     await button(page, "素材库").click();
+    await button(page, "我上传的").click();
     await page.getByRole("checkbox", {name:"选择 声音.ogg"}).check({ force:true });
     await button(page, "查看 声音.ogg").click();
     await button(page, "删除上传记录").click();
@@ -219,8 +223,11 @@ test("删除与回收，项目历史、上传、个人作品和主体独立，�
     await remove(page, "删除上传记录", "这条上传记录");
     await expect(button(page, "查看 声音.ogg")).toHaveCount(0);
     expect((await page.request.get(transfer + "/raw")).status()).toBe(404);
-    await expect(page.getByText("已选 0 份")).toBeVisible();
-    await expect(await page.request.delete("/api/workspaces/files/remove", { data:{projectId,path} })).toBeOK();
+    await expect(page.getByRole("region", { name: "批量操作" })).toHaveCount(0);
+    const fileInfo = (await (await page.request.get("/api/workspaces/files/stat", { params:{projectId,path} })).json()).data;
+    await expect(await page.request.delete("/api/workspaces/files/remove", {
+      data:{projectId,path,expectedFileId:fileInfo.id,expectedRevision:fileInfo.revision},
+    })).toBeOK();
     await button(page, "生成历史").click();
     await cards(page).click();
     await remove(page, "删除生成历史", "所有成员");

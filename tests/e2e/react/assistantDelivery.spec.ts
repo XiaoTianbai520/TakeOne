@@ -1,6 +1,6 @@
 import { textCanvas } from "./canvasFixture";
 import { createServer } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 
 test("助手交付正文与画布共用同一身份，不展示内部工作记录，原节点被替换时明确提示", async ({ page }) => {

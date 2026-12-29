@@ -15,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
 import javax.imageio.ImageIO;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 
 /**
  * Pure value helpers for the asset library: identifier/scope normalization, cursor codec,
@@ -24,6 +25,18 @@ import javax.imageio.ImageIO;
  */
 final class AssetLibraryCodec {
     private AssetLibraryCodec() {
+    }
+
+    /** 列表达式仅由内部列表指定。按卡片名称做字面子串匹配，分页和总数使用同一个条件。 */
+    static String filterName(MapSqlParameterSource params, String column, String raw) {
+        if (raw == null) return "";
+        if (raw.length() > 256 || raw.codePoints().anyMatch(Character::isISOControl)) {
+            throw AssetLibraryService.be(400, "搜索名称最多 256 个字符，请勿包含控制字符", "INVALID_SEARCH");
+        }
+        String text = raw.strip();
+        if (text.isEmpty()) return "";
+        params.addValue("searchName", text);
+        return " AND strpos(lower(" + column + "), lower(:searchName)) > 0";
     }
 
     static String iso(OffsetDateTime time) {

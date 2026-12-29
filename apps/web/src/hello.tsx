@@ -10,8 +10,8 @@ import { useSettings } from "./settings/store";
 export function Hello() {
   const existing = providers(useSettings());
   const [selected, select] = useState<string>();
-  return <main className="grid min-h-screen place-items-center py-5">
-    <div className="grid w-[640px] gap-4">
+  return <main className="entry-screen">
+    <div className="entry-panel entry-setup">
       <header className="flex items-center justify-between"><Brand /><LogoutButton /></header>
       <div>
         <h1 className="text-2xl font-semibold">配置文本模型</h1>

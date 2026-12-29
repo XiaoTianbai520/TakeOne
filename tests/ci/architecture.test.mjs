@@ -1,6 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { violations } from "../../scripts/checkArchitecture.mjs";
+
+test("构建和测试都经过工作树锁，长驻开发服务单独编译", () => {
+  const read = path => readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+  const { scripts } = JSON.parse(read("package.json"));
+  for (const name of ["test:server", "test:integration", "test:e2e:built", "verify"]) {
+    assert.match(scripts[name], /(?:^|&& )node scripts\/maven\.mjs /, name);
+  }
+  for (const [name, command] of Object.entries(scripts)) {
+    assert.doesNotMatch(command, /(?:^|\s)mvn(?:\.cmd)?\s/, name);
+  }
+  for (const script of ["scripts/devStack.ps1", "start.bat"]) {
+    assert.match(read(script), /-Ptakeone-dev spring-boot:run/, script);
+  }
+  assert.match(read("apps/server/pom.xml"), /<id>takeone-dev<\/id>\s*<build>\s*<directory>[^<]*\/\.tmp\/dev-stack\/target<\/directory>/);
+  assert.match(read("scripts/ops/run.mjs"), /scripts\/maven\.mjs/);
+});
+
+test("四类业务回归和按改动选测均可从仓库根运行", () => {
+  const { scripts } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  for (const group of ["permissions", "consistency", "generation", "autonomy", "changed"]) {
+    assert.equal(scripts["test:" + group], "node scripts/regression.mjs " + group);
+  }
+});
 
 test("ADR 0008 covers executable skills, runtime configuration, migrations and aliases", () => {
   for (const [path, content] of [

@@ -109,11 +109,13 @@ function SubjectDialog({ node, subject, close }: { node: CanvasNode; subject: Su
   }));
   const { images, voice, video } = selection;
   const [kind, choose] = useState<SubjectKind>("image");
+  const [picking, setPicking] = useState(false);
   function add(item: Choice) {
     if (!accepts(selection, item.kind) || !validDuration(item.kind, item.durationMs)) return;
     if (item.kind === "image") stage({ ...selection, images: [...images, item] });
     else if (item.kind === "video") stage({ images: [], video: item });
     else stage({ ...selection, voice: item });
+    setPicking(false);
     choose("image");
   }
 
@@ -139,12 +141,18 @@ function SubjectDialog({ node, subject, close }: { node: CanvasNode; subject: Su
     close();
   }
 
-  return <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && !plan && close()}>
-    <Modal.Container placement="center">
-      <Modal.Dialog aria-label="主体设置" className="nodrag nopan nowheel grid h-[min(640px,90vh)] w-[min(920px,94vw)] max-w-none grid-rows-[auto_minmax(0,1fr)_auto] gap-4">
-        <Modal.Heading>主体设置</Modal.Heading>
-        <div className="grid min-h-0 grid-cols-[280px_minmax(0,1fr)] gap-6">
-          <section className="grid content-start gap-4 overflow-auto border-r border-border pr-5">
+  return <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && !plan && (picking ? setPicking(false) : close())}>
+    <Modal.Container className="ws-container" placement="center">
+      <Modal.Dialog aria-label="主体设置" className="ws-subject nodrag nopan nowheel">
+        <header><Modal.Heading>{picking ? "选择" + titles[kind] : "主体设置"}</Modal.Heading>
+          <Button isIconOnly variant="ghost" aria-label="关闭" onPress={() => picking ? setPicking(false) : close()}><X size={16} /></Button>
+        </header>
+        {picking ? <>
+          <Picker selected={selection} kind={kind} add={add} />
+          <p className="px-6 pb-4 text-xs text-muted">本机素材请先在画布左侧点「上传到画布」，再从「当前画布」选择。</p>
+        </> : <>
+        <div className="ws-subject-body">
+          <section className="ws-subject-fields">
             <TextField value={name} onChange={rename} autoFocus>
               <Label>主体名称</Label><Input />
             </TextField>
@@ -153,17 +161,13 @@ function SubjectDialog({ node, subject, close }: { node: CanvasNode; subject: Su
               <Select.Popover><ListBox>{subjectCategories.map(value =>
                 <ListBox.Item key={value} id={value} textValue={value}>{value}</ListBox.Item>)}</ListBox></Select.Popover>
             </Select>
-            <TextField value={description} onChange={describe}>
-              <Label>主体描述</Label><TextArea rows={6} placeholder="选填，描述主体特征" />
-            </TextField>
-            <span className="text-right text-xs text-muted">{[...description].length} / 1000</span>
           </section>
-          <div className="grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-2">
+          <div className="grid gap-3">
             <div className="flex items-center gap-1">
               {(["image", "audio", "video"] as const).map(value => <Button size="sm" key={value}
                 variant={value === (video ? "video" : kind) ? "secondary" : "ghost"} aria-pressed={value === (video ? "video" : kind)}
-                isDisabled={value === "image" ? !!video : !accepts(selection, value)}
-                onPress={() => choose(value)}>{titles[value]}</Button>)}
+                isDisabled={!accepts(selection, value)}
+                onPress={() => { choose(value); setPicking(true); }}>+ {titles[value]}</Button>)}
               <span className="ml-auto text-xs text-muted">
                 {video || kind === "video" ? "仅 1 段视频 · 2–15 秒" : kind === "audio" ? "可选 1 段音色 · 2–5 秒"
                   : "1 张主图，最多 3 张辅助图 · " + images.length + " / 4"}
@@ -186,17 +190,20 @@ function SubjectDialog({ node, subject, close }: { node: CanvasNode; subject: Su
                 </div>
                 {voice && <Playback item={voice} remove={() => stage({images})} />}
               </div>
-              <Picker selected={selection} kind={kind} add={add} />
-            </>}
+              </>}
           </div>
+          <TextField value={description} onChange={describe}>
+            <Label>主体描述</Label><TextArea rows={4} placeholder="选填，描述主体特征" />
+            <span className="text-right text-xs text-muted">{[...description].length} / 1000</span>
+          </TextField>
         </div>
-        <Modal.Footer>
+        <Modal.Footer className="ws-subject-footer">
           {problem ? <p role="alert" className="mr-auto text-sm text-danger">{problem}</p>
             : !images.length && !video && <p className="mr-auto text-sm text-muted">请添加主图或独立视频，草稿暂时无法引用。</p>}
           <Button variant="ghost" onPress={close}>取消</Button>
           {!images.length && !voice && !video && !subject.images.length && !subject.video && <Button variant="secondary" isDisabled={!!problem} onPress={save}>保存草稿</Button>}
           <Button isDisabled={!!problem || (!images.length && !video)} onPress={save}>保存</Button>
-        </Modal.Footer>
+        </Modal.Footer></>}
         {plan && <PlacementDialog sources={plan.sources} subjectEdit={plan.edit} close={() => setPlan(undefined)} onAdded={close} />}
       </Modal.Dialog>
     </Modal.Container>
@@ -221,10 +228,8 @@ function Usage({ node }: { node: CanvasNode }) {
     report("");
     if (!await editor.flush()) return;
     try {
-      const file = await request<{id: string; revision: string; sha256: string}>({
-        url: "/api/workspaces/files/stat", params: { projectId, path: editor.path },
-      });
-      if (![file.revision, file.sha256].includes(editor.revision())) throw new Error("画布已变更，请重新打开");
+      const file = await editor.files.stat(editor.path);
+      if (![file.revision, file.sha256].filter(Boolean).includes(editor.revision())) throw new Error("画布已变更，请重新打开");
       inspect(file.id);
     } catch (reason) { report(errorText(reason)); }
   }

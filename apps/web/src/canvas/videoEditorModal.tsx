@@ -1,3 +1,5 @@
+import { useAssistantHandoff } from "../assistant/handoff";
+import { MediaPreview } from "./mediaPreview";
 import { Button, Input, ListBox, Select, Slider, TextArea, TextField } from "@heroui/react";
 import {
   AlertTriangle,
@@ -180,6 +182,7 @@ function AudioTrackPlayer({
 
 export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEditorModalProps = {}) {
   const editor = useEditor();
+  const assistant = useAssistantHandoff();
   const editorId = useCanvas(state => state.videoEditorId);
   const pickerOpen = useCanvas(state => !!state.videoEditorPickerId);
   const document = useCanvas(state => state.document);
@@ -515,8 +518,9 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
+      data-focus-managed="true"
       aria-label={`${editorTitle} · 全屏剪辑工作区`}
-      className="fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground outline-none"
+      className="ws-cut fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground outline-none"
     >
       {/* 顶栏 */}
       <header className="flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3">
@@ -726,8 +730,8 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
               return (
                 <div key={src.sourceNodeId} className="rounded-xl border border-border bg-background p-2">
                   <div className="flex items-center gap-2">
-                    <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface text-muted">
-                      {src.kind === "video" ? <Film size={16} /> : <AudioLines size={16} />}
+                    <div className="ws-source-thumb">
+                      {src.kind === "video" && src.url && src.mimeType ? <MediaPreview file={{ url: src.url, mimeType: src.mimeType }} name={src.label} output="video" thumbnail /> : src.kind === "video" ? <Film size={16} /> : <AudioLines size={16} />}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-medium text-foreground" title={src.label}>{src.label}</div>
@@ -854,9 +858,9 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
               onChange={val => seekTo(Array.isArray(val) ? val[0] : val)}
               className="min-w-0 flex-1"
             >
-              <Slider.Track>
-                <Slider.Fill />
-                <Slider.Thumb />
+              <Slider.Track className="ws-cut-track">
+                <Slider.Fill className="ws-cut-fill" />
+                <Slider.Thumb className="ws-cut-thumb" />
               </Slider.Track>
             </Slider>
             <div className="flex shrink-0 items-center gap-1">
@@ -932,7 +936,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                       commitDraft(curr => trimVideoClip(curr, selVideo.id, nextStart, selVideo.trimEndSec));
                     }}
                   >
-                    <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+                    <Slider.Track className="ws-cut-track"><Slider.Fill className="ws-cut-fill" /><Slider.Thumb className="ws-cut-thumb" /></Slider.Track>
                   </Slider>
                 </div>
 
@@ -952,7 +956,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                       commitDraft(curr => trimVideoClip(curr, selVideo.id, selVideo.trimStartSec, nextEnd));
                     }}
                   >
-                    <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+                    <Slider.Track className="ws-cut-track"><Slider.Fill className="ws-cut-fill" /><Slider.Thumb className="ws-cut-thumb" /></Slider.Track>
                   </Slider>
                 </div>
 
@@ -980,7 +984,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                       onChange={val => commitDraft(curr => updateVideoClip(curr, selVideo.id, { volume: Array.isArray(val) ? val[0] : val }))}
                       className="flex-1"
                     >
-                      <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+                      <Slider.Track className="ws-cut-track"><Slider.Fill className="ws-cut-fill" /><Slider.Thumb className="ws-cut-thumb" /></Slider.Track>
                     </Slider>
                   </div>
                 </div>
@@ -1113,7 +1117,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                       onChange={val => commitDraft(curr => updateAudioClip(curr, selAudio.id, { volume: Array.isArray(val) ? val[0] : val }))}
                       className="flex-1"
                     >
-                      <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+                      <Slider.Track className="ws-cut-track"><Slider.Fill className="ws-cut-fill" /><Slider.Thumb className="ws-cut-thumb" /></Slider.Track>
                     </Slider>
                   </div>
                 </div>
@@ -1132,7 +1136,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                       value={selAudio.fadeInSec}
                       onChange={val => commitDraft(curr => updateAudioClip(curr, selAudio.id, { fadeInSec: Array.isArray(val) ? val[0] : val }))}
                     >
-                      <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+                      <Slider.Track className="ws-cut-track"><Slider.Fill className="ws-cut-fill" /><Slider.Thumb className="ws-cut-thumb" /></Slider.Track>
                     </Slider>
                   </div>
                   <div className="space-y-1">
@@ -1148,7 +1152,7 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
                       value={selAudio.fadeOutSec}
                       onChange={val => commitDraft(curr => updateAudioClip(curr, selAudio.id, { fadeOutSec: Array.isArray(val) ? val[0] : val }))}
                     >
-                      <Slider.Track><Slider.Fill /><Slider.Thumb /></Slider.Track>
+                      <Slider.Track className="ws-cut-track"><Slider.Fill className="ws-cut-fill" /><Slider.Thumb className="ws-cut-thumb" /></Slider.Track>
                     </Slider>
                   </div>
                 </div>
@@ -1213,6 +1217,11 @@ export function VideoEditorModal({ onExportToCanvas, onReloadConflict }: VideoEd
             {!selected && (
               <p className="py-6 text-center text-muted">在下方时间轴选中视频、音轨或字幕片段以编辑属性。</p>
             )}
+            {assistant && <section className="ws-polish">
+              <h3>助手接续精修</h3>
+              <p>回到画布后，在对话中说明要调整的镜头、音量或字幕。</p>
+              <Button fullWidth size="sm" variant="secondary" onPress={() => { handleClose(); assistant.openConversation(); }}>去对话填写需求</Button>
+            </section>}
           </div>
         </aside>
       </div>

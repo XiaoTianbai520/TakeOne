@@ -27,4 +27,4 @@ TakeOne Web 工作台原界面在主展示区与高频交互区大量封装 Elem
 
 - 深色主题作为旗舰视觉基准，浅色主题通过同一套语义令牌保持干净可用；默认主色直接切至苹果蓝（深色 `#0A84FF` / 浅色 `#007AFF`），所有容器圆角由 `--ui-radius` 按「外圆角 = 内圆角 + 内边距」公式派生。
 - 后续新增或重构页面时，必须遵守双轨组件边界、毛玻璃性能配额与原型先行流程，并同步维护 `docs/design.md`（v4.0）。
-- 工作台 v4.0 视觉与交互动效以已验收的 [`docs/design/workspaceAssetsRedesignV4.html`](../design/workspaceAssetsRedesignV4.html) 为基准；阶段 3 落地 Vue 源码时需同步更新 `tests/e2e/workbench.spec.ts` 与 `scripts/uiSmoke.mjs` 几何断言。
+- 工作台 v4.0 视觉与交互动效以已验收的 [`docs/design/archive/workspaceAssetsRedesignV4.html`](../design/archive/workspaceAssetsRedesignV4.html) 为基准；阶段 3 落地 Vue 源码时需同步更新 `tests/e2e/workbench.spec.ts` 与 `scripts/uiSmoke.mjs` 几何断言。

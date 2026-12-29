@@ -40,6 +40,8 @@ function VideoPlayer({ src, name, expanded, onFrame }: Props) {
       i18n: { play: "播放", pause: "暂停", seek: "定位", currentTime: "当前时间", mute: "静音", unmute: "取消静音",
         volume: "音量", enterFullscreen: "进入全屏", exitFullscreen: "退出全屏" },
     });
+    // 仅播放器的操作区捕获拖动，画面留给画布节点。
+    host.querySelectorAll(".plyr__controls, button, input").forEach(control => control.classList.add("nodrag", "nopan"));
     return () => {
       operation.current?.abort();
       media.onloadeddata = media.onerror = null;
@@ -76,9 +78,9 @@ function VideoPlayer({ src, name, expanded, onFrame }: Props) {
     }
   }
 
-  return <div className={"nodrag nopan flex w-full min-w-0 flex-col gap-2 " + (expanded ? "h-full" : "")}>
+  return <div className={"flex w-full min-w-0 flex-col gap-2 " + (expanded ? "h-full" : "")}>
     <div ref={container} className={"mediaVideo min-h-0 overflow-hidden rounded-lg " + (expanded ? "flex-1" : "max-h-80")} />
-    <div className="flex justify-center gap-1">
+    <div className="media-frame-actions nodrag nopan flex justify-center gap-1">
       {(["first", "current", "last"] as const).map(position =>
         <Button size="sm" className="min-w-0 bg-foreground/10 px-2 text-xs text-foreground" variant="ghost" key={position}
           aria-label={"截取" + frameLabels[position]} isDisabled={!ready || busy}

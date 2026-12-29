@@ -1,7 +1,7 @@
 import { useLocation } from "react-router-dom";
 import { takeCreation } from "./creation";
 import { Button } from "@heroui/react";
-import { MessagesSquare } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { EditorContext } from "../canvas/editor";
 import { useUser } from "../session";
 import { createAssistant } from "./runtime";
@@ -11,7 +11,9 @@ import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef
 
 const Conversation = lazy(() => import("./conversation").then(module => ({ default: module.Conversation })));
 
-export function AssistantDock({ children, projectId }: { children: ReactNode; projectId: number }) {
+export function AssistantDock({ children, projectId, canSendCreation, manager }: {
+  manager: ReactNode; children: ReactNode; projectId: number; canSendCreation: boolean;
+}) {
   const user = useUser();
   const editor = useContext(EditorContext);
   const current = useRef(editor);
@@ -27,9 +29,14 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
     if (!input) return;
     started.current = true;
     setExpanded(true);
-    void assistant.send(input);
-  }, [assistant, editor, state, user.id, projectId]);
-  const [width, setWidth] = useState(400);
+    if (canSendCreation) void assistant.send(input);
+    else {
+      const { prompt, enclosures, providerId, modelId } = input;
+      assistant.update("", { draft: prompt, enclosures, providerId, modelId,
+        problem: "初始画布未能打开，创作内容已保留在草稿中，未自动发送。请核对当前画布。" });
+    }
+  }, [assistant, editor, state, user.id, projectId, canSendCreation]);
+  const [width, setWidth] = useState(386);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const maxWidth = () => Math.min(740, Math.floor(window.innerWidth * 0.46));
@@ -44,42 +51,53 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
   }, [width]);
 
   function close() {
+    setFocusRequest(0);
     setExpanded(false);
     requestAnimationFrame(() => trigger.current?.focus());
   }
 
-  const handoff = useMemo(() => ({
-    attachCanvasText(source: CanvasTextRef, label: string, scopeLabel?: string) {
+  const [focusRequest, setFocusRequest] = useState(0);
+  const handoff = useMemo(() => {
+    function show() {
       if (!started.current) void assistant.start();
       started.current = true;
       setExpanded(true);
-      const { active, threads } = assistant.store.getState();
-      const currentThread = threads[active];
-      const existing = currentThread?.enclosures ?? [];
-      const key = `canvasText:${source.nodeId}:${source.range ? `${source.range.start}-${source.range.end}` : "all"}`;
-      const next = [
-        ...existing.filter(item => item.key !== key),
-        { key, kind: "canvasText" as const, name: label, source, scopeLabel },
-      ];
-      assistant.update(active, { enclosures: next });
-    },
-  }), [assistant]);
+    }
+    return {
+      show,
+      openConversation() {
+        show();
+        setFocusRequest(value => value + 1);
+      },
+      attachCanvasText(source: CanvasTextRef, label: string, scopeLabel?: string) {
+        show();
+        const { active, threads } = assistant.store.getState();
+        const currentThread = threads[active];
+        const existing = currentThread?.enclosures ?? [];
+        const key = `canvasText:${source.nodeId}:${source.range ? `${source.range.start}-${source.range.end}` : "all"}`;
+        const next = [
+          ...existing.filter(item => item.key !== key),
+          { key, kind: "canvasText" as const, name: label, source, scopeLabel },
+        ];
+        assistant.update(active, { enclosures: next });
+      },
+    };
+  }, [assistant]);
 
-  return <AssistantHandoffContext value={handoff}><main className="flex h-dvh overflow-hidden">
-    <div className="relative min-w-0 flex-1">
-      {children}
-      {!expanded && <div className="canvasIsland right-4 bottom-4">
-        <Button ref={trigger} isDisabled={!editor && !!state?.creation} aria-controls="agentPanel" aria-label="打开助手" aria-expanded={false} onPress={() => {
-          if (!started.current) void assistant.start();
-          started.current = true;
-          setExpanded(true);
-        }} variant="ghost">
-          <MessagesSquare size={18} />助手
-        </Button>
-      </div>}
+  return <AssistantHandoffContext value={handoff}><main className="ws-shell">
+    <div className="flex min-w-0 flex-1">
+      {manager}
+      <div className="ws-stage">
+        {children}
+        {!expanded && <>
+          <Button className="ws-ask" ref={trigger} isDisabled={!editor && !!state?.creation} aria-controls="agentPanel" aria-label="打开助手" aria-expanded={false} onPress={handoff.show} variant="ghost">
+            <Sparkles size={15} />与 AI 对话
+          </Button>
+        </>}
+      </div>
     </div>
     <aside ref={panel} id="agentPanel" aria-label="AI 对话" tabIndex={-1} hidden={!expanded}
-      className="relative flex shrink-0 flex-col border-l border-border bg-surface outline-none"
+      className="ws-side ws-side-right outline-none"
       style={{ width, display: expanded ? "flex" : "none" }}
       onKeyDown={event => {
         if (!event.defaultPrevented && event.key === "Escape" && !event.nativeEvent.isComposing) close();
@@ -96,7 +114,7 @@ export function AssistantDock({ children, projectId }: { children: ReactNode; pr
         onPointerMove={event => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) resize(window.innerWidth - event.clientX);
         }} />
-      {expanded && <Suspense fallback={<p role="status">正在加载助手…</p>}><Conversation assistant={assistant} close={close} /></Suspense>}
+      {expanded && <Suspense fallback={<p role="status">正在加载助手…</p>}><Conversation focusRequest={focusRequest} assistant={assistant} close={close} /></Suspense>}
     </aside>
   </main></AssistantHandoffContext>;
 }

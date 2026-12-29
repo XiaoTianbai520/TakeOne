@@ -94,8 +94,9 @@ public class AssetLibraryController {
             @RequestParam(required = false) String origin,
             @RequestParam(required = false) String canvasFileId, @RequestParam(required = false) String subjectId,
             @RequestParam(required = false) Long projectId, @RequestParam(required = false) String mediaType,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size) {
-        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size, canvasFileId, subjectId, origin));
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size,
+            @RequestParam(required = false) String q) {
+        return ApiResponse.success(history.list(identity.resolve(request), projectId, mediaType, page, size, canvasFileId, subjectId, origin, q));
     }
 
     @GetMapping("/assets/{id}/references/{ordinal}/{index}")
@@ -117,8 +118,9 @@ public class AssetLibraryController {
     @GetMapping("/my-uploads")
     public ApiResponse<UploadHistoryService.Page> listUploads(HttpServletRequest request,
             @RequestParam(required = false) Long projectId, @RequestParam(required = false) String mediaType,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size) {
-        return ApiResponse.success(uploads.list(identity.resolve(request), projectId, mediaType, page, size));
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "36") int size,
+            @RequestParam(required = false) String q) {
+        return ApiResponse.success(uploads.list(identity.resolve(request), projectId, mediaType, page, size, q));
     }
 
     @GetMapping("/my-uploads/{id}")
@@ -226,7 +228,17 @@ public class AssetLibraryController {
     @GetMapping("/assets/{id}/raw")
     public void raw(HttpServletRequest request, HttpServletResponse response, @PathVariable String id,
             @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
-        var raw = service.openRaw(identity.resolve(request), id, range);
+        writeMedia(response, service.openRaw(identity.resolve(request), id, range), range);
+    }
+
+    @GetMapping("/assets/{id}/cover")
+    public void cover(HttpServletRequest request, HttpServletResponse response, @PathVariable String id,
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String range) throws IOException {
+        writeMedia(response, service.openCover(identity.resolve(request), id, range), range);
+    }
+
+    private static void writeMedia(HttpServletResponse response, AssetLibraryService.RawContent raw, String range)
+            throws IOException {
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
                 .filename(raw.displayName(), StandardCharsets.UTF_8).build().toString());
         PersonalSubjectController.writePart(response, raw.part(), range);

@@ -1,7 +1,8 @@
+import { waitForCompletedTask } from "../mediaTask";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 import { placeFixtures, uploadFixture } from "./placement";
 
@@ -70,9 +71,7 @@ test("对话合成固定分镜与配音，交付和项目文件均可重开播�
       const idempotencyKey = crypto.randomUUID();
       const data = {projectId,idempotencyKey,providerId:"studio",modelId:"clip",mediaType:"video",prompt};
       await expect(await page.request.post("/api/ai/media/tasks",{data})).toBeOK();
-      const task = async () => (await (await page.request.get("/api/ai/media/tasks/by-key",{params:{projectId,idempotencyKey}})).json()).data;
-      await expect.poll(async () => (await task()).status).toBe("completed");
-      const {resultFiles,resultAssets} = await task();
+      const {resultFiles,resultAssets} = await waitForCompletedTask(page.request, { projectId, idempotencyKey });
       const value = {url:resultFiles[0],mimeType:resultAssets[0].mimeType,assetId:resultAssets[0].assetId};
       doc.nodes.push({id,type:"videoGenerationNode",position:{x:doc.nodes.length*350,y:200},
         data:{label:prompt,prompt,outputs:{video:{dataType:"VIDEO",value}}}});
@@ -365,7 +364,7 @@ test("全屏剪辑器多轨编辑、音画联动、双剪辑器选材、版本�
   await expect(modal.getByRole("button", { name: "导出成片到画布", exact: true })).toBeInViewport();
 
   // 真实 <video> 当前仍使用已采用的 5 秒蓝色素材（未自动覆盖为 8 秒绿色）
-  const stageVideo = modal.locator("video");
+  const stageVideo = modal.getByLabel(/^时间轴主预览 /);
   await expect.poll(() => stageVideo.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
   const frame = () => stageVideo.evaluate((video: HTMLVideoElement) => {
     if (video.readyState < 2) return;

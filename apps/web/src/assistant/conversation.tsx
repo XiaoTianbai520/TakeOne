@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Bubble, Sender, Think, XProvider } from "@ant-design/x";
 import { XMarkdown } from "@ant-design/x-markdown";
 import { Button, Dropdown } from "@heroui/react";
-import { ArrowUp, FileText, History, Lock, PanelRightClose, Plus, Share2, Square } from "lucide-react";
+import { ArrowUp, FileText, History, Lock, Sparkles, X, Plus, Share2, Square } from "lucide-react";
 import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { EditorContext } from "../canvas/editor";
 import { useStore } from "zustand";
@@ -261,22 +261,36 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
   </section>;
 }
 
-export function Conversation({ assistant, close }: { assistant: Assistant; close: () => void }) {
+export function Conversation({ assistant, close, focusRequest }: { focusRequest?: number; assistant: Assistant; close: () => void }) {
   const { active, threads, busy, error } = useStore(assistant.store);
   const thread = threads[active];
+  const handled = useRef(0);
+  useLayoutEffect(() => {
+    if (busy || thread.preparing || !focusRequest || handled.current === focusRequest) return;
+    if (thread.parentFile) {
+      assistant.switchRelated(thread.parentFile);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLTextAreaElement>('#agentPanel textarea[aria-label="消息"]');
+      input?.focus();
+      if (input && document.activeElement === input) handled.current = focusRequest;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [assistant, busy, thread.preparing, thread.parentFile, focusRequest]);
   const parentThread = thread.parentFile ? threads[thread.parentFile] : undefined;
   const subQuestions = pendingSubAgentQuestions(thread, threads);
   return <XProvider theme={{ token: {
     colorPrimary: "var(--foreground)", colorText: "var(--foreground)", colorTextPlaceholder: "var(--muted)",
     colorBorder: "var(--border)", colorBgContainer: "var(--surface)", colorFillTertiary: "var(--default)",
   } }}>
-    <header className="flex items-center gap-1 border-b border-border px-4 py-3">
-      <h2 className="mr-auto truncate font-medium">{thread.name}</h2>
+    <header className="ws-side-head"><Sparkles size={15} />
+      <h2 className="mr-auto truncate font-medium">{thread.file ? thread.name : "TakeOne 助手"}</h2>
       <span title="新建对话（审批模式将重置为「需审批」）">
         <Button variant="ghost" isDisabled={busy || thread.preparing} isIconOnly aria-label="新建对话" onPress={() => void assistant.select()}><Plus size={17} /></Button>
       </span>
       {!thread.preparing && <HistoryMenu assistant={assistant} />}
-      <Button variant="ghost" isIconOnly aria-label="收起助手" onPress={close}><PanelRightClose size={17} /></Button>
+      <Button variant="ghost" isIconOnly aria-label="收起助手" onPress={close}><X size={16} /></Button>
     </header>
     {error && <p role="alert" className="m-3 text-danger">{error}<Button onPress={() => void assistant.start()}>重试</Button></p>}
     {busy ? <p role="status" className="p-4 text-muted">正在加载对话…</p> : <>

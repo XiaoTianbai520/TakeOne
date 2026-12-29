@@ -38,7 +38,7 @@ function isMediaFile(file: File, types: string[]) {
   return types.some(type => mime.startsWith(type + "/"));
 }
 
-export function MediaUpload({ node, compact }: { node?: CanvasNode; compact?: boolean }) {
+export function MediaUpload({ node, compact, ref }: { ref?: React.Ref<HTMLButtonElement>; node?: CanvasNode; compact?: boolean }) {
   const editor = useEditor();
   const { id: account } = useUser();
   const flow = useReactFlow();
@@ -149,14 +149,14 @@ export function MediaUpload({ node, compact }: { node?: CanvasNode; compact?: bo
     const el = event.target;
     if (!(el instanceof Element) || el.closest('input, textarea, [contenteditable], [role="textbox"]')) return;
     if (event instanceof DragEvent) {
-      if (!el.closest(".canvasStage") || !event.dataTransfer?.types.includes("Files")) return;
+      if (!el.closest(".canvasStage, .ws-empty") || !event.dataTransfer?.types.includes("Files")) return;
       event.preventDefault();
       if (event.type === "drop") {
         const id = el.closest(".react-flow__node")?.getAttribute("data-id");
         const target = editor.store.getState().document.nodes.find(n => n.id === id && n.type?.endsWith("GenerationNode"));
         start(event.dataTransfer.files, target, target ? undefined : flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
       }
-    } else if (event.clipboardData?.files.length && (el === document.body || el.closest(".canvasStage, .canvasIsland"))) {
+    } else if (event.clipboardData?.files.length && (el === document.body || el.closest(".canvasStage, .canvasIsland, .ws-rail, .ws-bl, .ws-empty"))) {
       event.preventDefault();
       start(event.clipboardData.files);
     }
@@ -193,7 +193,7 @@ export function MediaUpload({ node, compact }: { node?: CanvasNode; compact?: bo
         event.target.value = "";
       }} />
     <span title={tooltip} className="nodrag nopan">
-      <Button isIconOnly={!node || compact} size={node ? "sm" : "md"} variant="ghost" aria-label={title}
+      <Button ref={ref} isIconOnly={!node || compact} size={node ? "sm" : "md"} variant="ghost" aria-label={title}
         onPress={() => input.current?.click()}>
         <Upload size={node ? 15 : 19} />{node && !compact && title}
       </Button>

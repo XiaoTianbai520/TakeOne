@@ -10,7 +10,8 @@ const technical = /@toonflow\/|toonflowCanvas|toonflowAgent|toonflow:|toonflow_|
 export function checkWebSource(source, path) {
   const errors = [];
   if (path.endsWith(".vue")) errors.push("[retired] " + path);
-  const lines = source.replace(/(?<!\w)\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, " ")).split(/\r?\n/);
+  const stripped = source.replace(/(?<!\w)\/\*[\s\S]*?\*\//g, match => match.replace(/[^\n]/g, " "));
+  const lines = stripped.split(/\r?\n/);
   for (const [i, line] of lines.entries()) {
     if (/^\s*\/\//.test(line)) continue;
     const report = name => errors.push("[" + name + "] " + path + ":" + (i + 1));
@@ -19,6 +20,17 @@ export function checkWebSource(source, path) {
     if (/\bassetPrototype\b/.test(line)) report("prototype");
     if (path !== "package.json" && /(?:(?:["'\x60]|(?<![=])>)[^"'\x60<>]*?)\btoonflow\b/i.test(line.replace(technical, ""))) report("brand");
     if (/\/(library|assetLibrary)\//.test(path) && /档案|待整理|精选|收藏/.test(line)) report("glossary");
+    if (/^apps\/web\/src\//.test(path) && path !== "apps/web/src/lib/workspaceFileClient.ts" &&
+        /["'\x60]\/api\/workspaces\/files\/(?!read\?)/.test(line)) report("files-client");
+    if (/^tests\/e2e\/react\//.test(path) && /\.(?:ant|heroui)-/.test(line)) report("e2e-selector");
+  }
+  if (path.endsWith(".tsx")) {
+    for (const match of stripped.matchAll(/<div\b[^>]*\brole="dialog"[^>]*>/g)) {
+      if (!/\bdata-focus-managed\b/.test(match[0])) {
+        const lineNo = stripped.slice(0, match.index).split(/\r?\n/).length;
+        errors.push("[dialog] " + path + ":" + lineNo);
+      }
+    }
   }
   return errors;
 }
@@ -28,6 +40,13 @@ export function runWebChecks() {
   for (const folder of ["apps/web/src", "packages/modelIcons/src"]) {
     for (const entry of readdirSync(join(root, folder), { recursive: true, withFileTypes: true })) {
       if (!entry.isFile() || !/\.(vue|tsx?|jsx?|css|scss)$/.test(entry.name)) continue;
+      const path = relative(root, join(entry.parentPath, entry.name)).split(sep).join("/");
+      errors.push(...checkWebSource(read(path), path));
+    }
+  }
+  if (existsSync(join(root, "tests/e2e/react"))) {
+    for (const entry of readdirSync(join(root, "tests/e2e/react"), { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
       const path = relative(root, join(entry.parentPath, entry.name)).split(sep).join("/");
       errors.push(...checkWebSource(read(path), path));
     }

@@ -9,6 +9,9 @@ import { activeCandidateIndex, waitingInputs } from "./connections";
 import { useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
 import { candidatesOf, useGenerationTask } from "./generationTask";
+import { InlinePromptComposer } from "./inlinePromptComposer";
+import { PromptToolbar } from "./promptToolbar";
+import { ModelInputPreview } from "./modelInputPreview";
 import { MediaUpload } from "./mediaUpload";
 import { MediaPreview } from "./mediaPreview";
 import { useReferenceInput } from "./referenceInput";
@@ -47,7 +50,7 @@ function Gallery({ node, type, select }: { node: CanvasNode; type: MediaType; se
 }
 
 type Job = ReturnType<typeof useGenerationTask>;
-type Props = { node: CanvasNode; type: MediaType; onOpenChange?: (open: boolean) => void };
+type Props = { inline?: boolean; node: CanvasNode; type: MediaType };
 
 function Speakers({ node, model, job }: { node: CanvasNode; model?: MediaModel; job: Job }) {
   const nodes = useCanvas(state => state.document.nodes);
@@ -173,30 +176,7 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
         if (event.currentTarget.open) event.currentTarget.scrollIntoView({block: "nearest"});
       }}>
         <summary className="cursor-pointer">模型输入预览</summary>
-        {refs.problem ? <p role="alert" className="mt-2">{refs.problem}</p> :
-          <p aria-label="模型收到的文字" className="mt-2 leading-6 whitespace-pre-wrap break-all">{refs.text || (model?.protocol === "comfyui" ? "此工作流未绑定可预览的提示词" : "")}</p>}
-          {refs.images.map(({sourceId, name, file, role}, index) => {
-            const title = "图 " + (index + 1) + " · " + name + " · " + role;
-            const frame = refs.frames.find(item => item.sourceId === sourceId);
-            if (frame) return accepted === false ? null : <figure key={sourceId} className="mt-2 grid gap-2">
-              <img alt={title} src={"data:image/jpeg;base64," + frame.jpeg} className="max-h-44 w-full rounded-lg object-contain" />
-              <figcaption className="break-all text-xs">{title}</figcaption>
-            </figure>;
-            return <figure key={sourceId + ":" + index} className="mt-2 flex items-center gap-3">
-              <div className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-surface">
-                <MediaPreview thumbnail file={file} output="image" name={title} />
-              </div>
-              <figcaption className="break-all text-xs">{title}</figcaption>
-            </figure>;
-          })}
-          {(["video", "audio"] as const).map(kind => (kind === "video" ? refs.videos : refs.audios)
-            .map(({sourceId, name, file, role}, index) => {
-              const title = titles[kind] + " " + (index + 1) + " · " + name + " · " + role;
-              return <figure key={sourceId} className="mt-2 grid gap-2">
-                <figcaption className="break-all text-xs">{title}</figcaption>
-                <MediaPreview file={file} output={kind} name={title} />
-              </figure>;
-            }))}
+        <ModelInputPreview refs={refs} model={model} accepted={accepted} />
           {!!refs.frames.length && <section className="mt-3 grid gap-2">
             <p className="text-xs text-muted">此模型仅接收图片。关键帧仅用于本次生图，保留主体原片，不新增素材。</p>
             <div className="flex items-center gap-2">
@@ -228,8 +208,8 @@ function Editor({ node, type, job, close }: Props & { job: Job; close: () => voi
   </div>;
 }
 
-export function Generation({ node, type, onOpenChange }: Props) {
-  const [open, setOpenState] = useState(false);
+export function Generation({ node, type, inline }: Props) {
+  const [open, setOpen] = useState(false);
   const document = useCanvas(state => state.document);
   const job = useGenerationTask(node, type);
   const title = titles[type] + "生成";
@@ -237,10 +217,6 @@ export function Generation({ node, type, onOpenChange }: Props) {
   const count = candidates.length;
   const activeIdx = activeCandidateIndex(node, type);
   const waiting = waitingInputs(document, node.id);
-  function setOpen(next: boolean) {
-    setOpenState(next);
-    onOpenChange?.(next);
-  }
   return <div className="nodrag nopan grid gap-2 px-3 pb-3">
     {count > 1 && <div className="flex items-center justify-between gap-1 rounded-xl bg-background px-2 py-1 text-xs" aria-label="候选切换">
       <span className="shrink-0 text-muted">候选 {activeIdx + 1}/{count}</span>
@@ -264,8 +240,11 @@ export function Generation({ node, type, onOpenChange }: Props) {
     <div className="flex items-center justify-between gap-2">
       <span className="truncate text-xs text-muted">{job.status || (waiting.waiting ? "等待输入" : count ? count + " 个结果" : "待生成")}</span>
       <MediaUpload node={node} compact />
-      <Button size="sm" variant="secondary" onPress={() => setOpen(true)}><SlidersHorizontal size={14} />编辑{title}</Button>
+      <span title="完整配置"><Button size="sm" variant="secondary" onPress={() => setOpen(true)}><SlidersHorizontal size={14} />编辑{title}</Button></span>
     </div>
+    {inline && !open && <PromptToolbar>
+      <InlinePromptComposer node={node} type={type} job={job} />
+    </PromptToolbar>}
     {open && <Modal.Backdrop isOpen onOpenChange={setOpen} variant="opaque">
       <Modal.Container placement="center">
         <Modal.Dialog aria-label={title} className="grid h-[min(640px,88vh)] w-[min(940px,90vw)] max-w-none grid-rows-[auto_minmax(0,1fr)] gap-4">

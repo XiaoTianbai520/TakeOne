@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "@heroui/styles";
+@import "./canvas/workbench.css";
+@import "./entry.css";
 
 :root {
   --background: #0d0d0d;
@@ -41,18 +43,6 @@ body {
   --warning: #b45309;
   --warning-surface: rgba(217, 119, 6, 0.1);
   --warning-border: rgba(217, 119, 6, 0.45);
-}
-
-.settingsDialog {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  width: min(1024px, 90vw);
-  max-width: none;
-  height: min(720px, 86vh);
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 20px;
 }
 
 :root[data-reduce-motion="true"] *,

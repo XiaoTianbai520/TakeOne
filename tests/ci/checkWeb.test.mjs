@@ -29,3 +29,38 @@ test("标准表单使用 HeroUI，原生文件选择器仍可隐藏", () => {
   }
   assert.deepEqual(checkWebSource('<input hidden type="file" />', "apps/web/src/file.tsx"), []);
 });
+
+test("拦截绕过 workspaceFileClient、无焦点管理的原生 dialog 与 E2E 第三方内部类名", () => {
+  assert.match(
+    checkWebSource('request({ url: "/api/workspaces/files/stat" })', "apps/web/src/canvas/foo.tsx").join(),
+    /files-client/,
+  );
+  assert.deepEqual(
+    checkWebSource('client.get("/api/workspaces/files/stat")', "apps/web/src/lib/workspaceFileClient.ts"),
+    [],
+  );
+  assert.deepEqual(
+    checkWebSource('const src = "/api/workspaces/files/read?" + q;', "apps/web/src/files/open.tsx"),
+    [],
+  );
+  assert.match(
+    checkWebSource('<div role="dialog" aria-modal="true">hi</div>', "apps/web/src/canvas/modal.tsx").join(),
+    /dialog/,
+  );
+  assert.deepEqual(
+    checkWebSource('<div role="dialog" aria-modal="true" data-focus-managed="true">hi</div>', "apps/web/src/canvas/modal.tsx"),
+    [],
+  );
+  assert.match(
+    checkWebSource('page.locator(".ant-modal-content")', "tests/e2e/react/demo.spec.ts").join(),
+    /e2e-selector/,
+  );
+  assert.match(
+    checkWebSource('page.locator(".heroui-button")', "tests/e2e/react/demo.spec.ts").join(),
+    /e2e-selector/,
+  );
+  assert.deepEqual(
+    checkWebSource('page.getByRole("dialog", { name: "设置" })', "tests/e2e/react/demo.spec.ts"),
+    [],
+  );
+});

@@ -1,6 +1,8 @@
+import { waitForCompletedTask } from "../mediaTask";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
+import { editableCanvas } from "./canvasFixture";
 import { configuredMember } from "./account";
 import { placeFixtures, uploadFixture } from "./placement";
 
@@ -9,9 +11,6 @@ async function setup(page: Page, username: string, library = false) {
   const projectId = (await (await page.request.post("/api/workspaces/projects", { data: { name: "音视频" } })).json()).data.id;
   const params = { projectId, path: "分镜.json" };
   const read = async () => (await page.request.get("/api/workspaces/files/read", { params })).json();
-  const write = async (data: object) => (await page.request.put("/api/workspaces/files/write", {
-    params, data: Buffer.from(JSON.stringify(data)), headers: { "Content-Type": "application/octet-stream" },
-  })).status();
   const sources = [await uploadFixture(page, projectId, "正面.png")];
   // FFmpeg 生成的 8 kHz 单音与 10 fps 蓝屏，按实际文件探测时长，不依赖客户端标注。
   for (const [kind, format, seconds] of [
@@ -23,6 +22,7 @@ async function setup(page: Page, username: string, library = false) {
     }
   }
   await placeFixtures(page, projectId, params.path, library ? sources.slice(0, 1) : sources, true);
+  const { writeStatus: write } = await editableCanvas(page, projectId, params.path);
   return { projectId, read, write };
 }
 
@@ -63,19 +63,22 @@ test("主体音视频在设置中试听、递补主图、取消暂存和切换�
   const button = (name: string) => page.getByRole("button", {name, exact: true});
   const panel = page.getByRole("dialog", {name: "主体设置"});
   const saved = page.getByText("已保存", { exact: true });
-  const voice = button("音色");
-  const video = button("独立视频");
+  const voice = button("+ 音色");
+  const video = button("+ 独立视频");
   const save = button("保存");
   await button("添加主体节点").click();
   await button("添加素材").click();
   await expect(voice).toBeDisabled();
   await page.getByRole("textbox", {name: "主体名称"}).fill("夏禾");
   await page.getByRole("textbox", {name: "主体描述"}).fill("声线轻快");
+  await button("+ 图片").click();
   await button("添加 正面").click();
   await expect(video).toBeDisabled();
+  await button("+ 图片").click();
   await button("我上传的").click();
   await button("添加 侧面.png").click();
   await voice.click();
+  await button("我上传的").click();
   for (const t of [1.9, 5.1]) await expect(button("添加 样本" + t + ".ogg")).toBeDisabled();
   await expect(button("添加 样本5.ogg")).toBeEnabled();
   await button("添加 样本2.ogg").click();
@@ -105,6 +108,7 @@ test("主体音视频在设置中试听、递补主图、取消暂存和切换�
     await expect(video).toBeDisabled();
   }
   await removeInputs();
+  await button("+ 图片").click();
   await button("添加 正面").click();
   await expect(save).toBeEnabled();
   await button("取消").click();
@@ -122,7 +126,7 @@ test("主体音视频在设置中试听、递补主图、取消暂存和切换�
   await expect(button("添加 样本2.webm")).toBeEnabled();
   await button("添加 样本15.webm").click();
   await expect.poll(() => panel.locator("video").first().evaluate((el: HTMLMediaElement) => el.duration)).toBe(15);
-  await expect(button("图片")).toBeDisabled();
+  await expect(button("+ 图片")).toBeDisabled();
   await expect(voice).toBeDisabled();
   await page.screenshot({path: ".tmp/react/subject-video.png"});
   await save.click();
@@ -160,17 +164,15 @@ test("主体音视频从生成历史使用真实产物音色", async ({page}) =>
     await expect(await page.request.post("/api/ai/media/tasks", {data: {
       projectId, idempotencyKey, providerId:"sound", modelId:"speech", mediaType:"audio", prompt:"你好",
     }})).toBeOK();
-    const task = async () => (await (await page.request.get("/api/ai/media/tasks/by-key", {
-      params:{projectId,idempotencyKey},
-    })).json()).data;
-    await expect.poll(async () => (await task()).status).toBe("completed");
-    expect((await task()).resultAssets[0].durationMs).toBe(4066);
+    const task = await waitForCompletedTask(page.request, { projectId, idempotencyKey });
+    expect(task.resultAssets[0].durationMs).toBe(4066);
     const button = (name: string) => page.getByRole("button", {name, exact:true});
     await page.goto("/#/workspace?projectId=" + projectId);
     await button("添加主体节点").click();
     await button("添加素材").click();
+    await button("+ 图片").click();
     await button("添加 夏禾").click();
-    await button("音色").click();
+    await button("+ 音色").click();
     await button("生成历史").click();
     await page.getByRole("dialog", {name: "主体设置"}).getByRole("button", {name:/^添加 /}).click();
     await expect(page.getByRole("slider", {name:"音频波形"})).toHaveAttribute("aria-disabled","false");

@@ -1,8 +1,9 @@
-import { Button, Label, Switch, TextArea } from "@heroui/react";
+import { Button, TextArea } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import { useState } from "react";
 import { errorText, queryClient, request, useUser } from "../session";
+import { PreferenceRow } from "./preferenceRow";
 import { saveSettings, useSettings } from "./store";
 
 type Snapshot = { content: string; revision: string };
@@ -22,17 +23,10 @@ export function Memory() {
     }
   }
 
-  return <div className="grid gap-6 text-sm">
-    <div className="grid gap-2">
-      <Switch isSelected={personalization?.memoryEnabled !== false} onChange={value => void toggle(value)}>
-        <Switch.Content className="w-full justify-between">
-          <Label>启用个人记忆</Label>
-          <Switch.Control><Switch.Thumb /></Switch.Control>
-        </Switch.Content>
-      </Switch>
-      <p className="text-muted">助手会在后续对话中参考你的偏好。关闭后仍保留已保存的内容。</p>
-      {error && <p role="alert" className="text-danger">{error}</p>}
-    </div>
+  return <div className="grid gap-3 text-sm">
+    <PreferenceRow label="启用个人记忆" description="助手会在后续对话中参考你的偏好。关闭后仍保留已保存的内容。"
+      selected={personalization?.memoryEnabled !== false} onChange={value => void toggle(value)} />
+    {error && <p role="alert" className="text-danger">{error}</p>}
     <DocumentEditor name="memory" title="个人记忆" />
     <DocumentEditor name="agents" title="AGENTS.md 行为准则" />
   </div>;
@@ -90,7 +84,7 @@ function DocumentEditor({ name, title }: { name: "memory" | "agents"; title: str
     }
   }
 
-  return <section className="grid gap-2 border-t border-border pt-4">
+  return <section className="settings-card grid gap-2">
     <div className="flex items-center justify-between">
       <h3 className="font-semibold">{title}</h3>
       <span className="text-muted">{dirty && "未保存 · "}{content.length} / 20000</span>

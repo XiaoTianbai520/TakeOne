@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -11,6 +11,7 @@ test("画布副本批量放入、重名、取消和撤销", async ({ page }) => 
   const root = "/api/workspaces/files/read?projectId=" + project.id + "&path=";
   await page.goto("/#/workspace?projectId=" + project.id);
   await button(page, "素材库").click();
+  await button(page, "我上传的").click();
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button(page, "上传媒体").click()]);
   await chooser.setFiles(["夏禾", "林川"].map(name => ({ name: name + ".png", mimeType: "image/png", buffer: png })));
   for (const name of ["夏禾", "林川"]) {
@@ -25,6 +26,7 @@ test("画布副本批量放入、重名、取消和撤销", async ({ page }) => 
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
   await page.goto("/#/home");
   await button(page, "素材库").click();
+  await button(page, "我上传的").click();
   for (const name of ["夏禾", "林川"]) {
     await page.getByRole("checkbox", { name: "选择 " + name + ".png" }).check({ force: true });
   }
@@ -37,6 +39,7 @@ test("画布副本批量放入、重名、取消和撤销", async ({ page }) => 
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
   for (let i = 1; i <= 2; i++) {
     await button(page, "素材库").click();
+    await button(page, "我上传的").click();
     await button(page, "查看 夏禾.png").click();
     await button(page, "添加到画布").click();
     await button(page, "确认分享并添加").click();
@@ -85,6 +88,7 @@ test("画布副本从首页放入已有画布", async ({ page }) => {
   expect(ids).toHaveLength(1);
   await page.goto("/#/home");
   await button(page, "素材库").click();
+  await button(page, "我上传的").click();
   await button(page, "查看 夏禾.png").click();
   await button(page, "添加到画布").click();
   await button(page, "剧组").click();

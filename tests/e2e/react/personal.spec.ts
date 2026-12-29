@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
-import { expect, test, type Page } from "@playwright/test";
-import { configuredMember, registerMember } from "./account";
+import { expect, test, type Page } from "../browserTest";
+import { configuredMember, logoutFromAccountMenu, registerMember } from "./account";
 
 async function login(page: Page, member: { username: string; password: string }) {
   await page.getByLabel("用户名").fill(member.username);
@@ -44,7 +44,7 @@ test("个人设置 · 引导修正缺项，重登后校验已保存的模型，�
     await page.screenshot({ path: ".tmp/react/hello68.png", animations: "disabled" });
     await enter.click();
     await expect(page).toHaveURL(/#\/home$/);
-    await page.getByRole("button", { name: "退出登录" }).click();
+    await logoutFromAccountMenu(page);
     await login(page, member);
     const panel = await openPanel(page, "文本模型");
     await panel.getByRole("button", { name: "编辑 编剧" }).click();
@@ -56,12 +56,11 @@ test("个人设置 · 引导修正缺项，重登后校验已保存的模型，�
     await panel.getByRole("button", { name: "保存修改" }).click();
     await expect(panel.getByText("分镜助手")).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "退出登录" }).click();
+    await logoutFromAccountMenu(page);
     await login(page, member);
     await expect((await openPanel(page, "文本模型")).getByText("分镜助手")).toBeVisible();
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "退出登录" }).click();
-    await expect(page).toHaveURL(/#\/login$/);
+    await logoutFromAccountMenu(page);
     await registerMember(page, "model_peer_68");
     await page.reload();
     await expect(page).toHaveURL(/#\/hello$/);
@@ -99,7 +98,7 @@ test("个人设置 · 账号资料和界面偏好可更改，保留原有配置�
   await panel.getByText("高亮直接连线", { exact: true }).click();
   await expect(panel.getByRole("switch", { name: "高亮直接连线" })).not.toBeChecked();
   await panel.getByRole("button", { name: "关闭设置" }).click();
-  await page.getByRole("button", { name: "退出登录" }).click();
+  await logoutFromAccountMenu(page);
   await login(page, { ...member, password });
   await openPanel(page, "个人账号");
   await expect(panel.getByLabel("昵称")).toHaveValue("灯光师");

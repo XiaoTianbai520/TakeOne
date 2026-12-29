@@ -1,16 +1,22 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Button } from "@heroui/react";
 import { createRoot } from "react-dom/client";
-import { HashRouter, Navigate, useLocation } from "react-router-dom";
+import { createHashRouter, RouterProvider, Navigate, useLocation } from "react-router-dom";
 import { errorText, queryClient, useSession } from "./session";
 import { Login } from "./login";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { Hello } from "./hello";
 import { AccountSettings } from "./settings/appearance";
 import "./style.css";
 
 const ProjectRoute = lazy(() => import("./projects").then(module => ({ default: module.ProjectRoute })));
 const Home = lazy(() => import("./home").then(module => ({ default: module.Home })));
+
+function AccountPages({ workspace }: { workspace: boolean }) {
+  // 草稿只保留在当前账号的页面树里，退出或切换账号时随树销毁。
+  const prompt = useRef("");
+  return workspace ? <ProjectRoute /> : <Home prompt={prompt} />;
+}
 
 function App() {
   const { pathname, search } = useLocation();
@@ -32,14 +38,14 @@ function App() {
     return <Navigate to={target && /^\/workspace(?:\?|$)/.test(target) ? target : "/home"} replace />;
   }
   if (pathname === "/canvas") return <Navigate to={"/workspace" + search} replace />;
-  if (pathname === "/workspace" || pathname === "/home") return <AccountSettings key={session.data.id}>{pathname === "/workspace" ? <ProjectRoute /> : <Home />}</AccountSettings>;
+  if (pathname === "/workspace" || pathname === "/home") return <AccountSettings key={session.data.id}><AccountPages workspace={pathname === "/workspace"} /></AccountSettings>;
   return <Navigate to="/home" replace />;
 }
 
+const router = createHashRouter([{ path: "*", element: <App /> }]);
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
-    <HashRouter>
-      <Suspense fallback={<p role="status">正在加载…</p>}><App /></Suspense>
-    </HashRouter>
+    <Suspense fallback={<p role="status">正在加载…</p>}><RouterProvider router={router} /></Suspense>
   </QueryClientProvider>,
 );

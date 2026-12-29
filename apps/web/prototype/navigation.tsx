@@ -3,7 +3,6 @@ import {
   ArrowUpRight,
   AudioLines,
   BookOpen,
-  Boxes,
   ChevronDown,
   Clapperboard,
   FileText,
@@ -54,16 +53,16 @@ const groups = [
     "内容创作",
     [
       ["text-toc", "长文编辑", FileText],
-      ["subject", "主体设置", Boxes],
+      ["text-inline", "文本写作", FileText],
       ["image-inline", "图片提示词", Image],
       ["audio-inline", "音频提示词", AudioLines],
       ["video-inline", "视频提示词", Video],
     ],
   ],
   [
-    "剪辑与成片",
+    "拼接与成片",
     [
-      ["video-editor", "全屏剪辑器", Clapperboard],
+      ["splice", "拼接视频", Clapperboard],
       ["composed-detail", "成片详情", Film],
     ],
   ],

@@ -1,3 +1,6 @@
+import { QuickSearch } from "./search";
+import { ThemeButton } from "../homeNavigation";
+import { LeaveGuard } from "./leaveGuard";
 import { ProjectOpener } from "../files/open";
 import { ScriptDialog } from "./script";
 import { VideoEditorModal } from "./videoEditorModal";
@@ -13,12 +16,15 @@ import { workspacePath, type Project } from "../projects";
 import { errorText, useUser } from "../session";
 import { SettingsButton } from "../settings/dialog";
 import { AccountMenu, CanvasMoreMenu } from "./actionsMenu";
+import { ManagerPanel } from "./manager";
 import { CanvasStage } from "./stage";
 import { createEditor, EditorContext, type CanvasEditor } from "./editor";
 import { createCanvas, firstCanvas, listCanvases, projectFiles, readCanvasDocument } from "./files";
 import { CanvasNavigation } from "./navigation";
 import { SaveStatus } from "./saveStatus";
 import { useStore } from "zustand";
+
+const homeCanvas = "未命名画布.json";
 
 export default function CanvasWorkspace({ project }: { project: Project }) {
   const user = useUser();
@@ -30,6 +36,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
   const [editor, setEditor] = useState<CanvasEditor>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
+  const [initialLoadFailed, setInitialLoadFailed] = useState(false);
   const [controller] = useState(() => new AbortController());
   const { signal } = controller;
   const scan = useRef<AbortController | null>(null);
@@ -45,7 +52,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
 
   useEffect(() => {
     async function start() {
-      const paths = await firstCanvas(files, signal);
+      const paths = await firstCanvas(files, signal, state?.creation ? homeCanvas : undefined);
       setPaths(paths);
       const previous = sessionStorage.getItem(key);
       const requestedPath = typeof state?.path === "string" && paths.includes(state.path) ? state.path : undefined;
@@ -63,7 +70,11 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
         current.openVideoEditor(state.openVideoEditorId);
       }
     }
-    void start().catch(reason => { if (!signal.aborted) setError(errorText(reason)); }).finally(() => setBusy(false));
+    void start().catch(reason => {
+      if (signal.aborted) return;
+      setInitialLoadFailed(true);
+      setError(errorText(reason));
+    }).finally(() => setBusy(false));
     return () => {
       scan.current?.abort();
       controller.abort();
@@ -155,6 +166,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
 
   return (
     <EditorContext value={editor ?? null}>
+      {editor && <LeaveGuard editor={editor} />}
       <ProjectOpener
         files={files}
         busy={busy}
@@ -169,7 +181,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
             else current.locate(nodeId);
           }
         })}>
-        <AssistantDock projectId={project.id}>
+        <AssistantDock manager={editor && <ManagerPanel />} projectId={project.id} canSendCreation={!initialLoadFailed && editor?.path === homeCanvas}>
           {editor && <ScriptDialog key={editor.key} />}
           {editor && <VideoEditorModal key={editor.key + ":videoEditor"} onReloadConflict={() => void transition(() => load(editor.path), true)} />}
           {editor && <VideoEditorPicker key={editor.key + ":videoEditorPicker"} />}
@@ -180,8 +192,10 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
               </ReactFlowProvider>
             </div>
           )}
-          <div className="canvasIsland right-4 top-4">
+          <div className="ws-tr">
             {editor && <SaveStatus busy={busy} reload={() => void transition(() => load(editor.path), true)} />}
+            {editor && <QuickSearch busy={busy} />}
+            <ThemeButton compact canvas />
             <SettingsButton compact />
             {editor && (
               <WorkspaceMoreMenu

@@ -1,8 +1,9 @@
 import { Button, Modal } from "@heroui/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { NodeMediaValue } from "@/nodes/nodeCore/values";
 import { frameLabels, type FrameHandler } from "../media/frame";
 import { MediaPlayer } from "../media/player";
+import { adjacentPosition } from "./attachMedia";
 import { nextAssetName } from "./assetActions";
 import { useEditor, type CanvasEditor } from "./editor";
 
@@ -11,6 +12,7 @@ type PreviewProps = {
 };
 
 export function MediaPreview({ file, name, output, thumbnail, nodeId, onFrame }: PreviewProps) {
+  const pressStart = useRef<DOMRect | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
   const editor = useEditor();
   const { files } = editor;
@@ -30,8 +32,14 @@ export function MediaPreview({ file, name, output, thumbnail, nodeId, onFrame }:
   if (thumbnail && output === "video") return <video aria-label={name} className="size-full object-contain" src={src} muted />;
   if (thumbnail && output === "audio") return <span>{name}</span>;
   if (nodeId && output === "image" && !thumbnail) return <>
-    <Button variant="ghost" type="button" className="block h-auto min-w-0 whitespace-normal p-0 nodrag nopan w-full cursor-zoom-in" aria-label={"查看大图 " + name}
-      onPress={() => setExpanded(true)}>
+    <Button variant="ghost" type="button" className="block h-auto min-w-0 whitespace-normal p-0 w-full cursor-grab" aria-label={"查看大图 " + name}
+      onPressStart={event => { pressStart.current = event.target.getBoundingClientRect(); }}
+      onPress={event => {
+        // 拖动后按钮仍在指针下，HeroUI 可能补发 press。
+        const from = pressStart.current;
+        const to = event.target.getBoundingClientRect();
+        if (event.pointerType === "keyboard" || !from || Math.hypot(to.x - from.x, to.y - from.y) < 1) setExpanded(true);
+      }}>
       <MediaPlayer src={src} name={name} output={output} />
     </Button>
     {expanded && <Modal.Backdrop isOpen variant="opaque" onOpenChange={setExpanded}>
@@ -59,13 +67,9 @@ function createFrameNode(editor: CanvasEditor, nodeId: string, name: string): Fr
       editor.edit(current => {
         const source = current.nodes.find(item => item.id === nodeId);
         if (!source) throw new Error("原视频节点已移除");
-        const x = source.position.x + 336;
-        let y = source.position.y;
-        while (current.nodes.some(item => item.parentNode === source.parentNode &&
-          Math.abs(item.position.x - x) < 320 && Math.abs(item.position.y - y) < 300)) y += 320;
         const label = nextAssetName(current.nodes, name + " · " + frameLabels[position]);
         const outputs = { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } };
-        const node = { id, type: "imageNode", parentNode: source.parentNode, position: { x, y }, data: { label, outputs } };
+        const node = { id, type: "imageNode", ...adjacentPosition(current.nodes, source), data: { label, outputs } };
         return { ...current, nodes: [...current.nodes, node] };
       }, true);
       added = true;

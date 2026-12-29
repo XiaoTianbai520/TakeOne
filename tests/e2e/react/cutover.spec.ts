@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { expect, test, type APIResponse, type Page } from "@playwright/test";
+import { expect, test, type APIResponse, type Page } from "../browserTest";
 import { loginOrBootstrapAdmin } from "../e2eAdmin";
 import { configuredMember } from "./account";
 import { saveNodeText, unboundTextNodes } from "./canvasFixture";

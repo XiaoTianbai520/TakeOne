@@ -45,6 +45,12 @@ jobs:
         run: bun run tsc -p tests/e2e
       - name: Check types, run fast tests and build
         run: bun run verify
+      - name: Install Playwright Chromium for UI smoke
+        run: bunx playwright install chromium --with-deps
+      - name: Exercise visual comparisons with controlled changes
+        run: node --test tests/visual/designFidelity.test.mjs
+      - name: Run dual-theme UI smoke checks and approved visual baselines
+        run: bun run test:ui-smoke
       - name: Test site isolation and migration planning
         run: bash tests/ci/site.sh
       - name: Build and inspect production image

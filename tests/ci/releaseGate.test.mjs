@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { checkMain, verifyRelease, waitForMain } from "../../scripts/releaseGate.mjs";
 
@@ -66,6 +70,44 @@ test("GitHub Actions 等待超时则拒绝发布", async () => {
     clock += ms;
   }, { timeoutMs: 30000, pollMs: 15000, now: () => clock }), /等待 GitHub Actions 完成超时（status=in_progress）/);
   assert.deepEqual(waits, [15000, 15000]);
+});
+
+test("Jenkins 只归档本次构建的脱敏浏览器报告及 Surefire 结果", t => {
+  const pipeline = readFileSync(new URL("../../Jenkinsfile", import.meta.url), "utf8");
+  assert.match(pipeline, /bash deploy\/ci\/reports.sh \$\{currentBuild.startTimeInMillis\}/);
+  assert.match(pipeline, /archiveArtifacts\(artifacts: reports, followSymlinks: false/);
+  const cwd = mkdtempSync(join(tmpdir(), "takeone-reports-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const bash = process.platform === "win32"
+    ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
+    : "bash";
+  const collect = () => execFileSync(bash, [resolve("deploy/ci/reports.sh"), "1700000000000"],
+    { cwd, encoding: "utf8" }).trim();
+  assert.equal(collect(), "");
+  const browser = "output/playwright/";
+  const java = "apps/server/target/surefire-reports/";
+  for (const dir of [browser, java]) mkdirSync(join(cwd, dir), { recursive: true });
+  const current = ["playwright.log", "progress.jsonl", "summary.json", "failures.json", "trace-2.json"]
+    .map(file => browser + file).concat(java + "TEST-Example.xml", java + "Example.txt");
+  for (const file of [...current, browser + "trace-PRIVATE.json", browser + "image.png", java + "a,b.xml"]) {
+    writeFileSync(join(cwd, file), "");
+  }
+  for (const file of [browser + "trace-1.json", java + "Previous.txt"]) {
+    writeFileSync(join(cwd, file), "");
+    utimesSync(join(cwd, file), 1000, 1000);
+  }
+  assert.deepEqual(collect().split(",").sort(), current.sort());
+});
+
+test("verify:all 在构建后依次运行 UI 冒烟、集成与端到端测试，任一步失败即停止", () => {
+  const { scripts } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  assert.deepEqual(scripts["verify:all"].split(/\s*&&\s*/), [
+    "bun run verify",
+    "bun run test:ui-smoke",
+    "bun run test:integration",
+    "bun run test:e2e:built",
+  ]);
+  assert.equal(scripts["test:ui-smoke"], "bun scripts/uiSmoke.mjs");
 });
 
 test("完整验证期间 main 前移则旧结果失效", async () => {

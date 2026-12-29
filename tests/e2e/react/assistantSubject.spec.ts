@@ -1,6 +1,7 @@
+import { waitForTaskStart } from "../mediaTask";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 import { editableCanvas, saveNodeText } from "./canvasFixture";
 import { switchApprovalMode } from "./modelInput";
@@ -326,37 +327,24 @@ test("助手按剧本缺必要图片时保留音色，重试后仍缺音色时�
     s.delays.set("/audio", new Promise<void>(resolve=>fail=resolve));
     // 核对回执送达前先让页面查询一次。此时恢复键已保存，服务端还不能入队。
     await expect(s.button("确认生成")).toBeVisible();
-    let resume!: () => void;
-    const firstLookup = new Promise<void>(resolve => resume=resolve);
+    const key = Promise.withResolvers<string>();
+    const firstLookup = Promise.withResolvers<void>();
     await page.route("**/api/agent/canvasResult", async route => {
-      await firstLookup;
+      key.resolve((await s.read()).nodes[4].data.generation.key);
+      await firstLookup.promise;
       await route.continue();
     }, {times:1});
-    let lookupKey: string | null = null;
-    const running = page.waitForResponse(async response => {
-      const url = new URL(response.url());
-      if (url.pathname !== "/api/ai/media/tasks/by-key") return false;
-      expect(url.searchParams.get("projectId")).toBe(String(s.projectId));
-      const key = url.searchParams.get("idempotencyKey");
-      const body = await response.json();
-      if (response.status() === 404) {
-        expect(body).toMatchObject({code:404, data:null, message:"媒体生成任务不存在"});
-        lookupKey ??= key;
-        expect(key).toBe(lookupKey);
-        resume();
-        return false;
-      }
-      expect(response.status()).toBe(200);
-      expect(body).toMatchObject({code:200, data:{mediaType:expect.any(String), status:expect.any(String)}});
-      return key === lookupKey && body.data.mediaType === "audio" && ["pending","running"].includes(body.data.status);
-    });
     try {
-      await s.button("确认生成").click();
-      await running;
-      expect(lookupKey).toBeTruthy();
-      expect((await s.read()).nodes[4].data.generation.key).toBe(lookupKey);
+      await Promise.all([
+        waitForTaskStart(page, {
+          projectId: s.projectId, idempotencyKey: key.promise, mediaType: "audio",
+          beforeSubmission: firstLookup.resolve,
+        }),
+        s.button("确认生成").click(),
+      ]);
+      expect((await s.read()).nodes[4].data.generation.key).toBe(await key.promise);
     } finally {
-      resume();
+      firstLookup.resolve();
       fail();
     }
     await expect.poll(()=>s.results.length,{timeout:30000}).toBe(5);
@@ -372,7 +360,7 @@ test("助手按剧本缺必要图片时保留音色，重试后仍缺音色时�
     await page.reload();
     await expect(page.getByText(/音色待补/)).toBeVisible();
     await s.button("主体设置").click();
-    await s.button("音色").click();
+    await s.button("+ 音色").click();
     await s.button("添加 音频生成").click();
     await s.button("保存").click();
     await expect(page.getByText(/含音色/)).toBeVisible();

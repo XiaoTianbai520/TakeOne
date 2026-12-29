@@ -459,7 +459,7 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     });
   });
 
-  it("生成历史支持 origin 筛选（全部来源/模型生成/合成），卡片视频使用 /thumbnail 或 /raw 且重开弹窗保留当前页签与筛选", async () => {
+  it("生成历史支持 origin 筛选（全部来源/模型生成/合成），卡片视频使用 /thumbnail 或 /cover 且重开弹窗保留当前页签与筛选", async () => {
     const historyRequests: Array<Record<string, unknown>> = [];
     const thumbComposed: GenerationHistoryItem = { ...composedItem60s, hasThumbnail: true };
     mockRequest.mockImplementation(async (cfg: { url: string; params?: Record<string, unknown> }) => {
@@ -488,12 +488,13 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     fireEvent.click(screen.getByRole("button", { name: "生成历史" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "合成" })).toBeTruthy());
 
-    // 验证缩略图与 /raw（绝不使用 /content）
+    // 验证缩略图与 /cover，浏览网格不获取计入使用的 /raw 或 /content
     await waitFor(() => {
       const thumbImg = document.querySelector('img[src="/api/asset-library/assets/hist-60s/thumbnail"]');
       expect(thumbImg).toBeTruthy();
-      const rawVideo = document.querySelector('video[src="/api/asset-library/assets/hist-gen-1/raw"]');
-      expect(rawVideo).toBeTruthy();
+      const coverVideo = document.querySelector('video[src="/api/asset-library/assets/hist-gen-1/cover"]');
+      expect(coverVideo).toBeTruthy();
+      expect(document.querySelector('video[src$="/raw"]')).toBeNull();
       expect(document.querySelector('video[src*="/content"]')).toBeNull();
     });
 

@@ -178,6 +178,9 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         String filter = "?projectId=" + project + "&mediaType=image&size=2&page=";
         JsonNode page = editor.request("GET", url + filter + "0", null).data();
         assertThat(page.path("total").asInt()).isEqualTo(4);
+        assertThat(editor.request("GET", url + filter + "0&q=does-not-exist", null).data()
+                .path("total").asInt(-1)).isZero();
+        assertThat(editor.request("GET", url + "?q=" + "x".repeat(257), null).status()).isEqualTo(400);
         assertThat(page.path("items").size()).isEqualTo(2);
         assertThat(page.toString()).doesNotContain("originalPrompt", "provider-x", "私聊", "已解析内容", id);
         JsonNode next = editor.request("GET", url + filter + "1", null).data();
@@ -192,6 +195,11 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 .containsExactlyInAnyOrderElementsOf(results.stream().map(CapturedAsset::assetId).toList());
         assertThat(matches.toString()).doesNotContain("isolated-key", "私聊", "已解析内容", "provider-x", id);
         String detail = url + "/" + results.getFirst().assetId();
+        String asset = "/api/asset-library/assets/" + results.getFirst().assetId();
+        var beforeCover = editor.request("GET", asset, null).data().path("lastUsedAt");
+        assertThat(editor.request("GET", asset + "/cover", null).status()).isEqualTo(200);
+        assertThat(editor.request("GET", asset, null).data().path("lastUsedAt")).isEqualTo(beforeCover);
+        assertThat(outsider.request("GET", asset + "/cover", null).status()).isIn(403, 404);
         JsonNode result = editor.request("GET", detail, null).data();
         assertThat(result.path("originalPrompt").asText()).isEqualTo(original);
         assertThat(result.path("modelLabel").asText()).isEqualTo("创作模型");
@@ -220,11 +228,50 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(personal.path("parameters").path("ratio").asText()).isEqualTo("1:1");
         assertThat(personal.toString()).doesNotContain("isolated-key", "私聊", "已解析内容", "providerId", "projectId", id);
         assertThat(editor.request("GET", saved, null).data().path("total").asInt()).isEqualTo(2);
+        // 按名称查完整结果，再分页。普通字符不能解释为 LIKE 的通配符。
+        String firstName = copies.data().get(0).path("displayName").asText();
+        String query = java.net.URLEncoder.encode(firstName, java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(editor.request("GET", saved + "?size=1&q=" + query, null).data()
+                .path("items").get(0).path("displayName").asText()).isEqualTo(firstName);
+        assertThat(editor.request("GET", saved + "?q=_", null).data().path("total").asInt(-1)).isZero();
+        assertThat(owner.request("GET", saved + "?q=" + query, null).data().path("total").asInt(-1)).isZero();
+        verifyBatchMove(saved, copies.data());
         assertThat(editor.request("POST", saved, Map.of("idempotencyKey", UUID.randomUUID().toString(),
                 "sources", sources)).status()).isEqualTo(404);
         assertThat(editor.request("GET", url + filter + "0", null).status()).isEqualTo(403);
         assertThatThrownBy(() -> search.search(selection, "history", null, null, null, 0, 1))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    private void verifyBatchMove(String saved, JsonNode copies) throws Exception {
+        String folderUrl = "/api/asset-library/folders";
+        var folderBody = Map.of("scope", "personal", "name", "所选作品");
+        String folder = editor.request("POST", folderUrl, folderBody).data().path("id").asText();
+        String foreign = owner.request("POST", folderUrl, folderBody).data().path("id").asText();
+        String move = saved + "/move";
+        var first = Map.of("kind", "media", "id", copies.get(0).path("id").asText(), "expectedVersion", 1);
+        var last = Map.of("kind", "media", "id", copies.get(1).path("id").asText(), "expectedVersion", 1);
+        var items = List.of(first, last);
+        var fractional = Map.of("kind", "media", "id", first.get("id"), "expectedVersion", 1.9);
+        assertThat(editor.request("POST", move, Map.of("folderId", folder, "items", List.of(fractional)))
+                .status()).isEqualTo(400);
+        assertThat(editor.request("POST", move, Map.of("folderId", "root", "items", items)).status()).isEqualTo(200);
+        var body = Map.of("folderId", folder, "items", items);
+        var missingSubject = Map.of("kind", "subject", "id", UUID.randomUUID().toString(), "expectedVersion", 1);
+        assertThat(editor.request("POST", move, Map.of("folderId", folder, "items", List.of(first, first)))
+                .status()).isEqualTo(400);
+        assertThat(editor.request("POST", move, Map.of("folderId", foreign, "items", items))
+                .status()).isIn(403, 404);
+        assertThat(owner.request("POST", move, Map.of("folderId", foreign, "items", items))
+                .status()).isEqualTo(404);
+        assertThat(editor.request("POST", move, Map.of("folderId", folder, "items", List.of(first, missingSubject)))
+                .status()).isEqualTo(404);
+        String filtered = saved + "?folderId=" + folder;
+        assertThat(editor.request("GET", filtered, null).data().path("total").asInt(-1)).isZero();
+        assertThat(editor.request("POST", move, body).status()).isEqualTo(200);
+        assertThat(editor.request("GET", filtered, null).data().path("total").asInt(-1)).isEqualTo(2);
+        assertThat(editor.request("POST", move, Map.of("folderId", "root", "items", items)).status()).isEqualTo(409);
+        assertThat(editor.request("GET", filtered, null).data().path("total").asInt(-1)).isEqualTo(2);
     }
 
     @Test

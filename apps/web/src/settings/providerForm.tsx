@@ -73,7 +73,7 @@ export function ProviderForm({ original, onboarding = false, onSaved, onCancel }
         </Button>)}
       </div>}
       <div className="grid grid-cols-2 gap-3">
-        <label>供应商 ID<Input fullWidth {...register("id")} placeholder="如 studio" /></label>
+        <label>供应商 ID<Input autoFocus={!!onCancel} fullWidth {...register("id")} placeholder="如 studio" /></label>
         <label>供应商名称<Input fullWidth {...register("label")} placeholder="如 我的工作室" /></label>
       </div>
       <div className="grid grid-cols-[220px_minmax(0,1fr)] items-end gap-3">

@@ -122,7 +122,7 @@ export interface ApiResponse<T = unknown> {
 
 1. **HTTP 连接断开级联取消**：
    - 客户端断开请求时，服务端须停止关联的流式推理、工具等待、同步媒体轮询或 FFmpeg 进程，释放会话锁与订阅。长连接按用户登记至 `UserStreamRegistry`，管理员禁用或删除账号时关闭该用户的活跃流。
-   - 已提交的媒体任务按 3.6.15–3.6.18 管理。停止、离页或断连后不再发起新调用，重开只查询已提交项。见[对话审批与恢复](api/113-approval.md)。
+   - 已提交的媒体任务按 3.6.15–3.6.18 管理。停止、离页或断连后不再发起新调用，重开只查询已提交项。见[对话审批与恢复](api/113-approval.md)。 审批模式与停止规则见 [ADR 0013](adr/0013-assistant-approval-mode.md)。
 2. **显式控制指令取消**：
    - **FFmpeg 下载取消**：调用 `POST /api/ffmpeg/cancel` 终止当前正在进行的二进制包下载。
    - **FFmpeg 任务取消**：调用 `POST /api/ffmpeg/execute` 且 `operation.method === "cancel"`，传入需要取消的 `requestId`，服务端终止对应 FFmpeg 进程并清理临时资源。
@@ -131,6 +131,8 @@ export interface ApiResponse<T = unknown> {
 ---
 
 ### 1.6 助手审批模式与生成确认
+
+审批模式与生成授权的业务规则见[产品基准](takeOnePrd.md)和 [ADR 0013](adr/0013-assistant-approval-mode.md)。自主模式不设生成次数限制，使用仅接受图片参考的模型时可自动提取视频主体的关键帧。
 
 新对话默认「需审批」，主助手和子助手共享本对话当前选择。「自主模式」免除常规协作和生成的逐次确认，仍须遵守明确意图和只编排约束。永久删除与私人内容共享始终需要本人二次确认。审批切换、已提交任务恢复和停止规则见[单对话审批契约](api/113-approval.md)。
 
@@ -147,7 +149,7 @@ export interface ApiResponse<T = unknown> {
 
 ### 1.7 画布实时双向受控桥协议（`canvasCall` Loop）
 
-对话把画布操作绑定到发送时的编辑器。通过 `getCanvas`、`findCanvasNodes`、`getCanvasNodes`、`getCanvasEdges` 和 `getNodeTools` 查询。用 `addNode` 建立文本节点，`nodeTools` 调用 `node:setText`。整理操作包括 `moveNodes`、`renameNodes`、`selectNodes`、`fitCanvas` 和 `arrangeCanvas`。移动、改名、布局共用编辑器的冲突检查与撤销历史。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。改稿使用 `readCanvasText` 返回的完整 `source` 调用 `writeCanvasText`。
+对话将画布操作绑定到发送时的编辑器。通过 `getCanvas`、`findCanvasNodes`、`getCanvasNodes`、`getCanvasEdges` 和 `getNodeTools` 查询。用 `addNode` 建立文本节点，`nodeTools` 调用 `node:setText`。整理操作包括 `moveNodes`、`renameNodes`、`selectNodes`、`fitCanvas` 和 `arrangeCanvas`。移动、改名、布局共用编辑器的冲突检查与撤销历史。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。改稿使用 `readCanvasText` 返回的完整 `source` 调用 `writeCanvasText`。
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
 2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration` 和 `checkGeneration` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
@@ -494,8 +496,15 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
     lastOpenedAt: string | null;
     createdAt: string | null;
   }
+
+  interface WorkspaceProjectListItem extends WorkspaceProjectData {
+    /** 未删除且可在项目中打开的画布总数 */
+    canvasCount: number;
+    cover: { kind: "asset" | "canvas"; id: string; version: number; hasThumbnail: boolean } | null;
+  }
   ```
-  - `data` 为 `WorkspaceProjectData[]`，按当前用户的 `lastOpenedAt` 倒序（`null` 排后，再按 `createdAt` 倒序）。
+  - `data` 为 `WorkspaceProjectListItem[]`，按当前用户的 `lastOpenedAt` 倒序，未打开的排后，再按 `createdAt` 和 `id` 倒序。只有列表返回画布数与封面。
+  - 封面优先取最近更新的可用项目共享图片，其次取有效画布中的共享图片。排除私人上传原件和个人保存内容。无图时返回 `null`，由客户端使用默认插画。素材图用 `version` 刷新缩略图或封面，画布图通过 `assets/canvas-media/{id}` 按文件身份和版本读取。所有读取均重新校验权限。
 - **错误处理**：`400` `scope` 非法；`401` 未登录；`500` 服务端查询失败。
 
 #### 3.2.13 `POST /api/workspaces/projects`
@@ -1105,7 +1114,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 `ask` 表示仅在明确要求时，`allow` 允许主动检索，`project` 限本项目，`all` 限本人仍有权访问的项目。`searchGrant` 只带本次明确扩大的来源，不修改账号偏好。搜索授权不能代替放入、分享或删除确认。
 
-`PATCH /api/agent/approval-mode` 仅更新本人当前会话的审批模式。切换不提交生成或处理待确认卡。独立后台任务和次数追加入口已移除。请求字段、停止与恢复见[审批契约](api/113-approval.md)。
+`POST /api/agent` 可携带当前对话的审批模式，省略时沿用本对话选择。新建对话默认需审批，详见 [ADR 0013](adr/0013-assistant-approval-mode.md)。`PATCH /api/agent/approval-mode` 仅更新本人当前会话的审批模式。切换不提交生成或处理待确认卡。独立后台任务和次数追加入口已移除。请求字段、停止与恢复见[审批契约](api/113-approval.md)。
 
 ### 3.6 多模态生成、声明式媒体供应商与异步任务
 
@@ -1171,7 +1180,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.6.4 生成授权
 
-两种审批模式的生成授权见第 1.6 节。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询仍独立可用。
+需审批与自主模式的生成授权见第 1.6 节与 [ADR 0013](adr/0013-assistant-approval-mode.md)。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询和订阅仍独立可用。
 
 #### 3.6.5 `POST /api/ai/media/balance`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -1313,6 +1322,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 响应为 NDJSON，逐行发送 `progress`、`externalTask`、`trace`、`result` 或 `error`，以 `done` 收尾。`result.files` 记录调试产物名称，临时文件在运行结束后清理。
 
 #### 画布模型输入预览
+
+> 设计依据见[模型输入预览](design/subjectAssets.md#模型输入预览)。模型列表须区分已验证的基础生成、各媒体参考和主体引用能力。预览与提交按相同规则解析原文与引用，预览不提交生成请求。服务端拒绝未适配的输入组合，不得静默丢弃参考。人工与助手发起的生成均以生成节点原文建立历史。
 
 `POST /api/ai/media/preview` 提交 `{projectId,mediaType,providerId,modelId,canvasInput:{path,fileId,revision,nodeId}}` 及当前模型支持的参数。预览和任务提交均须携带画布文件身份 `fileId`。缺少身份返回 400，同名替换或版本不符返回 409。服务端读取已保存节点的完整 `data.prompt` 和 `data.mentions: [{sourceId,start,end}]`。区间按 UTF-16 左闭右开计数，包含 `@`。绑定使用节点 ID，粘贴的文本和模型输入编号不建立引用。
 
@@ -1585,6 +1596,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ### 3.9 素材库、逻辑文件与成片合成
 
+> [素材库](design/assetLibrary.md)按生成历史、我保存的、我上传的组织。个人和项目作用域仍决定授权边界，旧版收藏和精选字段已退出查询契约。
+
 > 所有项目操作按当前成员关系授权，文件内容使用 RustFS。
 >
 > **鉴权与数据归属**：
@@ -1613,6 +1626,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - `POST /api/asset-library/assets/{id}/use` — 记录当前创作者的一次使用事件（个人状态 `last_used_at = now`），不修改共享 `version`、不更新 `updated_at`；响应 `AssetUseResult { id, lastUsedAt }`。权限与 `GET` 详情一致（本人/项目成员/分享可见）。
 - `GET /api/asset-library/assets/{id}/content?download=0|1` — 302 跳转到短时下载/内容地址（`download=1` 触发附件下载并计为一次使用）。
 - `GET /api/asset-library/assets/{id}/raw` — 同源流式读取原始字节（支持 `Range`）；读取正文/原图计为一次使用。
+- `GET /api/asset-library/assets/{id}/cover` 在没有缩略图时供网格加载图片或视频首帧。同原件逐请求鉴权并支持 `Range`，仅限图片与视频，不计为最近使用。
 - `GET /api/asset-library/assets/{id}/thumbnail`、`GET /api/asset-library/assets/{id}/preview` — 缩略图/预览图 302 短时跳转；**缩略图加载不计使用**。
 - `GET /api/asset-library/assets/{id}/text?maxBytes=` — 文本素材正文 `TextContent { assetId, name, mimeType, encoding, text, truncated, maxBytes }`；读取文本计为一次使用。
 - `PATCH /api/asset-library/assets/{id}` 接收 `{expectedVersion,name?,folderId?,tags?}`。`folderId` 或 `tags` 可显式用 `null` 清空。拒绝未知键，版本变化返回 `409 VERSION_CONFLICT`。
@@ -1641,6 +1655,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 3. `POST /api/asset-library/assets/{id}/delete-confirmation/{token}/cancel` — 用户取消确认，幂等作废令牌并保留全部内容与引用。响应 `DeleteCancelResult { assetId, cancelled, alreadyCancelled, expired }`；重复取消返回 `alreadyCancelled=true`；已过期返回 `expired=true`。
 
 ##### 3.9.1.5 复制与来源更新（#26/#28/#66）
+
+> 画布内容在主动入库时形成独立的库资产。同空间原地标记精选不能替代画布副本与库资产的隔离，见 [ADR 0011](adr/0011-independent-canvas-assets.md)。
 
 跨空间保存、复制和从来源更新均按业务记录检查来源读取权与目标写入权。各记录拥有独立 ID 和版本，可以共用不可变的原件、缩略图与预览图。对象键不能代替素材 ID 发起下载或复制。删除账号或项目、删除素材或替换内容均保留其他记录和在途合成使用的文件。
 
@@ -1682,11 +1698,15 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.9.2 三类来源与直接参考
 
-下列相对路径统一以 `/api/asset-library` 开头。列表先按授权和来源筛选再分页，默认 `page=0&size=36`。图片、视频和音频分别取 `image`、`video`、`audio`。文本、画布、主体组装与复制操作不自动登记成新媒体。
+> [重构决策](design/assetLibrary.md)要求按成功产物展示可访问项目内所有成员的生成历史，上传记录仅展示本人上传项。生成记录需提供创作者、生成时间、来源项目及生成快照。快照保留提交时的原始提示词、每处提及与直接参考的绑定、可分享的模型信息、生成参数、参考内容、用途与顺序。不包含模型语法展开后的提示词、私有配置或凭据。不能从请求参数、工作流副本或异步完成时的可变节点反推原文。保存生成作品同时独立保留参考。失去来源项目访问权限后，仍可从已保存的个人副本恢复。产物可见性不扩大个人任务或对话的访问权限。
+>
+> 直接参考须能区分独立素材与完整主体，并保留主体组成和各项实际输入位置。恢复不需要递归读取上游生成历史。原模型当前不可用不阻断读取或恢复草稿，提交前必须按操作者的当前配置重新校验。单独获取参考内容按其所属快照或独立副本授权。
+
+下列相对路径统一以 `/api/asset-library` 开头。列表先按授权和来源筛选再分页，默认 `page=0&size=36`。以下四个列表均可传 `q`，按卡片名称做不区分大小写的字面子串匹配。上传记录优先使用原文件名，个人主体使用主体名称。最多 256 个 UTF-16 代码单元，拒绝控制字符，忽略首尾空白，空值表示不过滤。`total` 为筛选后的全量数。图片、视频和音频分别取 `image`、`video`、`audio`。文本、画布、主体组装与复制操作不自动登记成新媒体。
 
 | 入口 | 列表及查询参数 | 详情与可见范围 |
 | --- | --- | --- |
-| 生成历史 | `GET /generation-history`，可选 `projectId`、`mediaType`。按主体筛选时同时传 `canvasFileId` 与 `subjectId` | `GET /generation-history/{id}`。当前项目成员共享，按成功产物分别收录。详情含 `creator`、`assistant`、`generatedAt`、`canDelete` 和快照字段。仍为成员的创作者、所有者和项目管理员可确认删除 |
+| 生成历史 | `GET /generation-history`，可选 `projectId`、`mediaType`、`origin`（`generated` 或 `composed`）。按主体筛选时同时传 `canvasFileId` 与 `subjectId` | `GET /generation-history/{id}`。当前项目成员共享，按成功产物分别收录。详情含 `creator`、`assistant`、`generatedAt`、`canDelete` 和快照字段。仍为成员的创作者、所有者和项目管理员可确认删除 |
 | 我上传的 | `GET /my-uploads`，可选 `projectId`、`mediaType` | `GET /my-uploads/{id}`。限本人在仍有权限的项目中成功上传的媒体，含文件名、上传人、时间及媒体属性，不含生成信息 |
 | 我保存的 | `GET /saved`，可选 `folderId`、`mediaType`。另用 `GET /subjects`，可选 `folderId`、`category` | `GET /saved/{id}` 和 `GET /subjects/{id}`。仅本人可见。合法副本在本人退出来源项目后仍可用 |
 
@@ -1696,6 +1716,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 - `references[]` 中的 `{sourceId,name,kind,category,description,parts}` 对应当时的直接参考。主体完整保留。`parts[]` 含 `kind,mimeType,durationMs,role,inputIndex,keyframe`。`inputIndex` 按媒体类型从 1 编号，`null` 表示没有送入该次模型。用于生图的关键帧附在相应主体下。
 - `GET /assets/{id}/references/{ordinal}/{index}?version=…` 按作品版本和两个从 0 开始的序号读取参考与组成，支持 Range。读取权来自作品，不能借此读取原来源或递归上游。
+- `POST /saved/move` 传 `{folderId, items:[{kind,id,expectedVersion}]}`。目标为本人文件夹 UUID 或 `root`。一次 1 至 100 项，`kind` 取 `media` 或 `subject`，同类型 ID 不得重复。逐项验证个人归属与正版本号，保留名称，原位置不变的条目不增加版本。成功返回空数据。参数错误返回 400，内容不可见或目标无权访问返回 403 或 404，重名或版本冲突返回 409。失败整批回滚。
 - `POST /saved` 传 `{folderId?,idempotencyKey,sources:[{id,version,name}]}`。核对每个来源及版本，整批写入个人副本，返回条目数组。保存作品只增加结果卡和关联的直接参考。`POST /saved/from-reference` 传 `{reference:{id,version,ordinal},folderId?,name}` 单独保存普通参考。
 - `POST /subjects` 传 `{projectId,path,expectedUserId,expectedFileId,expectedRevision,nodeId,name,folderId?,replace?}` 从已保存画布另存完整主体。`POST /subjects/from-reference` 传 `{reference:{id,version,ordinal},name,folderId?,replace?}` 从作品保存。重名改名或显式提供 `replace:{id,version,confirm:true}`，不影响其他副本。`PATCH /subjects/{id}` 用 `{expectedVersion,name,folderId}` 整理。`GET /subjects/{id}/parts/{index}?version=…` 读取组成。
 - 个人主体先 `POST /subjects/{id}/delete-confirmation` 获取影响和令牌。取消用 `POST /subjects/{id}/delete-confirmation/{token}/cancel`，确认用 `DELETE /subjects/{id}?expectedVersion=…&confirm=true&confirmationToken=…`。其他素材用 3.9.1.4 的流程。删除仅释放当前记录持有，其他合法副本、快照、撤销期和在途任务仍受保护。

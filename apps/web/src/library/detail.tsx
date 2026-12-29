@@ -38,7 +38,8 @@ function useLiveCanvasNodes(editor: CanvasEditor | null) {
 // 轻量只读兜底 store，供未进入画布页面（如首页打开素材库）时稳定调用 useStore
 const fallbackStore = createStore(() => ({ document: { nodes: EMPTY_NODES } }));
 
-export function MediaDetail({ id, generated, saved, close, onEdited }: {
+export function MediaDetail({ id, generated, saved, close, onEdited, canvas }: {
+  canvas?: boolean;
   id: string; generated: boolean; saved?: boolean; close: () => void; onEdited: () => void;
 }) {
   const title = saved ? "个人素材详情" : generated ? "生成详情" : "上传详情";
@@ -48,8 +49,8 @@ export function MediaDetail({ id, generated, saved, close, onEdited }: {
     queryFn: ({ signal }) => request<Upload | GenerationDetail | Saved>({ url: url + "/" + id, signal }),
   });
   return <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => !open && close()}>
-    <Modal.Container placement="center">
-      <Modal.Dialog className="libraryDialog libraryDetail" aria-label={title}>
+    <Modal.Container className={canvas ? "ws-container" : undefined} placement="center">
+      <Modal.Dialog className={canvas ? "libraryDialog libraryDetail ws-detail" : "libraryDialog libraryDetail"} aria-label={title}>
         <Modal.CloseTrigger aria-label="关闭详情" />
         {detail.isError ? <p role="alert" className="m-auto max-w-md px-6 text-center text-sm">
           {generated ? permissionErrorText(detail.error, "detail") : errorText(detail.error)}

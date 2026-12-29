@@ -59,7 +59,7 @@ public class UploadHistoryService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Page list(long userId, Long projectId, String mediaType, int page, int size) {
+    public Page list(long userId, Long projectId, String mediaType, int page, int size, String q) {
         if (page < 0 || size < 1 || size > 100) {
             throw be(400, "页码从 0 开始，每页 1 至 100 条", "INVALID_PAGINATION");
         }
@@ -75,6 +75,7 @@ public class UploadHistoryService {
             where += " AND a.media_type = :mediaType";
             params.addValue("mediaType", mediaType);
         }
+        where += AssetLibraryCodec.filterName(params, "coalesce(nullif(a.original_file_name, ''), a.display_name)", q);
         Long total = jdbc.queryForObject("SELECT count(*) " + where, params, Long.class);
         params.addValue("size", size).addValue("offset", (long) page * size);
         var items = jdbc.query(SELECT + where + " ORDER BY u.completed_at DESC, u.asset_id DESC"

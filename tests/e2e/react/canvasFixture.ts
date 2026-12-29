@@ -11,19 +11,24 @@ export async function editableCanvas(page: Page, projectId: number, path: string
   expect(snapshot.status()).toBe(200);
   const { fileId, text, revision }: Binding & { text: string } = (await snapshot.json()).data;
   let current = revision;
-  async function write(doc: object) {
+  async function submit(doc: object) {
     const saved = await page.request.put("/api/workspaces/files/write", {
       params: { ...params, expectedFileId: fileId, expectedRevision: current },
       data: Buffer.from(JSON.stringify(doc)),
     });
-    expect(saved.status()).toBe(200);
+    if (!saved.ok()) return saved;
     const result = (await saved.json()).data;
     expect(result.id).toBe(fileId);
     expect(result.revision).toMatch(/^\d+$/);
     current = result.revision;
+    return saved;
+  }
+  async function write(doc: object) {
+    const saved = await submit(doc);
+    expect(saved.status()).toBe(200);
     return { ...params, fileId, revision: current };
   }
-  return { doc: JSON.parse(text), write };
+  return { doc: JSON.parse(text), write, writeStatus: async (doc: object) => (await submit(doc)).status() };
 }
 
 // 保留分组、坐标和其他节点字段，正文路径只能由首次保存生成。

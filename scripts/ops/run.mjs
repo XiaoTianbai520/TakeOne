@@ -1,16 +1,21 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { chromium } from "@playwright/test";
 
 function run(command, args, input, env = process.env) {
-  const windowsMaven = command === "mvn" && process.platform === "win32";
-  const result = spawnSync(windowsMaven ? "cmd.exe" : command,
-    windowsMaven ? ["/d", "/c", "mvn.cmd", ...args] : args, {
-    env, input, encoding: "utf8", timeout: 300000, windowsHide: true,
-
+  const maven = command === "mvn";
+  const result = spawnSync(maven ? process.execPath : command,
+    maven ? ["scripts/maven.mjs", ...args] : args, {
+    env: maven && process.platform === "win32" ? { ...env, TAKEONE_OPS_MAVEN: "1" } : env,
+    input, encoding: "utf8", timeout: 300000, windowsHide: true,
   });
-  if (result.stdout && command !== "mvn") console.log(result.stdout.trim());
+  if (maven && result.error?.code === "ETIMEDOUT") {
+    throw new Error("mvn timed out after 300 seconds including the worktree lock wait");
+  }
+  if (result.stdout && !maven) console.log(result.stdout.trim());
   if (result.status !== 0) throw new Error(command + " failed " + result.status);
   return result.stdout;
 }
@@ -43,10 +48,6 @@ async function browserCheck(origins) {
 }
 
 function storageCheck(mode, ...args) {
-  const path = "apps/server/target/ops-classpath";
-  run("mvn", ["-q", "-f", "apps/server/pom.xml", "dependency:build-classpath",
-    "-Dmdep.outputFile=target/ops-classpath", "-DincludeScope=runtime"]);
-  writeFileSync(path + ".args", '-cp "' + readFileSync(path, "utf8").trim().replaceAll("\\", "/") + '"');
   const config = parseEnv(readFileSync(".env.local", "utf8"));
   const env = { ...process.env };
   for (const key of ["STORAGE_ENDPOINT", "STORAGE_BUCKET", "STORAGE_ACCESS_KEY", "STORAGE_SECRET_KEY",
@@ -55,7 +56,16 @@ function storageCheck(mode, ...args) {
     if (!config[name]) throw new Error("missing " + name);
     env[name] = config[name];
   }
-  run("java", ["@" + path + ".args", "scripts/ops/StorageCheck.java", mode, ...args], undefined, env);
+  const directory = mkdtempSync(join(tmpdir(), "takeone-ops-"));
+  try {
+    const path = join(directory, "classpath");
+    run("mvn", ["-q", "-f", "apps/server/pom.xml", "dependency:build-classpath",
+      "-Dmdep.outputFile=" + path, "-DincludeScope=runtime"]);
+    writeFileSync(path + ".args", '-cp "' + readFileSync(path, "utf8").trim().replaceAll("\\", "/") + '"');
+    run("java", ["@" + path + ".args", "scripts/ops/StorageCheck.java", mode, ...args], undefined, env);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 function main(mode) {

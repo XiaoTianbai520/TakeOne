@@ -3,58 +3,28 @@ import { stageCreation } from "./assistant/creation";
 import type { Submission } from "./assistant/runtime";
 import { Button, Input, Label, Modal, TextField } from "@heroui/react";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronRight, Folder, FolderOpen, House, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Trash2, Users } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { ChevronRight, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { LibraryButton } from "./library/dialog";
-import { AccountMenu } from "./canvas/actionsMenu";
+import { HomeNavigation } from "./homeNavigation";
+import "./home.css";
+import "./projectGrid.css";
+import { ProjectCover } from "./projectCover";
+import { LibraryPage } from "./library/page";
 import { ProjectMembers } from "./projectMembers";
-import { Brand } from "./brand";
-import { LogoutButton } from "./logout";
-import { projectsUrl, roleNames, useProjects, workspacePath, type Project } from "./projects";
+import { projectsUrl, roleNames, useProjects, workspacePath, type ListedProject, type Project } from "./projects";
 import { errorText, queryClient, request, useUser } from "./session";
-import { SettingsButton } from "./settings/dialog";
 
-type ProjectAction = { type: "create"; input?: Submission } | { type: "rename" | "delete"; project: Project };
+type ProjectAction = { type: "create" } | { type: "rename" | "delete"; project: Project };
 
 type Action = ProjectAction | { type: "members"; project: Project };
 
-function Navigation({ all }: { all: boolean }) {
-  const navigate = useNavigate();
-  const [compact, collapse] = useState(false);
-  const Toggle = compact ? PanelLeftOpen : PanelLeftClose;
-  const toggleLabel = compact ? "展开导航" : "收起导航";
-  return <aside className={`flex shrink-0 flex-col gap-8 border-r border-border p-4 ${compact ? "w-18 items-center" : "w-56"}`}>
-    <header className="flex items-center justify-between">
-      {!compact && <Brand />}
-      <Button variant="ghost" isIconOnly aria-label={toggleLabel} aria-expanded={!compact}
-        onPress={() => collapse(!compact)}><Toggle size={18} /></Button>
-    </header>
-    <nav aria-label="主导航" className="grid gap-1">
-      {[
-        { name: "首页", Icon: House, active: !all, path: "/home" },
-        { name: "项目", Icon: FolderOpen, active: all, path: "/home?view=projects" },
-      ].map(({ name, Icon, active, path }) => <Button key={name} aria-label={name}
-        aria-current={active ? "page" : undefined} variant={active ? "secondary" : "ghost"}
-        isIconOnly={compact} fullWidth={!compact} className={compact ? "" : "justify-start rounded-xl"}
-        onPress={() => navigate(path)}><Icon size={18} />{!compact && name}</Button>)}
-      <LibraryButton compact={compact} />
-    </nav>
-    <div className="mt-auto flex w-full flex-col items-start gap-2">
-      <SettingsButton compact={compact} />
-      <div className="flex w-full items-center border-t border-border pt-3">
-        <AccountMenu compact={compact} />
-      </div>
-      <LogoutButton compact={compact} />
-    </div>
-  </aside>;
-}
-
-export function Home() {
+export function Home({ prompt }: { prompt: React.RefObject<string> }) {
   const user = useUser();
   const projects = useProjects();
   const [params] = useSearchParams();
   const all = params.get("view") === "projects";
+  const library = params.get("view") === "library";
   const [action, setAction] = useState<Action>();
   const [filter, setFilter] = useState("");
   const items = projects.data ?? [];
@@ -65,39 +35,81 @@ export function Home() {
     if (!selected || (action.type !== "members" &&
       (action.project.role !== selected.role || action.project.name !== selected.name))) setAction(undefined);
   }, [action, selected]);
-  const visible = all ? items.filter(p => p.name.toLowerCase().includes(filter.trim().toLowerCase())) : items.slice(0, 3);
-  const navigate = useNavigate();
-  function submit(input: Submission, projectId?: number) {
-    if (!projectId) setAction({ type: "create", input });
-    else void navigate(workspacePath(projectId), { state: stageCreation(user.id, projectId, input) });
+  const search = useRef<HTMLInputElement>(null);
+  function clearSearch() {
+    setFilter("");
+    search.current?.focus();
   }
-  const create = () => setAction({ type: "create" });
+  const query = filter.trim().toLowerCase();
+  const visible = all ? items.filter(p => p.name.toLowerCase().includes(query)) : items.slice(0, 3);
+  const navigate = useNavigate();
+  const draft = useRef<Submission | null>(null);
+  // 离开首页后，迟到的创建回包不能把用户带走或代发草稿。
+  useEffect(() => {
+    if (all || library) draft.current = null;
+  }, [all, library]);
+  const creation = useMutation({
+    mutationFn: () => request<Project>({ method: "POST", url: projectsUrl, data: { name: "未命名项目" } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects", user.id] }),
+  });
+  function submit(input: Submission) {
+    if (draft.current || creation.isPending) return;
+    draft.current = input;
+    creation.mutate(undefined, {
+      onSuccess: project => {
+        if (draft.current) {
+          const state = stageCreation(user.id, project.id, draft.current);
+          prompt.current = "";
+          void navigate(workspacePath(project.id), { state });
+        }
+      },
+      onSettled: () => { draft.current = null; },
+    });
+  }
+  function act(next: Action) {
+    draft.current = null;
+    setAction(next);
+  }
+  const create = () => act({ type: "create" });
   return <div className="flex h-screen">
-    <Navigation all={all} />
-    <main className="min-w-0 flex-1 overflow-y-auto px-12">
-      <div className="mx-auto max-w-6xl py-14">
-        {!all && <h1 className="mt-[4vh] truncate text-center text-3xl font-semibold">欢迎回来，{user.nickname}</h1>}
-        {!all && <Creation projects={items} submit={submit} />}
-        <header className="mb-5 flex items-center gap-4">
+    <HomeNavigation all={all} library={library} />
+    {library && <LibraryPage />}
+    <main hidden={library} className={all ? "home-main all-projects" : "home-main"}>
+      <div className="home-inner">
+        <div hidden={all}>
+          <h1 className="home-greeting" title={user.nickname}>欢迎回来，{user.nickname}</h1>
+          <Creation draft={prompt} submit={submit} active={!library && !all} pending={creation.isPending}
+            error={creation.isError ? errorText(creation.error) : undefined} />
+        </div>
+        <header className="home-section-head">
           {all ? <>
-            <h1 className="mr-auto text-2xl font-semibold">全部项目</h1>
-            <Input className="w-60" aria-label="搜索项目" placeholder="搜索项目名称" value={filter} onChange={e => setFilter(e.target.value)} />
-            <Button onPress={create}><Plus size={17} />空白项目</Button>
+            <h1>全部项目</h1>
+            <div className="project-search">
+              <Search size={15} aria-hidden />
+              <Input ref={search} aria-label="搜索项目" placeholder="搜索项目名称" value={filter}
+                onChange={e => setFilter(e.target.value)}
+                onKeyDown={event => {
+                  if (event.key === "Escape" && !event.nativeEvent.isComposing) clearSearch();
+                }} />
+              {filter && <Button variant="ghost" isIconOnly aria-label="清空搜索" onPress={clearSearch}>
+                <X size={14} />
+              </Button>}
+            </div>
           </> : <>
-            <h2 className="mr-auto text-lg font-semibold">最近项目</h2>
-            <Link className="flex items-center gap-1 text-sm text-muted hover:text-foreground" to="/home?view=projects">
-              查看全部<ChevronRight size={16} />
-            </Link>
+            <h2>最近项目</h2>
+            <Link className="home-more" to="/home?view=projects">查看全部<ChevronRight size={15} /></Link>
           </>}
         </header>
-        {projects.isPending && <p role="status">正在读取项目…</p>}
-        {projects.isError && <p role="alert">{errorText(projects.error)} <Button onPress={() => void projects.refetch()}>重试</Button></p>}
-        <div className={all ? "divide-y divide-border border-y border-border" : "grid grid-cols-4 gap-4"}>
-          {!all && <Button variant="outline" className="h-44 flex-col rounded-2xl border-dashed" fullWidth onPress={create}>
-            <Plus />空白项目
-          </Button>}
-          {visible.map(project => <ProjectItem key={project.id} project={project} all={all} act={setAction} />)}
-          {projects.isSuccess && all && !visible.length && <p className="py-12 text-center text-muted">
+        <div className="project-grid">
+          <Button variant="ghost" className="project-card project-card-new" onPress={create}>
+            <Plus size={22} /><span>空白项目</span>
+          </Button>
+          {visible.map(project => <ProjectItem key={project.id} project={project} all={all} act={act} now={projects.dataUpdatedAt} />)}
+          {projects.isPending && <p className="home-message" role="status">正在读取项目…</p>}
+          {projects.isError && <div className="home-message" role="alert">
+            {errorText(projects.error)} <Button size="sm" variant="secondary" onPress={() => void projects.refetch()}>重试</Button>
+          </div>}
+          {projects.isSuccess && !visible.length && <p className="home-message" role="status">
             {items.length ? "未找到匹配的项目" : "还没有项目，创建空白项目开始创作"}
           </p>}
         </div>
@@ -108,23 +120,41 @@ export function Home() {
   </div>;
 }
 
-function ProjectItem({ project, all, act }: { project: Project; all: boolean; act: (action: Action) => void }) {
+function openedAt(iso: string | null, now: number) {
+  if (!iso) return "尚未打开";
+  const at = new Date(iso);
+  const today = new Date(now);
+  if (today >= at && today.valueOf() - at.valueOf() < 60_000) return "刚刚";
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (at.toDateString() === today.toDateString()) return "今天";
+  if (at.toDateString() === yesterday.toDateString()) return "昨天";
+  if (at.getFullYear() !== today.getFullYear()) return at.toLocaleDateString("zh-CN");
+  return `${at.getMonth() + 1} 月 ${at.getDate()} 日`;
+}
+
+function ProjectItem({ project, all, act, now }: {
+  project: ListedProject; all: boolean; act: (action: Action) => void; now: number;
+}) {
   const { id, name, role, lastOpenedAt } = project;
-  const time = lastOpenedAt ? new Date(lastOpenedAt).toLocaleDateString("zh-CN") : "尚未打开";
-  return <article aria-label={name} className={all ? "flex items-center gap-2 py-4" :
-    "relative flex h-44 flex-col rounded-2xl border border-border bg-surface p-4 hover:border-muted"}>
-    <Link to={workspacePath(id)} aria-label={"打开项目 " + name}
-      className={all ? "flex min-w-0 flex-1 items-center gap-4 hover:underline" : "flex flex-1 flex-col justify-between after:absolute after:inset-0"}>
-      <Folder size={23} className="shrink-0" />
-      <span title={name} className="truncate font-semibold">{name}</span>
+  const owner = "所有者 · " + project.ownerNickname;
+  return <article aria-label={name} className="project-card">
+    <Link to={workspacePath(id)} aria-label={"打开项目 " + name} aria-description={all ? owner : undefined}>
+      <ProjectCover project={project} owner={all ? owner : undefined} />
+      <div className="project-body">
+        <div title={name} className="project-title">{name}</div>
+        <div className="project-meta">
+          <span className="flex items-center gap-1" title={project.memberCount + " 名成员"}>
+            <Users size={12} />{project.memberCount}
+          </span>
+          <span>· {roleNames[role]}</span>
+          <span title={lastOpenedAt ? "最近打开 " + new Date(lastOpenedAt).toLocaleString("zh-CN") : undefined}>
+            {openedAt(lastOpenedAt, now)}
+          </span>
+        </div>
+      </div>
     </Link>
-    {all && <span className="w-40 truncate text-sm text-muted" title={project.ownerUsername}>所有者 · {project.ownerNickname}</span>}
-    <div className={all ? "flex w-76 items-center gap-6 text-sm text-muted" : "mt-2 flex items-center gap-2 text-xs text-muted"}>
-      <span className="flex items-center gap-1"><Users size={14} />{project.memberCount}</span>
-      <span className="flex-1">{roleNames[role]}</span>
-      <span>{time}</span>
-    </div>
-    <div className={all ? "flex w-28 justify-end" : "absolute top-3 right-3 flex"}>
+    <div className="project-actions">
       <Button size="sm" variant="ghost" isIconOnly aria-label={"项目成员 " + name}
         onPress={() => act({ type: "members", project })}><Users size={15} /></Button>
       {role !== "editor" && <Button size="sm" variant="ghost" isIconOnly aria-label={"重命名 " + name}
@@ -140,8 +170,7 @@ function ProjectDialog({ action, close }: { action: ProjectAction; close: () => 
   const navigate = useNavigate();
   const deleting = action.type === "delete";
   const creating = action.type === "create";
-  const input = creating ? action.input : undefined;
-  const title = input ? "新建创作项目" : creating ? "创建空白项目" : deleting ? "删除项目" : "重命名项目";
+  const title = creating ? "创建空白项目" : deleting ? "删除项目" : "重命名项目";
   const change = useMutation({
     mutationFn: async (name: string) => {
       if (deleting) return request<null>({ method: "DELETE", url: projectsUrl + "/" + action.project.id });
@@ -160,9 +189,7 @@ function ProjectDialog({ action, close }: { action: ProjectAction; close: () => 
     const name = new FormData(event.currentTarget).get("name");
     change.mutate(String(name ?? "").trim(), { onSuccess: result => {
       close();
-      if (creating && result) void navigate(workspacePath(result.id), {
-        state: input && stageCreation(user.id, result.id, input),
-      });
+      if (creating && result) void navigate(workspacePath(result.id));
     } });
   }
   return <Modal.Backdrop isOpen onOpenChange={open => !open && !change.isPending && close()} variant="opaque">
@@ -171,7 +198,7 @@ function ProjectDialog({ action, close }: { action: ProjectAction; close: () => 
         <Modal.Heading>{title}</Modal.Heading>
         <form className="mt-4 grid gap-5" onSubmit={submit}>
           {deleting ? <p className="break-all text-sm">将永久删除「{action.project.name}」的项目文件和内容，所有成员都将失去访问权限。此操作无法撤销。</p> :
-            <TextField autoFocus isRequired name="name" defaultValue={creating ? (input ? "新创作" : "") : action.project.name}>
+            <TextField autoFocus isRequired name="name" defaultValue={creating ? "" : action.project.name}>
               <Label>项目名称</Label><Input placeholder="最多 56 个字" />
             </TextField>}
           {change.isError && <p role="alert" className="text-sm text-danger">{errorText(change.error)}</p>}

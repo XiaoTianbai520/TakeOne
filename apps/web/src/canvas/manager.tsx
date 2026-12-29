@@ -1,16 +1,17 @@
 import { Button, Input } from "@heroui/react";
-import { ArrowDownLeft, ArrowUpRight, Box, ChevronDown, ChevronRight, Folder, PanelsTopLeft, X } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Box, ChevronDown, ChevronRight, Folder, Layers3, LocateFixed, Search, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useCanvas, useEditor } from "./editor";
 import type { CanvasNode } from "./files";
-import { ViewControls } from "./tools";
+import { MediaPreview } from "./mediaPreview";
+import { isNodeOutput } from "@/nodes/nodeCore/values";
 import { kind, label } from "./node";
 
 export function ManagerToggle() {
   const { store } = useEditor();
   const open = useCanvas(state => !!state.managerOpen);
-  return <Button isIconOnly variant="ghost" aria-label="画布管理" aria-expanded={open} aria-controls={open ? "canvasManager" : undefined}
-    onPress={() => store.setState({ managerOpen: !open })}><PanelsTopLeft size={17} /></Button>;
+  return <Button variant="ghost" aria-label="画布管理" aria-expanded={open} aria-controls={open ? "canvasManager" : undefined}
+    onPress={() => store.setState({ managerOpen: !open })}><Layers3 size={15} /><span className="ws-tl-label">画布管理</span></Button>;
 }
 
 function NodeList({ query }: { query: string }) {
@@ -32,7 +33,7 @@ function NodeList({ query }: { query: string }) {
     const open = !!query || !collapsed.has(node.id);
     const items = group && open ? children.get(node.id)?.map(child => rows(child, depth + 1, match ? "" : filter)).filter(Boolean) : [];
     if (!match && !items?.length) return null;
-    const Icon = group ? Folder : kind(node)?.icon ?? Box;
+
     return <li key={node.id}>
       <div className="flex items-center" style={{ paddingLeft: Math.min(6, depth) * 16 }}>
         {group && !query ? <Button isIconOnly variant="ghost" size="sm" aria-label={(open ? "收起 " : "展开 ") + title}
@@ -41,10 +42,10 @@ function NodeList({ query }: { query: string }) {
             if (open) next.add(node.id);
             else next.delete(node.id);
             collapse(next);
-          }}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</Button> : <span className="w-8" />}
-        <Button size="sm" variant={selected?.has(node.id) ? "primary" : "ghost"} className="min-w-0 flex-1 justify-start"
+          }}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</Button> : null}
+        <Button size="sm" variant="ghost" aria-current={selected?.has(node.id) || undefined} className="ws-row"
           aria-label={"定位 " + title} onPress={() => locate(node.id)}>
-          <Icon size={15} className="shrink-0" /><span className="truncate" title={title}>{title}</span>
+          <ManagerPreview node={node} /><span className="truncate" title={title}>{title}</span><LocateFixed className="ml-auto shrink-0" size={14} />
         </Button>
       </div>
       {!!items?.length && <ul>{items}</ul>}
@@ -80,21 +81,37 @@ function Relations() {
   </section>;
 }
 
-export function CanvasArea({ children }: { children: React.ReactNode }) {
+export function ManagerPanel() {
   const open = useCanvas(state => state.managerOpen);
-  return <div className="flex size-full">
-    {open && <CanvasManager />}
-    <div className="relative min-w-0 flex-1">{children}</div>
-    <ViewControls />
-  </div>;
+  return open ? <CanvasManager /> : null;
+}
+
+function ManagerPreview({ node }: { node: CanvasNode }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  useLayoutEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    observer.observe(anchor.current!);
+    return () => observer.disconnect();
+  }, []);
+  const meta = kind(node);
+  const Icon = node.type === "canvasGroup" ? Folder : meta?.icon ?? Box;
+  const output = meta?.output;
+  const outputs = node.data?.outputs;
+  const result = output && outputs && typeof outputs === "object" && Reflect.get(outputs, output);
+  return <span ref={anchor} className="ws-thumb" aria-hidden="true">
+    {visible && (output === "image" || output === "video") && isNodeOutput(result) && typeof result.value === "object"
+      ? <MediaPreview file={result.value} name={label(node)} output={output} thumbnail /> : <Icon size={15} />}
+  </span>;
 }
 
 function CanvasManager() {
+  const count = useCanvas(state => state.document.nodes.length);
   const { store } = useEditor();
   const panel = useRef<HTMLElement>(null);
   const [query, search] = useState("");
   const [limit, setLimit] = useState(480);
-  const [preferred, setPreferred] = useState(288);
+  const [preferred, setPreferred] = useState(286);
   const width = Math.min(preferred, limit);
   const resize = (value: number) => setPreferred(Math.min(limit, Math.max(240, value)));
   useLayoutEffect(() => {
@@ -107,13 +124,14 @@ function CanvasManager() {
     document.querySelector<HTMLButtonElement>('button[aria-controls="canvasManager"]')?.focus();
   }
   return <aside ref={panel} id="canvasManager" aria-label="画布管理" style={{ width }}
-    className="relative z-5 my-20 ml-4 flex shrink-0 flex-col gap-3 rounded-2xl border border-border bg-surface p-3 shadow-lg"
+    className="ws-side ws-side-left"
     onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) close(); }}>
-    <div className="flex items-center justify-between pl-2 text-sm font-medium">
-      <h2>画布管理</h2>
+    <div className="ws-side-head"><Layers3 size={16} />
+      <h2 className="mr-auto">画布管理</h2>
       <Button variant="ghost" size="sm" isIconOnly aria-label="关闭画布管理" onPress={close}><X size={16} /></Button>
     </div>
-    <Input aria-label="搜索节点或编组" placeholder="搜索节点或编组" value={query} onChange={event => search(event.target.value)} />
+    <label className="ws-filter"><Search size={14} /><Input aria-label="搜索节点或编组" placeholder="搜索节点或编组" value={query} onChange={event => search(event.target.value)} /></label>
+    <p className="ws-count">当前画布 · {count} 个节点</p>
     <NodeList query={query.trim().toLowerCase()} />
     <Relations />
     <div role="separator" aria-label="调整画布管理宽度" aria-orientation="vertical" tabIndex={0}

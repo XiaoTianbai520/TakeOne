@@ -41,8 +41,9 @@ public class PersonalSubjectController {
     @GetMapping
     public ApiResponse<Page> list(HttpServletRequest request, @RequestParam(required = false) String folderId,
             @RequestParam(required = false) String category, @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "36") int size) {
-        return ApiResponse.success(subjects.list(identity.resolve(request), folderId, category, page, size));
+            @RequestParam(defaultValue = "36") int size,
+            @RequestParam(required = false) String q) {
+        return ApiResponse.success(subjects.list(identity.resolve(request), folderId, category, page, size, q));
     }
 
     @GetMapping("/{id}")

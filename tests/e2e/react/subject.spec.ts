@@ -1,6 +1,8 @@
+import { waitForCompletedTask } from "../mediaTask";
 import { chooseOption } from "./selection";
 import { createServer } from "node:http";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
+import { editableCanvas } from "./canvasFixture";
 import { configuredMember } from "./account";
 import { placeFixtures, uploadFixture } from "./placement";
 
@@ -14,8 +16,7 @@ async function setup(page: Page, username: string) {
   const ids = await placeFixtures(page, projectId, path, [source], true);
   const suffix = "?projectId=" + projectId + "&path=" + encodeURIComponent(path);
   const read = async () => (await page.request.get("/api/workspaces/files/read" + suffix)).json();
-  const write = async (data: object) => (await page.request.put("/api/workspaces/files/write" + suffix,
-    { data: Buffer.from(JSON.stringify(data)), headers: {"Content-Type":"application/octet-stream"} })).status();
+  const { writeStatus: write } = await editableCanvas(page, projectId, path);
   return { projectId, read, write, ids };
 }
 
@@ -62,6 +63,7 @@ test("图片主体设置草稿、取消和上游节点", async ({page}) => {
   const description = page.getByRole("textbox",{name:"主体描述"});
   const save = button(page,"保存");
   await expect(save).toBeDisabled();
+  await button(page,"+ 图片").click();
   await button(page,"我上传的").click();
   await button(page,"添加 侧面.png").click();
   await save.click();
@@ -72,6 +74,7 @@ test("图片主体设置草稿、取消和上游节点", async ({page}) => {
   await expect(nodes).toHaveCount(2);
   expect((await read()).edges).toHaveLength(0);
   await button(page,"添加素材").click();
+  await button(page,"+ 图片").click();
   await button(page,"添加 正面").click();
   await name.fill("    ");
   await expect(save).toBeDisabled();
@@ -85,9 +88,12 @@ test("图片主体设置草稿、取消和上游节点", async ({page}) => {
   await expect(save).toBeDisabled();
   await description.fill("禾".repeat(1000));
   await expect(save).toBeEnabled();
-  await button(page,"我上传的").click();
-  for (const title of ["侧面","背面","全身"]) await button(page,"添加 "+title+".png").click();
-  await expect(button(page,"添加 三视图.png")).toBeDisabled();
+  for (const title of ["侧面","背面","全身"]) {
+    await button(page,"+ 图片").click();
+    await button(page,"我上传的").click();
+    await button(page,"添加 "+title+".png").click();
+  }
+  await expect(button(page,"+ 图片")).toBeDisabled();
   await button(page,"设为主图 侧面.png").click();
   await page.screenshot({ path: ".tmp/react/subject-dark.png", animations: "disabled" });
   await save.click();
@@ -137,11 +143,7 @@ test("图片主体通过拖线固定已选生成图",async ({page}) => {
     await expect(await page.request.post("/api/ai/media/tasks",{data:{
       projectId, idempotencyKey, providerId:"subject",modelId:"v1",mediaType:"image",prompt:"侧脸",
     }})).toBeOK();
-    const task = async () => (await (await page.request.get("/api/ai/media/tasks/by-key",{
-      params:{projectId,idempotencyKey},
-    })).json()).data;
-    await expect.poll(async () => (await task()).status).toBe("completed");
-    const result = await task();
+    const result = await waitForCompletedTask(page.request, { projectId, idempotencyKey });
     const asset = result.resultAssets[0];
     const doc = await read();
     doc.nodes.push({id:"gen",type:"imageGenerationNode",position:{x:90,y:300},data:{label:"侧脸",outputs:{
@@ -216,9 +218,11 @@ test("图片主体引用当前画布的截帧节点", async ({ page }) => {
   const doc = await read();
   const file = (url: string) => page.request.get("/api/workspaces/files/read", { params: { projectId, path: url } });
   const bytes = await (await file(doc.nodes[0].data.outputs.image.value.url)).body();
-  await expect(await page.request.put("/api/workspaces/files/write", {
+  const created = await page.request.put("/api/workspaces/files/write", {
     params: { projectId, path, exclusive:true }, data: bytes, headers: {"Content-Type":"application/octet-stream"},
-  })).toBeOK();
+  });
+  await expect(created).toBeOK();
+  const { id: expectedFileId, revision: expectedRevision } = (await created.json()).data;
   doc.nodes.push({id:frame,type:"imageNode",position:{x:100,y:180},data:{label:"关键帧",outputs:{
     image:{dataType:"IMAGE",value:{url:path,mimeType:"image/png"}},
   }}});
@@ -226,6 +230,7 @@ test("图片主体引用当前画布的截帧节点", async ({ page }) => {
   await page.goto("/#/workspace?projectId=" + projectId);
   await button(page,"添加主体节点").click();
   await button(page,"添加素材").click();
+  await button(page,"+ 图片").click();
   await page.getByRole("textbox",{name:"筛选图片"}).fill("关键");
   await expect(button(page,"添加 正面")).toHaveCount(0);
   await button(page,"添加 关键帧").click();
@@ -234,6 +239,8 @@ test("图片主体引用当前画布的截帧节点", async ({ page }) => {
   const pinned = (await read()).nodes[2].data.subject.images[0];
   expect(pinned.sourceId).toBe(frame);
   expect(pinned.file.url).toMatch(/^assets\/canvas-media\//);
-  await expect(await page.request.delete("/api/workspaces/files/remove",{ data:{projectId,path} })).toBeOK();
+  await expect(await page.request.delete("/api/workspaces/files/remove", {
+    data: { projectId, path, expectedFileId, expectedRevision },
+  })).toBeOK();
   expect(await (await file(pinned.file.url)).body()).toEqual(bytes);
 });

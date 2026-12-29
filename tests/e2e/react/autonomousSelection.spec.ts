@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { autonomousScene, dressScene, recordingProvider } from "./modelInput";
 
 for (const compatible of [true, false]) test("主体模型输入自主选材" + (compatible ? "换模型完整提交四图" : "超限时保留草稿且独立镜头继续"), async ({ page }) => {

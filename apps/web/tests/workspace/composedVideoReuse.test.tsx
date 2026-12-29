@@ -160,7 +160,7 @@ describe("成片视频节点复用（直接导出 & 历史重新添加）(#120)"
     const { editor, wrap } = makeEditor(doc);
     const node = editor.store.getState().document.nodes.find(n => n.id === nodeId)!;
 
-    render(wrap(<InlinePromptComposer node={node} />));
+    render(wrap(<InlinePromptComposer node={node} type="video" />));
 
     // 显示「合成」来源徽章
     expect(screen.getByLabelText("来源：合成").textContent).toContain("合成");

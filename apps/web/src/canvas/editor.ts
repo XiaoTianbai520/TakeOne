@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
+import type { TextDraft } from "../markdown/draft";
 import { saveCanvasText } from "@/lib/canvasText";
 import { errorText } from "../session";
 import { readCanvasDocument, writeCanvasDocument, type CanvasDocument, type ProjectFiles } from "./files";
@@ -8,23 +9,40 @@ type State = {
   document: CanvasDocument;
   status: "saved" | "pending" | "saving" | "error" | "conflict";
   error: string;
+  textDraft?: TextDraft;
   scriptId?: string;
   scriptFileId?: string;
   videoEditorId?: string;
   videoEditorPickerId?: string;
   selected?: Set<string>;
   view?: {
+    measure?(id: string): { width?: number; height?: number } | undefined;
     select(ids: string[]): void;
     fit(ids: string[]): Promise<void>;
     arrange(): Promise<void>;
   };
   managerOpen?: boolean;
   locateId?: string;
+  revealId?: string;
   undoUntil?: number;
   redoUntil?: number;
   canUndo: boolean;
   canRedo: boolean;
 };
+
+// 助手批量编辑只写节点数据。写入期间若发生拖动或视角变化，沿用最新位置。
+// 同一节点的内容已被人工改写或移除时优先保留人工结果。
+function mergeCommittedData(before: CanvasDocument, committed: CanvasDocument, latest: CanvasDocument) {
+  const previous = new Map(before.nodes.map(node => [node.id, node.data]));
+  const changed = new Map(committed.nodes.filter(node => node.data !== previous.get(node.id)).map(node => [node.id, node.data]));
+  let applied = false;
+  const nodes = latest.nodes.map(node => {
+    if (!changed.has(node.id) || node.data !== previous.get(node.id)) return node;
+    applied = true;
+    return { ...node, data: changed.get(node.id) };
+  });
+  return applied ? { ...latest, nodes } : latest;
+}
 
 // 每个实例绑定一次读取的项目、路径和版本。只排队不可变的文档，不将 React Flow 的展示状态写回文件。
 export function createEditor(files: ProjectFiles, path: string, snapshot: { document: CanvasDocument; revision: string; fileId?: string }) {
@@ -89,12 +107,20 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return saving = drain();
   }
 
-  function edit(change: (current: CanvasDocument) => CanvasDocument, undoable = false) {
+  // 不把原图和音频的私人暂存值写入协作文档。
+  const mediaDrafts = new Map<string, Record<string, unknown>>();
+  let lastGesture: symbol | undefined;
+  function edit(change: (current: CanvasDocument) => CanvasDocument, undoable: boolean | symbol = false) {
     const state = store.getState();
     const document = change(state.document);
     if (document === state.document) return;
-    if (undoable) remember(state.document);
+    if (undoable) {
+      // 一次指针拖动只保留起点。
+      if (undoable !== lastGesture) remember(state.document);
+      lastGesture = typeof undoable === "symbol" ? undoable : undefined;
+    }
     else if (document.nodes !== state.document.nodes || document.edges !== state.document.edges) {
+      lastGesture = undefined;
       history.length = 0;
       redoHistory.length = 0;
     }
@@ -110,46 +136,45 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       return { ok: false, conflict: state.status === "conflict", error: state.error || "画布未保存，请先处理冲突" };
     }
     const beforeDoc = store.getState().document;
-    const beforeStatus = store.getState().status;
     const nextDoc = change(beforeDoc);
     if (nextDoc === beforeDoc) return { ok: true };
 
     clearTimeout(timer);
-    let result: { ok: true } | { ok: false; conflict: boolean; error: string } = { ok: false, conflict: false, error: "" };
+    let failure: { ok: false; conflict: boolean; error: string } | undefined;
     const work = (async () => {
+      store.setState({ status: "saving", error: "" });
       try {
-        store.setState({ status: "saving", error: "" });
-        const nextRevision = await writeCanvasDocument(files, path, nextDoc, revision, snapshot.fileId);
-        revision = nextRevision;
+        revision = await writeCanvasDocument(files, path, nextDoc, revision, snapshot.fileId);
         saved = nextDoc;
-        if (store.getState().document === beforeDoc) {
-          remember(beforeDoc);
-          store.setState({ document: nextDoc, status: "saved", error: "", ...historyState() });
-        } else {
-          // 落盘期间发生了新的本地编辑：保留用户最新本地编辑并保持待保存状态。
-          store.setState({ status: "pending", error: "", ...historyState() });
-        }
-        result = { ok: true };
-        return true;
       } catch (error) {
         const conflict = files.isRevisionConflict(error);
+        failure = { ok: false, conflict, error: conflict ? "画布版本冲突，已保留本地人工修改，请重新读取最新草稿" : "保存失败，" + errorText(error) };
         if (conflict) {
-          store.setState({
-            status: "conflict",
-            error: "画布版本冲突。其他成员已保存修改，你的编辑仍保留在此页面。",
-          });
-        } else {
-          store.setState({ status: beforeStatus, error: "" });
+          store.setState({ status: "conflict", error: "画布版本冲突。其他成员已保存修改，你的编辑仍保留在此页面。" });
+          saving = undefined;
+          return false;
         }
-        result = { ok: false, conflict, error: conflict ? "画布版本冲突，已保留本地人工修改，请重新读取最新草稿" : "保存失败，" + errorText(error) };
-        return false;
-      } finally {
-        saving = undefined;
+        // 助手变更未发布到本地。仅续写此期间的人工修改，沿用原版本校验。
+        return drain();
       }
+      const latest = store.getState().document;
+      const merged = latest === beforeDoc ? nextDoc : mergeCommittedData(beforeDoc, nextDoc, latest);
+      if (merged !== latest) {
+        remember(latest);
+        lastGesture = undefined;
+        store.setState({ document: merged, ...historyState() });
+      }
+      // flush 的等待者必须等到最新人工修改也已落盘，不能提前放行导航。
+      return drain();
     })();
     saving = work;
-    await work;
-    return result;
+    const complete = await work;
+    if (failure) return failure;
+    if (!complete) {
+      const state = store.getState();
+      return { ok: false, conflict: state.status === "conflict", error: state.error };
+    }
+    return { ok: true };
   }
 
   function apply(document: CanvasDocument) {
@@ -158,6 +183,11 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     store.setState({ status: "pending" });
     clearTimeout(timer);
     timer = setTimeout(flush, 450);
+  }
+
+  function reveal(nodeId: string) {
+    store.getState().view?.select([nodeId]);
+    store.setState({ revealId: nodeId });
   }
 
   function locate(nodeId: string) {
@@ -191,6 +221,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
   }
 
   function undo() {
+    lastGesture = undefined;
     const item = history.pop();
     if (!item || Date.now() >= item.until) {
       history.length = 0;
@@ -204,6 +235,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
   }
 
   function redo() {
+    lastGesture = undefined;
     const item = redoHistory.pop();
     if (!item || Date.now() >= item.until) {
       redoHistory.length = 0;
@@ -269,7 +301,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return { projectId: files.projectId, path, fileId: snapshot.fileId, revision } as const;
   }
 
-  return { createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
+  return { mediaDrafts, reveal, createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
     openVideoEditor, closeVideoEditor, openVideoEditorPicker, closeVideoEditorPicker, undo, redo, refreshIfSaved,
     revision: () => revision, acceptPlacement };
 }

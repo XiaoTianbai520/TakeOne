@@ -8,6 +8,7 @@ import type { CanvasDocument, ProjectFiles } from "@/canvas/files";
 import { AssetActions } from "@/canvas/assetActions";
 import { VideoEditorCard } from "@/canvas/videoEditorCard";
 import { InlinePromptComposer } from "@/canvas/inlinePromptComposer";
+import { useGenerationTask } from "@/canvas/generationTask";
 import { Generation } from "@/canvas/generation";
 import type { MediaModel } from "@/mediaModels";
 import { queryClient as sessionQueryClient } from "@/session";
@@ -134,6 +135,37 @@ describe("VideoEditorCard 画布剪辑器卡片", () => {
   });
 });
 
+function VideoPrompt({ node }: { node: CanvasDocument["nodes"][number] }) {
+  const job = useGenerationTask(node, "video");
+  return <InlinePromptComposer node={node} type="video" job={job} />;
+}
+
+describe("原素材续作", () => {
+  it.each([["image", "图片"], ["audio", "音频"], ["video", "视频"]] as const)(
+    "%s 未提交的提示词切回仍可用，无模型时只创建独立草稿", (type, title) => {
+      const node = { id: "original", type: type + "Node", position: { x: 0, y: 0 }, data: { label: "原素材" } };
+      const { editor, wrap } = setupWorkspace({
+        toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 }, nodes: [node], edges: [],
+      });
+      const panel = () => wrap(<InlinePromptComposer node={node} type={type} />);
+      const input = () => screen.getByRole("textbox", { name: title + "提示词" }) as HTMLTextAreaElement;
+      const view = render(panel());
+      fireEvent.change(input(), { target: { value: "续写镜头" } });
+      view.unmount();
+      render(panel());
+      expect(input().value).toBe("续写镜头");
+      fireEvent.click(screen.getByRole("button", { name: "创建" + title + "草稿" }));
+      const { nodes } = editor.store.getState().document;
+      expect(nodes).toHaveLength(2);
+      expect(nodes[0].data?.prompt).toBe(type === "video" ? "续写镜头" : undefined);
+      expect(nodes[1].data?.prompt).toBe("续写镜头");
+      expect(nodes[1].data?.generation).toBeUndefined();
+      expect(nodes[1].data?.model).toBeUndefined();
+      expect(mockRequest).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("InlinePromptComposer 视频节点提示词面板", () => {
   it("直接导出与从历史重新添加的合成视频均展示提示词面板、合成标记、不回填提示词且编辑不自动提交", () => {
     const exportedVideo = {
@@ -166,7 +198,7 @@ describe("InlinePromptComposer 视频节点提示词面板", () => {
 
     for (const node of [exportedVideo, historyVideo]) {
       const { editor, wrap } = setupWorkspace(doc);
-      render(wrap(<InlinePromptComposer node={node} />));
+      render(wrap(<InlinePromptComposer node={node} type="video" />));
 
       // 展示合成来源标记
       expect(screen.getByText("合成")).toBeTruthy();
@@ -210,7 +242,7 @@ describe("InlinePromptComposer 视频节点提示词面板", () => {
     };
 
     const { editor, wrap } = setupWorkspace(doc);
-    render(wrap(<InlinePromptComposer node={doc.nodes[1]} />));
+    render(wrap(<VideoPrompt node={doc.nodes[1]} />));
 
     // 显示等待输入原因
     expect(screen.getByText(/等待输入：上游「镜头 01 底图」尚未生成产物/)).toBeTruthy();
@@ -251,9 +283,9 @@ describe("InlinePromptComposer 视频节点提示词面板", () => {
     };
 
     const { editor, wrap } = setupWorkspace(doc);
-    render(wrap(<InlinePromptComposer node={doc.nodes[0]} />));
+    render(wrap(<InlinePromptComposer node={doc.nodes[0]} type="video" />));
 
-    const submitBtn = screen.getByRole("button", { name: "提交视频生成" }) as HTMLButtonElement;
+    const submitBtn = screen.getByRole("button", { name: "创建视频草稿" }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
     fireEvent.click(submitBtn);
 
@@ -353,7 +385,7 @@ describe("Generation 卡片候选切换", () => {
     };
 
     const { wrap } = setupWorkspace(doc);
-    render(wrap(<InlinePromptComposer node={doc.nodes[0]} />));
+    render(wrap(<VideoPrompt node={doc.nodes[0]} />));
 
     await waitFor(() => {
       const previewCall = mockRequest.mock.calls.find(([c]) => (c as { url?: string })?.url === "/api/ai/media/preview");
@@ -428,7 +460,7 @@ describe("Generation 卡片候选切换", () => {
     };
 
     const { wrap } = setupWorkspace(doc);
-    render(wrap(<InlinePromptComposer node={doc.nodes[0]} />));
+    render(wrap(<VideoPrompt node={doc.nodes[0]} />));
 
     const confirmBtn = await screen.findByRole("button", { name: "确认使用关键帧" });
     const submitBtn = screen.getByRole("button", { name: "提交视频生成" }) as HTMLButtonElement;

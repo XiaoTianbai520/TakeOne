@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 
 const projects = "/api/workspaces/projects";
@@ -30,18 +30,42 @@ test("项目首页折叠导航、创建、按最近访问排序、重命名和�
   await page.goto("/#/home");
   await project(page, "车站").click();
   await expect(page).toHaveURL(first);
+  await expect(button(page, "切换画布")).toContainText("画布1");
   await expect.poll(async () => {
     const {data} = await (await page.request.get(projects)).json();
     return data[0].name;
   }).toBe("车站");
   await page.goto("/#/home");
   await expect(page.getByRole("link", { name: /^打开项目/ }).first()).toHaveAccessibleName("打开项目 车站");
+  const card = project(page, "车站");
+  await expect(card).toContainText("1 个画布");
+  await expect.poll(() => card.getByTitle("默认封面").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await page.mouse.move(1, 1);
+  const members = button(page, "项目成员 车站");
+  const actionOpacity = () => members.evaluate(node => getComputedStyle(node.parentElement!).opacity);
+  await expect.poll(actionOpacity).toBe("0");
   await page.screenshot({path: ".tmp/react/projects.png", animations: "disabled"});
+  await card.hover();
+  await expect.poll(actionOpacity).toBe("1");
+  await page.mouse.move(1, 1);
+  await card.focus();
+  await page.keyboard.press("Tab");
+  await expect(members).toBeFocused();
+  await expect.poll(actionOpacity).toBe("1");
   await button(page, "项目").click();
   await button(page, "设置").click();
   await page.getByText("浅色", { exact: true }).click();
   await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
   await page.keyboard.press("Escape");
+  await expect(card).toContainText("1 个画布");
+  const search = page.getByRole("textbox", { name: "搜索项目" });
+  await search.fill("车站");
+  await expect(project(page, "第二集")).toHaveCount(0);
+  await button(page, "清空搜索").click();
+  await expect(search).toBeFocused();
+  await expect(project(page, "第二集")).toBeVisible();
+  await card.hover();
+  await expect(card.getByText(/^所有者 · .+/)).toHaveCSS("opacity", "1");
   await expect(button(page, "重命名 车站")).toBeInViewport();
   await page.screenshot({ path: ".tmp/react/projectList.png", animations: "disabled" });
   await button(page, "重命名 车站").click();

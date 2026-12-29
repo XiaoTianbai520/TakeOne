@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { chooseOption } from "./react/selection";
 import { createServer } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./browserTest";
 import { loginOrBootstrapAdmin } from "./e2eAdmin";
 
 const authToken = "e2e-bind-secret-998877";

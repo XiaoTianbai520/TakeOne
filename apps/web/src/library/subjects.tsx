@@ -12,10 +12,11 @@ import { FolderPicker, savedUrl } from "./personal";
 import { PlacementDialog, type ReferenceSelection } from "./placement";
 
 const url = "/api/asset-library/subjects";
-type Item = {
+export type PersonalSubject = {
   id: string; version: number; name: string; category: string; description: string;
   folderId: string | null; folderName: string | null; savedAt: string; parts: SubjectKind[];
 };
+type Item = PersonalSubject;
 type Action = { item: Item; name?: never }
   | { item?: never; editor: CanvasEditor; node: CanvasNode; name: string }
   | { item?: never; reference: ReferenceSelection; name: string };
@@ -24,7 +25,7 @@ function title(kind: SubjectKind, index: number) {
   return kind === "audio" ? "音色" : kind === "video" ? "独立视频" : index ? "辅助图 " + index : "主图";
 }
 
-function preview(item: Item, index: number) {
+export function subjectPreview(item: Item, index: number) {
   return url + "/" + item.id + "/parts/" + index + "?version=" + item.version;
 }
 
@@ -104,12 +105,12 @@ export function SubjectForm({ action, close }: { action: Action; close: (result?
   </Modal.Backdrop>;
 }
 
-export function useSubjects(folderId: string, category: string, enabled = true) {
+export function useSubjects(folderId: string, category: string, enabled = true, q?: string) {
   const user = useUser();
   return useInfiniteQuery({
-    queryKey: [savedUrl, "subjects", user.id, folderId, category], enabled, initialPageParam: 0, gcTime: 0,
+    queryKey: [savedUrl, "subjects", user.id, folderId, category, q], enabled, initialPageParam: 0, gcTime: 0,
     queryFn: ({ signal, pageParam }) => request<{items: Item[]; total: number}>({ url, signal, params: {
-      folderId, category: category === "all" ? undefined : category, page: pageParam, size: 36,
+      folderId, q, category: category === "all" ? undefined : category, page: pageParam, size: 36,
     } }),
     getNextPageParam: (last, pages) => pages.length * 36 < last.total ? pages.length : undefined,
   });
@@ -125,8 +126,8 @@ export function SubjectFilter({value, change}: {value: string; change: (value: s
   </Select>;
 }
 
-function SubjectDetail({ initial, targetId, close, onAdded }: {
-  initial: Item; targetId?: string; close: () => void; onAdded?: () => void;
+export function SubjectDetail({ initial, targetId, close, onAdded, onEdited }: {
+  initial: Item; targetId?: string; close: () => void; onAdded?: () => void; onEdited?: () => void;
 }) {
   const [item, setItem] = useState(initial);
   const [editing, edit] = useState(false);
@@ -142,20 +143,24 @@ function SubjectDetail({ initial, targetId, close, onAdded }: {
           <div className="grid grid-cols-3 gap-3">
             {item.parts.map((kind, index) => <figure key={index} className={!index || kind === "audio" ? "col-span-3" : ""}>
               <figcaption className="mb-2">{title(kind, index)}</figcaption>
-              <MediaPlayer output={kind} src={preview(item, index)} name={title(kind, index) + " " + item.name} />
+              <MediaPlayer output={kind} src={subjectPreview(item, index)} name={title(kind, index) + " " + item.name} />
             </figure>)}
           </div>
         </Modal.Body>
         <Modal.Footer>
           {!targetId && <DeleteButton label="删除主体" name={item.name} version={item.version}
             url={url + "/" + item.id} onDeleted={() => {
+              onEdited?.();
               close();
               void queryClient.invalidateQueries({ queryKey: [savedUrl, "subjects"] });
             }} />}
           {!targetId && <Button variant="secondary" onPress={() => edit(true)}>移动或改名</Button>}
           <Button onPress={() => place(true)}>添加到画布</Button>
         </Modal.Footer>
-        {editing && <SubjectForm action={{ item }} close={result => { if (result) setItem(result); edit(false); }} />}
+        {editing && <SubjectForm action={{ item }} close={result => {
+          if (result) { setItem(result); onEdited?.(); }
+          edit(false);
+        }} />}
         {placing && <PlacementDialog sources={[]} savedSubject={{ id:item.id, version:item.version, targetId }}
           close={() => place(false)} onAdded={onAdded} />}
       </Modal.Dialog>
@@ -178,8 +183,8 @@ export function SubjectGrid({ query, filtered, targetId, onAdded }: {
       {records.map(record => <Button variant="ghost" key={record.id} aria-label={"查看主体 " + record.name} onPress={() => select(record)}
         className="block h-auto min-w-0 whitespace-normal cursor-pointer space-y-1 rounded-xl border border-border p-2 text-left text-sm hover:bg-default">
         {record.parts[0] === "video" ?
-          <video muted src={preview(record, 0)} preload="metadata" className="h-32 w-full rounded-lg object-contain" /> :
-          <img alt="" src={preview(record, 0)} loading="lazy" className="h-32 w-full rounded-lg object-contain" />}
+          <video muted src={subjectPreview(record, 0)} preload="metadata" className="h-32 w-full rounded-lg object-contain" /> :
+          <img alt="" src={subjectPreview(record, 0)} loading="lazy" className="h-32 w-full rounded-lg object-contain" />}
         <p className="truncate">{record.name}</p>
         <p className="truncate text-muted">{record.category} · {record.folderName ?? "根目录"}</p>
       </Button>)}

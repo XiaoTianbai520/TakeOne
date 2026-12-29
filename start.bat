@@ -80,7 +80,7 @@ if not errorlevel 1 (
   echo [=] Java server already running
 ) else (
   echo [^>] starting Java server ^(first compile 20-60s^) ...
-  start "TakeOne Server :3000" /D "%ROOT%\apps\server" cmd /k mvn spring-boot:run
+  start "TakeOne Server :3000" /D "%ROOT%\apps\server" cmd /k mvn -Ptakeone-dev spring-boot:run
   call :wait 3000 180
   if errorlevel 1 (
     echo [x] Java server not ready in 180s - check the Server window

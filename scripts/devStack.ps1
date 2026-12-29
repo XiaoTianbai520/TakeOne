@@ -217,7 +217,7 @@ function Start-Backend {
     $cmd = if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }
     $params = @{
         FilePath               = $cmd
-        ArgumentList           = @('/d', '/s', '/c', 'mvn -B -ntp spring-boot:run')
+        ArgumentList           = @('/d', '/s', '/c', 'mvn -B -ntp -Ptakeone-dev spring-boot:run')
         WorkingDirectory       = $serverDir
         WindowStyle            = 'Hidden'
         PassThru               = $true

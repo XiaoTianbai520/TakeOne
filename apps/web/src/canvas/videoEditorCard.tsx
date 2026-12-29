@@ -60,7 +60,7 @@ export function VideoEditorCard({ node }: { node: CanvasNode }) {
   const firstSubtitle = draft.subtitles[0];
 
   return (
-    <div className="nodrag nopan grid gap-2 px-2 pb-2">
+    <div className="editor-preview grid gap-2 px-2 pb-2">
       <div
         className="relative flex aspect-video flex-col items-center justify-center gap-1.5 overflow-hidden rounded-xl border border-border bg-background text-center"
         aria-label="剪辑器草稿预览"
@@ -110,109 +110,111 @@ export function VideoEditorCard({ node }: { node: CanvasNode }) {
         </span>
       </div>
 
-      {draft.videoClips.length > 0 && (
-        <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5" aria-label="主视频轨缩略条">
-          <span className="shrink-0 text-[10px] font-medium text-muted">V1</span>
-          <div className="flex h-2 flex-1 gap-0.5 overflow-hidden rounded">
-            {draft.videoClips.map(clip => (
-              <span
-                key={clip.id}
-                title={`${clip.sourceName} (${(clip.trimEndSec - clip.trimStartSec).toFixed(1)}s)`}
-                className="h-full rounded-xs bg-foreground/25"
-                style={{ flexGrow: Math.max(0.2, clip.trimEndSec - clip.trimStartSec), flexBasis: 0 }}
-              />
-            ))}
+      <div className="nodrag nopan grid gap-2">
+        {draft.videoClips.length > 0 && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5" aria-label="主视频轨缩略条">
+            <span className="shrink-0 text-[10px] font-medium text-muted">V1</span>
+            <div className="flex h-2 flex-1 gap-0.5 overflow-hidden rounded">
+              {draft.videoClips.map(clip => (
+                <span
+                  key={clip.id}
+                  title={`${clip.sourceName} (${(clip.trimEndSec - clip.trimStartSec).toFixed(1)}s)`}
+                  className="h-full rounded-xs bg-foreground/25"
+                  style={{ flexGrow: Math.max(0.2, clip.trimEndSec - clip.trimStartSec), flexBasis: 0 }}
+                />
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {inputs.length > 0 && (
-        <ul aria-label="剪辑器已接入素材" className="grid max-h-36 gap-1 overflow-y-auto rounded-xl bg-background p-2 text-xs">
-          {inputs.map(item => {
-            const hasNewVersion = item.adoptedMismatch || replaceableIds.has(item.source.id);
-            return (
-              <li key={item.edgeId} className="grid gap-1 rounded-lg border border-border bg-surface px-2 py-1.5">
-                <div className="flex items-center gap-1.5">
-                  {item.output === "video"
-                    ? <Video size={13} className="shrink-0 text-muted" />
-                    : <AudioLines size={13} className="shrink-0 text-muted" />}
-                  <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={item.label}>{item.label}</span>
-                  {item.ready ? (
-                    <span className="shrink-0 rounded bg-default px-1.5 py-0.5 text-[11px] text-foreground">已就绪</span>
-                  ) : (
-                    <span className="shrink-0 rounded border border-dashed border-border px-1.5 py-0.5 text-[11px] text-muted">等待输入</span>
-                  )}
-                </div>
-                {hasNewVersion && (
-                  <div role="status" className="flex items-center gap-1 text-[11px] text-warning">
-                    <RefreshCw size={11} className="shrink-0" />
-                    <span>上游有新版本，可替换</span>
+        {inputs.length > 0 && (
+          <ul aria-label="剪辑器已接入素材" className="grid max-h-36 gap-1 overflow-y-auto rounded-xl bg-background p-2 text-xs">
+            {inputs.map(item => {
+              const hasNewVersion = item.adoptedMismatch || replaceableIds.has(item.source.id);
+              return (
+                <li key={item.edgeId} className="grid gap-1 rounded-lg border border-border bg-surface px-2 py-1.5">
+                  <div className="flex items-center gap-1.5">
+                    {item.output === "video"
+                      ? <Video size={13} className="shrink-0 text-muted" />
+                      : <AudioLines size={13} className="shrink-0 text-muted" />}
+                    <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={item.label}>{item.label}</span>
+                    {item.ready ? (
+                      <span className="shrink-0 rounded bg-default px-1.5 py-0.5 text-[11px] text-foreground">已就绪</span>
+                    ) : (
+                      <span className="shrink-0 rounded border border-dashed border-border px-1.5 py-0.5 text-[11px] text-muted">等待输入</span>
+                    )}
                   </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                  {hasNewVersion && (
+                    <div role="status" className="flex items-center gap-1 text-[11px] text-warning">
+                      <RefreshCw size={11} className="shrink-0" />
+                      <span>上游有新版本，可替换</span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
-      <div className="flex items-center justify-between px-1 text-[11px] text-muted">
-        <span>{draft.videoClips.length} 镜头 · {draft.audioClips.length} 音轨 · {draft.subtitles.length} 字幕</span>
-        <span>{draft.exportSettings.resolution} · {draft.exportSettings.fps}fps</span>
-      </div>
+        <div className="flex items-center justify-between px-1 text-[11px] text-muted">
+          <span>{draft.videoClips.length} 镜头 · {draft.audioClips.length} 音轨 · {draft.subtitles.length} 字幕</span>
+          <span>{draft.exportSettings.resolution} · {draft.exportSettings.fps}fps</span>
+        </div>
 
-      <div className="flex items-center gap-2 pt-0.5">
-        <Button size="sm" variant="secondary" className="flex-1" aria-label="选材" onPress={() => openVideoEditorPicker(node.id)}>
-          <FolderPlus size={14} />选材
-        </Button>
-        <Button size="sm" variant="primary" className="flex-1" aria-label="打开剪辑器" onPress={() => openVideoEditor(node.id)}>
-          <Film size={14} />打开剪辑器
-        </Button>
-      </div>
+        <div className="flex items-center gap-2 pt-0.5">
+          <Button size="sm" variant="secondary" className="flex-1" aria-label="选材" onPress={() => openVideoEditorPicker(node.id)}>
+            <FolderPlus size={14} />选材
+          </Button>
+          <Button size="sm" variant="primary" className="flex-1" aria-label="打开剪辑器" onPress={() => openVideoEditor(node.id)}>
+            <Film size={14} />打开剪辑器
+          </Button>
+        </div>
 
-      {exportBusy ? (
-        <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] text-foreground">
-          <span className="truncate">{exportState.phase === "queued" ? "导出排队中…" : "正在导出成片…"}</span>
+        {exportBusy ? (
+          <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] text-foreground">
+            <span className="truncate">{exportState.phase === "queued" ? "导出排队中…" : "正在导出成片…"}</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              isDisabled={!exportState.jobId || exportState.cancelling}
+              aria-label="取消导出"
+              onPress={() => void cancelVideoEditorExport(editor, node.id)}
+            >
+              取消导出
+            </Button>
+          </div>
+        ) : problem ? (
+          <div role="alert" aria-label={problem.label} className="flex items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-foreground">
+            <span className="min-w-0 break-words">{problem.message}</span>
+            {problem.action ? (
+              <Button size="sm" variant="primary" onPress={() => void retryVideoEditorExport(editor, node.id)}>
+                {problem.action}
+              </Button>
+            ) : (
+              <Button size="sm" variant="ghost" onPress={() => dismissVideoEditorExport(editor, node.id)}>关闭</Button>
+            )}
+          </div>
+        ) : exportState.phase === "cancelled" ? (
+          <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] text-muted">
+            <span>导出已取消</span>
+            {draft.videoClips.length > 0 && (
+              <Button size="sm" variant="secondary" aria-label="导出成片到画布" onPress={() => void startVideoEditorExport(editor, node.id)}>
+                <Download size={12} />重新导出
+              </Button>
+            )}
+          </div>
+        ) : draft.videoClips.length > 0 ? (
           <Button
             size="sm"
             variant="secondary"
-            isDisabled={!exportState.jobId || exportState.cancelling}
-            aria-label="取消导出"
-            onPress={() => void cancelVideoEditorExport(editor, node.id)}
+            className="w-full"
+            aria-label="导出成片到画布"
+            onPress={() => void startVideoEditorExport(editor, node.id)}
           >
-            取消导出
+            <Download size={13} />导出成片到画布
           </Button>
-        </div>
-      ) : problem ? (
-        <div role="alert" aria-label={problem.label} className="flex items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger/10 px-2 py-1.5 text-[11px] text-foreground">
-          <span className="min-w-0 break-words">{problem.message}</span>
-          {problem.action ? (
-            <Button size="sm" variant="primary" onPress={() => void retryVideoEditorExport(editor, node.id)}>
-              {problem.action}
-            </Button>
-          ) : (
-            <Button size="sm" variant="ghost" onPress={() => dismissVideoEditorExport(editor, node.id)}>关闭</Button>
-          )}
-        </div>
-      ) : exportState.phase === "cancelled" ? (
-        <div role="status" className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-[11px] text-muted">
-          <span>导出已取消</span>
-          {draft.videoClips.length > 0 && (
-            <Button size="sm" variant="secondary" aria-label="导出成片到画布" onPress={() => void startVideoEditorExport(editor, node.id)}>
-              <Download size={12} />重新导出
-            </Button>
-          )}
-        </div>
-      ) : draft.videoClips.length > 0 ? (
-        <Button
-          size="sm"
-          variant="secondary"
-          className="w-full"
-          aria-label="导出成片到画布"
-          onPress={() => void startVideoEditorExport(editor, node.id)}
-        >
-          <Download size={13} />导出成片到画布
-        </Button>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

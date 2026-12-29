@@ -78,7 +78,7 @@ public class PersonalSubjectService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Page list(long user, String folderId, String category, int page, int size) {
+    public Page list(long user, String folderId, String category, int page, int size, String q) {
         if (page < 0 || size < 1 || size > 100) throw invalid();
         String filter = "";
         var params = new MapSqlParameterSource("user", user);
@@ -92,6 +92,7 @@ public class PersonalSubjectService {
             filter += folder == null ? " AND s.folder_id IS NULL" : " AND s.folder_id=:folder";
             params.addValue("folder", folder);
         }
+        filter += AssetLibraryCodec.filterName(params, "s.name", q);
         long total = named.queryForObject("SELECT count(*) " + FROM + filter, params, Long.class);
         var items = named.query(SELECT + filter + " ORDER BY s.saved_at DESC,s.id DESC LIMIT :size OFFSET :offset",
                 params.addValue("size", size).addValue("offset", (long) page * size), ITEM);

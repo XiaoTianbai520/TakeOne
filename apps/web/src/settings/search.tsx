@@ -21,19 +21,19 @@ function Ranges({ value, change, once, disabled }: {
   value: SearchGrant; change: (source: Source, value?: Choice) => void; once?: boolean; disabled?: boolean;
 }) {
   const account = preferences(useSettings());
-  return <div className="grid gap-3 text-sm">
+  return <div className={once ? "grid gap-3 text-sm" : "settings-ranges"}>
     {sources.map(source => {
       const label = labels[source];
       const options: Choice[] = source === "canvas" || source === "saved" ? ["allow"] : ["project", "all"];
       const enabled = once ? options.slice(options.indexOf(account[source]) + 1) : ["ask" as const, ...options];
       const items = enabled.map(id => ({ id: String(id), label: once && id === "allow" ? "本次允许" : choices[id] }));
       if (once) items.unshift({ id: "default", label: "按偏好 · " + choices[account[source]] });
-      return <div className="flex items-center justify-between gap-3" key={source}>
+      return <div className={once ? "flex items-center justify-between gap-3" : "settings-source"} key={source}>
         {label}
         <Select aria-label={(once ? "本次" : "") + label} value={value[source] ?? "default"}
           isDisabled={disabled || enabled.length === 0}
           onChange={key => change(source, enabled.find(id => id === key))}>
-          <Select.Trigger className="w-52"><Select.Value /><Select.Indicator /></Select.Trigger>
+          <Select.Trigger className={once ? "w-52" : "settings-range"}><Select.Value /><Select.Indicator /></Select.Trigger>
           <Select.Popover><ListBox>{items.map(item =>
             <ListBox.Item key={item.id} id={item.id} textValue={item.label}>{item.label}</ListBox.Item>)}</ListBox></Select.Popover>
         </Select>
@@ -60,9 +60,8 @@ export function SearchPreferences() {
       setPending(false);
     }
   }
-  return <section className="grid max-w-lg gap-4">
-    <h3 className="font-semibold">助手主动搜索范围</h3>
-    <p className="text-sm text-muted">需审批、自主模式和子助手共用。全项目只包括你仍可访问的项目。手动 @ 只查当前画布。</p>
+  return <section className="settings-ranges" aria-label="助手主动搜索范围">
+    <p className="text-muted">需审批、自主模式和子助手共用。全项目只包括你仍可访问的项目。手动 @ 只查当前画布。</p>
     <Ranges value={value} disabled={pending} change={save} />
     {error && <p role="alert" className="text-danger">{error}</p>}
   </section>;

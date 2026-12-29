@@ -39,10 +39,12 @@ export function CanvasMoreMenu({
 export function AccountMenu({
   projectId,
   onLeaveHome,
+  onOpenSaved,
   compact = true,
 }: {
   projectId?: number;
   onLeaveHome?: () => void;
+  onOpenSaved?: () => void;
   compact?: boolean;
 }) {
   const user = useUser();
@@ -61,7 +63,9 @@ export function AccountMenu({
           aria-label="账号菜单"
           className={compact ? "rounded-full p-0" : "justify-start gap-2 rounded-xl px-1"}>
           <span title={displayName} className="grid size-8 shrink-0 place-items-center rounded-full bg-default text-sm font-medium">{initial}</span>
-          {!compact && <span className="truncate text-sm">{displayName}</span>}
+          {!compact && <span className="truncate text-sm">{displayName}
+            {onOpenSaved && <span className="block text-[11px] text-muted">个人工作空间</span>}
+          </span>}
         </Button>
         <Dropdown.Popover placement={compact ? "bottom end" : "top start"} className="w-52">
           <div className="border-b border-border px-3 py-2 text-xs">
@@ -69,7 +73,7 @@ export function AccountMenu({
             <p className="truncate text-muted">{user.username}</p>
           </div>
           <Dropdown.Menu aria-label="账号操作">
-            <Dropdown.Item id="saved" textValue="我保存的" onAction={() => setSavedOpen(true)}>
+            <Dropdown.Item id="saved" textValue="我保存的" onAction={onOpenSaved ?? (() => setSavedOpen(true))}>
               <Bookmark size={15} />
               <span>我保存的</span>
             </Dropdown.Item>
@@ -94,7 +98,7 @@ export function AccountMenu({
           {error}
         </span>
       )}
-      <LibraryModal open={savedOpen} onOpenChange={setSavedOpen} projectId={projectId} initialTab="我保存的" />
+      {!onOpenSaved && <LibraryModal open={savedOpen} onOpenChange={setSavedOpen} projectId={projectId} initialTab="我保存的" />}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { chooseOption } from "./selection";
 import { createServer } from "node:http";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 import { placeFixtures, uploadFixture } from "./placement";
 

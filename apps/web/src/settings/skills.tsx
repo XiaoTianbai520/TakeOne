@@ -119,8 +119,8 @@ function SkillList({ target, manager }: { target: SkillTarget; manager: boolean 
     {list.data?.map(skill => {
       const data = { name: skill.name, ...owner(skill) };
       const canManage = skill.scope !== "project" || manager;
-      return <article key={skill.name} aria-label={skill.name} className="grid gap-2 border-t border-border pt-4">
-        <h3 className="font-semibold">{skill.displayName || skill.name} <span className="font-normal text-muted">· {origins[skill.scope]}</span></h3>
+      return <article key={skill.name} aria-label={skill.name} className="settings-card grid min-w-0 gap-2">
+        <h3 className="font-semibold wrap-anywhere">{skill.displayName || skill.name} <span className="font-normal text-muted">· {origins[skill.scope]}</span></h3>
         <p className="text-muted wrap-anywhere">{skill.description}</p>
         <div className="flex items-center gap-2">
           {removing === skill.name ? <>

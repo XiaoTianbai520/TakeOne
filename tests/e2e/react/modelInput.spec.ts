@@ -1,5 +1,5 @@
 import { chooseOption } from "./selection";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { dressScene, recordingProvider } from "./modelInput";
 
 test("主体模型输入逐项对应真实请求，保留固定图片、重复提及与不同主体", async ({page}) => {

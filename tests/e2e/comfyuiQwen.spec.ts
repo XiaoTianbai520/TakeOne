@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./browserTest";
 import { installCreatorPresets, openGenerator } from "./comfyuiPresetFixture";
 
 const validPng = Buffer.from([

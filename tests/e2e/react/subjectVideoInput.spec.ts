@@ -1,7 +1,7 @@
 import { editableCanvas } from "./canvasFixture";
 import { chooseOption } from "./selection";
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 import { autonomousScene, recordingProvider } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";

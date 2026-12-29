@@ -1,5 +1,5 @@
 import { createServer, type ServerResponse } from "node:http";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 import { switchApprovalMode } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";

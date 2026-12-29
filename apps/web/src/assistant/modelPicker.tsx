@@ -17,7 +17,7 @@ export function ModelPicker({ models, model, choose, disabled }: {
   models: Models; model?: Models[number]; choose: (item: ModelChoice) => void; disabled?: boolean;
 }) {
   return <Dropdown>
-    <Button size="sm" variant="ghost" aria-label="选择文本模型" isDisabled={disabled || !models.length}>
+    <Button size="sm" variant="ghost" className="model-trigger" aria-label="选择文本模型" isDisabled={disabled || !models.length}>
       {model && <ModelIcon id={model.modelId} />}
       <span className="max-w-28 truncate">{model?.label || "模型不可用"}</span><ChevronDown size={14} />
     </Button>

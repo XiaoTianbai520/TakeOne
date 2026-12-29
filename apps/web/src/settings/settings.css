@@ -1,0 +1,235 @@
+.settings-backdrop { background: rgba(0, 0, 0, .62); backdrop-filter: none; }
+:root[data-theme="light"] .settings-backdrop { background: rgba(0, 0, 0, .42); }
+.settings-container { padding: 18px; }
+
+.settingsDialog {
+  --background: #0d0d0d;
+  --surface: #1a1a1a;
+  --default: #272727;
+  --hover: #333;
+  --border: #2f2f2f;
+  --foreground: #f4f4f4;
+  --muted: #9e9e9e;
+  --accent: #fff;
+  --accent-foreground: #0d0d0d;
+  --field-background: var(--default);
+  --field-focus: var(--field-background);
+  --field-foreground: var(--foreground);
+  --field-border: var(--border);
+  --focus: var(--foreground);
+  --settings-shadow: 0 20px 60px rgba(0, 0, 0, .52);
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: min(980px, 100vw - 36px);
+  max-width: none;
+  height: min(680px, 100dvh - 36px);
+  max-height: none;
+  padding: 0;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: var(--settings-shadow);
+  background: var(--surface);
+  color: var(--foreground);
+  overflow: hidden;
+  font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="light"] .settingsDialog {
+  --background: #f6f6f6;
+  --surface: #fff;
+  --default: #f0f0f0;
+  --hover: #e7e7e7;
+  --border: #e2e2e2;
+  --foreground: #141414;
+  --muted: #666;
+  --accent: #141414;
+  --accent-foreground: #fff;
+  --settings-shadow: 0 20px 56px rgba(0, 0, 0, .14);
+}
+
+.settingsDialog {
+  .settings-sidebar, .settings-nav, .settings-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    min-height: 0;
+  }
+  .settings-sidebar {
+    background: var(--background);
+    border-right: 1px solid var(--border);
+    padding: 20px 12px;
+    overflow-y: auto;
+  }
+  .settings-nav { flex: none; }
+  .settings-name { font: inherit; font-size: 17px; font-weight: 600; padding: 2px 10px 14px; }
+  .settings-tab, .settings-close {
+    font: inherit;
+    letter-spacing: normal;
+    border: 0;
+    min-width: 0;
+    background: transparent;
+    color: var(--foreground);
+    box-shadow: none;
+    transition: background 140ms ease, color 140ms ease;
+  }
+  .settings-tab {
+    color: var(--muted);
+    padding: 0 12px;
+    gap: 10px;
+    height: 36px;
+    font-size: 13px;
+    justify-content: flex-start;
+    border-radius: 10px;
+  }
+  .settings-tab > svg, .settings-close > svg { margin: 0; }
+  .settings-tab:hover, .settings-close:hover { background: var(--hover); color: var(--foreground); }
+  .settings-tab[aria-current] { background: var(--default); color: var(--foreground); font-weight: 500; }
+  .settings-body { overflow-y: auto; padding: 26px 34px; gap: 22px; scroll-padding-block: 86px 16px; }
+  .settings-body > * { flex: none; min-width: 0; }
+  .settings-head {
+    position: sticky;
+    top: -26px;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: -26px 0 -12px;
+    padding: 26px 0 12px;
+    background: var(--surface);
+  }
+  .settings-head h2 { margin: 0; font-size: 19px; font-weight: 600; }
+  .settings-close { position: static; height: 34px; width: 34px; padding: 0; border-radius: 9px; }
+  :is(.settings-tab, .settings-close):focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; }
+
+  .settings-appearance { display: grid; gap: 22px; }
+  .settings-theme-group { display: grid; gap: 10px; }
+  .settings-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+  .settings-theme, .settings-option, .settings-source {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    background: var(--background);
+    color: var(--foreground);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.5;
+    gap: 10px;
+    cursor: pointer;
+  }
+  .settings-choice { margin: 0; }
+  .settings-theme { padding: 16px; }
+  .settings-theme:has(:checked) { background: var(--default); border-color: var(--foreground); }
+  .settings-theme:hover, .settings-option:hover { border-color: var(--muted); }
+  .settings-option { padding: 14px 16px; }
+  .settings-option-label {
+    display: block;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--foreground);
+    letter-spacing: normal;
+  }
+  .settings-description { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; font-weight: 400; margin-top: 2px; }
+  .settings-option-content { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+  .settings-check {
+    display: grid;
+    place-items: center;
+    height: 18px;
+    width: 18px;
+    margin: 3px;
+    border-radius: 3px;
+    border: 1px solid var(--muted);
+    background: var(--default);
+    color: var(--background);
+  }
+  .settings-option[data-selected] .settings-check { background: var(--foreground); border-color: var(--foreground); }
+  :is(.settings-option, .settings-theme):has(:focus-visible) { outline: 2px solid var(--foreground); outline-offset: 2px; }
+  .settings-ranges { display: grid; gap: 14px; font-size: 13px; }
+  .settings-source { padding: 12px 14px; justify-content: space-between; cursor: auto; }
+  .settings-range {
+    width: 168px;
+    height: 37px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--default);
+    box-shadow: none;
+    padding: 8px 12px;
+    color: var(--foreground);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 400;
+  }
+
+  .settings-models { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+  .settings-card {
+    padding: 16px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--background);
+  }
+  .settings-provider { display: grid; gap: 10px; }
+  .settings-provider-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .settings-provider-head h3 { font: inherit; }
+  .settings-provider-head h3 span, .settings-caption { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .settings-model-names { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .settings-model-names li, .settings-status {
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    background: var(--default);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .settings-status { white-space: nowrap; cursor: pointer; }
+  .settings-status-label { color: inherit; font: inherit; }
+  .settings-status:has(:checked) { color: #69bf6d; }
+  .settings-status:has(:focus-visible) { outline: 2px solid var(--foreground); outline-offset: 2px; }
+  .settings-provider button[aria-label] { width: 22px; height: 22px; min-width: 22px; padding: 0; color: var(--muted); }
+  .settings-provider button[aria-label]:hover { color: var(--foreground); background: var(--hover); }
+  .settings-media { padding: 0; border-radius: 12px; }
+  .settings-summary {
+    width: 100%;
+    height: auto;
+    justify-content: space-between;
+    padding: 14px;
+    border-radius: 12px;
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .settings-summary:hover { background: var(--default); }
+  .settings-summary[aria-expanded="true"] > svg { transform: rotate(180deg); }
+  .settings-media form { padding: 16px; border-top: 1px solid var(--border); }
+  .settings-add {
+    justify-self: start;
+    height: 34px;
+    padding: 0 13px;
+    gap: 6px;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: normal;
+  }
+  .settings-add > svg { margin: 0; }
+  .settings-body :is(input, textarea, button):not(.settings-close, .settings-summary, .settings-add) {
+    font-size: 13px;
+    border-radius: 10px;
+  }
+  .settings-card label { font-size: 13px; }
+  .settings-card label > input { margin-top: 6px; }
+  .manual { padding: 20px; border-radius: 14px; border: 1px solid var(--border); background: var(--background); font-size: 13px; line-height: 1.8; }
+  .manual h1:first-child { margin-top: 0; }
+}
+:root[data-theme="light"] .settingsDialog .settings-status:has(:checked) { color: #2e7d32; }

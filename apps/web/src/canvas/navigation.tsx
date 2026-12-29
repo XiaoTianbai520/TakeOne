@@ -1,5 +1,6 @@
 import { Button, Dropdown, Input, Label, Modal, TextField } from "@heroui/react";
-import { Check, ChevronDown, House, Plus } from "lucide-react";
+import { Check, ChevronDown, Plus } from "lucide-react";
+import logo from "@toonflow/assets/logo.svg";
 import { useState } from "react";
 import { ManagerToggle } from "./manager";
 import { useCanvas } from "./editor";
@@ -20,8 +21,8 @@ export function CanvasNavigation({ project, paths, active, leave, open, refresh,
   const { data: projects } = useProjects();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  return <nav aria-label="工作台导航" className="canvasIsland top-4 left-4 text-sm">
-    <Button variant="ghost" isIconOnly aria-label="返回首页" isDisabled={busy} onPress={() => leave("/home")}><House size={17} /></Button>
+  return <nav aria-label="工作台导航" className="ws-tl">
+    <Button className="ws-brand" variant="ghost" isIconOnly aria-label="返回首页" isDisabled={busy} onPress={() => leave("/home")}><img alt="" src={logo} /></Button>
     <Dropdown>
       <Button variant="ghost" aria-label="切换项目" isDisabled={busy}>
         <span className="max-w-44 truncate" title={roleNames[project.role] + " · " + project.memberCount + " 名成员"}>{project.name}</span>
@@ -36,7 +37,7 @@ export function CanvasNavigation({ project, paths, active, leave, open, refresh,
         </Dropdown.Menu>
       </Dropdown.Popover>
     </Dropdown>
-    <span className="text-muted">/</span>
+    <span className="ws-sep" />
     <Dropdown onOpenChange={visible => { if (visible) refresh(); }}>
       <Button variant="ghost" aria-label="切换画布" isDisabled={busy}>
         <span className="max-w-52 truncate">{active?.slice(0, -5) ?? "选择画布"}</span><ChevronDown size={14} />
@@ -54,7 +55,7 @@ export function CanvasNavigation({ project, paths, active, leave, open, refresh,
         </Dropdown.Menu>
       </Dropdown.Popover>
     </Dropdown>
-    {active && <ManagerToggle />}
+    {active && <><span className="ws-sep" /><ManagerToggle /></>}
     {creating && <Modal.Backdrop isOpen onOpenChange={visible => { if (!visible && !busy) setCreating(false); }} variant="opaque">
       <Modal.Container placement="center">
         <Modal.Dialog aria-label="新建画布">

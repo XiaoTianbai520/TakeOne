@@ -304,13 +304,16 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       try {
         checkOwner();
         if (!editor) throw new Error("请先打开画布");
-        const prepared = await prepareAttachments(editor.files, enclosures, uploadSignal);
+        const prepared = await prepareAttachments(editor.files, enclosures, uploadSignal, uploaded => {
+          // 只在当前草稿内复用已成功上传的私人文档，避免后续附件取消时重复上传。
+          draft.enclosures = draft.enclosures?.map(item => item.key === uploaded.key ? uploaded : item);
+        });
         uploadSignal.throwIfAborted();
         checkOwner();
         attachments = [...(attachments ?? []), ...prepared.attachments];
         mentions = [...(mentions ?? []), ...prepared.mentions];
       } catch (reason) {
-        update(active, { problem: uploadSignal.aborted ? "附件发送已取消" : errorText(reason) });
+        update(active, { enclosures: draft.enclosures, problem: uploadSignal.aborted ? "附件发送已取消" : errorText(reason) });
         return;
       } finally {
         preparing = undefined;

@@ -1,5 +1,5 @@
 import { Button, Label, Switch } from "@heroui/react";
-import { Bot, Brain, Plus, Puzzle, Search, SlidersHorizontal, UserRound } from "lucide-react";
+import { Bot, Brain, Pencil, Plus, Puzzle, Search, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { errorText } from "../session";
 import { SearchPreferences } from "./search";
@@ -19,6 +19,7 @@ function SkillPanel() {
 function TextModels() {
   const list = providers(useSettings());
   const [editing, edit] = useState<Provider | "new">();
+  const [returnTo, setReturnTo] = useState<{ id?: string }>();
   const [deleting, confirm] = useState<Provider>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -36,41 +37,55 @@ function TextModels() {
     }
   }
 
+  function closeEditor() {
+    setReturnTo({ id: editing === "new" ? undefined : editing?.id });
+    edit(undefined);
+  }
   if (editing) return <ProviderForm original={editing === "new" ? undefined : editing}
-    onSaved={() => edit(undefined)} onCancel={() => edit(undefined)} />;
+    onSaved={closeEditor} onCancel={closeEditor} />;
 
-  return <div className="grid gap-4">
-    {list.map(item => <article key={item.id} className="grid gap-3 rounded-2xl border border-border p-4">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="font-semibold wrap-anywhere">{item.label} <span className="text-sm font-normal text-muted">{item.id}</span></h3>
-        <Switch isSelected={item.enabled} isDisabled={pending} onChange={enabled => void change(item, { ...item, enabled })}>
-          <Switch.Content><Label>启用 {item.label}</Label><Switch.Control><Switch.Thumb /></Switch.Control></Switch.Content>
+  return <div className="settings-models">
+    {list.map(item => <article key={item.id} className="settings-card settings-provider">
+      <div className="settings-provider-head">
+        <h3 className="wrap-anywhere"><strong>{item.label}</strong> <span>{item.id}</span></h3>
+        <Switch aria-label={"启用 " + item.label} isSelected={item.enabled} isDisabled={pending}
+          onChange={enabled => void change(item, { ...item, enabled })}>
+          <Switch.Content className="settings-status">
+            <Label className="settings-status-label">{item.enabled ? "已启用" : "已停用"}</Label>
+          </Switch.Content>
         </Switch>
       </div>
-      <ul className="flex flex-wrap gap-2">
-        {item.models.map(model => <li className="rounded-lg bg-default px-2 py-1 text-sm wrap-anywhere" key={model.id}>{model.label || model.id}</li>)}
-      </ul>
-      <div className="flex items-center gap-2">
-        {deleting === item ? <>
-          <span className="mr-auto text-sm">确定删除该供应商、密钥和全部模型配置？</span>
-          <Button isDisabled={pending} variant="ghost" onPress={() => confirm(undefined)}>取消</Button>
-          <Button isDisabled={pending} variant="danger" onPress={() => void change(item, null)}>确认删除</Button>
-        </> : <>
-          <Button isDisabled={pending} variant="secondary" aria-label={"编辑 " + item.label} onPress={() => edit(item)}>编辑</Button>
-          <Button isDisabled={pending} variant="ghost" aria-label={"删除 " + item.label} onPress={() => confirm(item)}>删除</Button>
-        </>}
+      <div className="flex items-center justify-between gap-3">
+        <ul className="settings-model-names">
+          {item.models.map(model => <li key={model.id} title={model.id}>{model.label || model.id}</li>)}
+        </ul>
+        <div className="flex gap-1">
+          <Button isDisabled={pending} size="sm" variant="ghost" isIconOnly aria-label={"编辑 " + item.label}
+            autoFocus={returnTo?.id === item.id} onPress={() => edit(item)}><Pencil size={14} /></Button>
+          <Button isDisabled={pending} size="sm" variant="ghost" isIconOnly aria-label={"删除 " + item.label}
+            onPress={() => confirm(item)}><Trash2 size={14} /></Button>
+        </div>
       </div>
+      {deleting === item && <div className="flex items-center gap-2">
+        <span className="mr-auto text-sm">确定删除该供应商、密钥和全部模型配置？</span>
+        <Button isDisabled={pending} variant="ghost" onPress={() => confirm(undefined)}>取消</Button>
+        <Button isDisabled={pending} variant="danger" onPress={() => void change(item, null)}>确认删除</Button>
+      </div>}
     </article>)}
     {error && <p role="alert" className="text-danger">{error}</p>}
-    <Button autoFocus isDisabled={pending} className="justify-self-start" onPress={() => edit("new")}><Plus size={16} />添加供应商</Button>
+    <Button isDisabled={pending} className="settings-add" autoFocus={!!returnTo && !list.some(item => item.id === returnTo.id)}
+      onPress={() => edit("new")}><Plus size={15} />添加供应商</Button>
   </div>;
 }
 
 export const personalSections: SettingsSection[] = [
-  { id: "profile", label: "个人账号", icon: UserRound, component: Profile },
   { id: "preferences", label: "界面偏好", icon: SlidersHorizontal, component: Preferences },
   { id: "personalization", label: "个性化", icon: Search, component: SearchPreferences },
+  { id: "profile", label: "个人账号", icon: UserRound, component: Profile },
+  { id: "textModels", label: "文本模型", icon: Bot, component: TextModels },
+];
+
+export const assistantSections: SettingsSection[] = [
   { id: "memory", label: "个人记忆", icon: Brain, component: Memory },
   { id: "skills", label: "技能", icon: Puzzle, component: SkillPanel },
-  { id: "textModels", label: "文本模型", icon: Bot, component: TextModels },
 ];

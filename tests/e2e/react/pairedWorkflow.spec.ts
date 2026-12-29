@@ -3,7 +3,9 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
+type Locator = import("@playwright/test").Locator;
+type Response = import("@playwright/test").Response;
 import { configuredMember } from "./account";
 import { switchApprovalMode } from "./modelInput";
 import { uploadFixture } from "./placement";
@@ -597,7 +599,7 @@ async function handover(peer: Member, board: Board, clips: Clip[]) {
   const modal = workspace(page);
   await expect(modal).toContainText("草稿 1:00");
   await expect(modal).toContainText("远帆驶入晚霞。");
-  const player = modal.locator("video");
+  const player = modal.getByLabel(/^时间轴主预览 /);
   await expect.poll(() => player.evaluate((video: HTMLVideoElement) => {
     if (video.readyState < 2) return;
     const context = document.createElement("canvas").getContext("2d")!;

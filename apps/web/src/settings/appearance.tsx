@@ -1,7 +1,8 @@
-import { Button, Label, Radio, RadioGroup, Switch } from "@heroui/react";
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Button, Label, Radio, RadioGroup } from "@heroui/react";
+import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { errorText } from "../session";
+import { PreferenceRow } from "./preferenceRow";
 import { saveSettings, SettingsContext, useSettings, useSettingsQuery } from "./store";
 
 const themes = [
@@ -63,25 +64,21 @@ export function Appearance() {
     }
   }
 
-  return <div className="grid gap-7">
-    <RadioGroup value={theme} onChange={value => void update({ theme: value })}>
-      <Label>界面主题</Label>
-      <div className="grid grid-cols-3 gap-3">
-        {themes.map(({ value, label, icon: Icon }) => <Radio value={value} key={value}>
-          <Radio.Content className="w-full rounded-xl border border-border p-4" style={{ borderColor: theme === value ? "var(--foreground)" : undefined }}>
-            <Icon size={18} />
-            <Label className="flex-1">{label}</Label>
-            <Radio.Control><Radio.Indicator /></Radio.Control>
+  return <div className="settings-appearance">
+    <RadioGroup className="settings-theme-group" value={theme} onChange={value => void update({ theme: value })}>
+      <Label className="settings-option-label">界面主题</Label>
+      <div className="settings-themes">
+        {themes.map(({ value, label, icon: Icon }) => <Radio className="settings-choice" value={value} key={value}>
+          <Radio.Content className="settings-theme">
+            <Icon size={17} />
+            <Label className="settings-option-label"><span>{label}</span>{value === "dark" && "（默认）"}</Label>
+            {theme === value && <Check aria-hidden className="ml-auto" size={16} />}
           </Radio.Content>
         </Radio>)}
       </div>
     </RadioGroup>
-    <Switch isSelected={reduceMotion} onChange={value => void update({ reduceMotion: value })}>
-      <Switch.Content className="w-full justify-between">
-        <Label>减少动态效果</Label>
-        <Switch.Control><Switch.Thumb /></Switch.Control>
-      </Switch.Content>
-    </Switch>
+    <PreferenceRow label="减少动态效果" description="关闭非必要过渡与画布视角平滑动画"
+      selected={reduceMotion} onChange={value => void update({ reduceMotion: value })} />
     {error && <p role="alert" className="text-danger">{error}</p>}
   </div>;
 }

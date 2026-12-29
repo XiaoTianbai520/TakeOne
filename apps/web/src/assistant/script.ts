@@ -397,9 +397,22 @@ export async function scriptCall(editor: CanvasEditor, call: AgentCanvasToolCall
       }
     }
 
-    const committed = await editor.commitUndoable(doc => writeEditorDraft(doc, args.editorId, nextDraft));
+    let writtenData: CanvasNode["data"];
+    const committed = await editor.commitUndoable(doc => {
+      // 等待前序保存时版本和目标草稿都可能发生变化。
+      if ((args.expectedRevision && args.expectedRevision !== editor.revision())
+          || doc.nodes.find(item => item.id === node.id)?.data !== node.data) {
+        throw new Error("草稿版本冲突，已保留人工修改，请重新读取后再规划");
+      }
+      const next = writeEditorDraft(doc, node.id, nextDraft);
+      writtenData = next.nodes.find(item => item.id === node.id)?.data;
+      return next;
+    });
     if (!committed.ok) {
       throw new Error(committed.error);
+    }
+    if (!writtenData || store.getState().document.nodes.find(item => item.id === node.id)?.data !== writtenData) {
+      throw new Error("草稿版本冲突，写入期间剪辑器已更改或删除，请重新读取后再规划");
     }
     return {
       editorId: args.editorId,

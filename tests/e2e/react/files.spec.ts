@@ -1,5 +1,5 @@
 import { textCanvas } from "./canvasFixture";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
