@@ -324,9 +324,10 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
   }
 
-  async function createScript(nodeId: string, text: string, signal: AbortSignal) {
+  async function createScript(nodeId: string, text: string, signal: AbortSignal, expectedRevision?: string) {
     if (!await flush()) throw new Error(store.getState().error);
     const expected = identity();
+    if (expectedRevision && expectedRevision !== expected.revision) throw new Error("画布版本冲突，请核对最新正文");
     const result = await saveCanvasText({ canvas: expected, nodeId, text }, signal);
     // 正文和引用已经一起提交。不能用旧撤销点单独移除引用。
     await refreshIfSaved();

@@ -12,7 +12,11 @@ import type { CanvasNode } from "./files";
 import { Overlay } from "./overlay";
 import { PromptToolbar } from "./promptToolbar";
 
-type Proposal = { source: CanvasTextRef; before: string; text: string };
+type Proposal = {
+  source: CanvasTextRef | Omit<CanvasTextRef, "fileId" | "revision">;
+  before: string;
+  text: string;
+};
 
 function selectedRange(el: HTMLElement, text: string) {
   const selection = window.getSelection();
@@ -91,22 +95,32 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       if (!pending) {
         const saved = body.data;
         if (path && !saved) throw new Error("请先读取正文");
-        const source = { ...saved?.source, kind: "canvasText", nodeId: node.id, canvas,
+        const source = { ...saved?.source, kind: "canvasText" as const, nodeId: node.id, canvas,
           range: selection && validateTextRange(saved!.text, selection) };
         const { providerId, modelId, prompt } = target.data!;
         const result = await request<{ text: string }>({ method: "POST", url: "/api/workspaces/text/suggest",
           data: { source, providerId, modelId, prompt }, signal });
-        if (signal.aborted || current()?.data !== target.data) return;
+        if (signal.aborted || !current()) return;
         if (!saved) {
-          if (editor.revision() !== canvas.revision) throw new Error("画布已更改，请重新写作");
-          await editor.createScript(node.id, result.text, signal);
+          try {
+            await editor.createScript(node.id, result.text, signal, canvas.revision);
+          } catch (error) {
+            if (signal.aborted) return;
+            // 起稿尚无正文身份，不可把旧建议重试到另一人新挂接的正文上。
+            suggest({ before:"",source,text:result.text });
+            block(true);
+            notice(isTextVersionConflict(error) ? "正文版本冲突，起稿已保留，请核对最新正文" : errorText(error));
+            await editor.refreshIfSaved();
+          }
           return;
         }
+        if (current()?.data !== target.data) return;
         pending = { before: saved.text, source: { ...saved.source, canvas, range: source.range }, text: result.text };
         suggest(pending);
         if (saved.text) return;
       }
       const { source, text } = pending;
+      if (!("fileId" in source)) return;
       if (source.canvas.revision !== canvas.revision) {
         block(true);
         throw new Error("画布版本冲突，请保留建议后重新核对");

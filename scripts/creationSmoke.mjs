@@ -32,7 +32,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
     endpoints:{"/api/ai/media/models":models},
     init(snapshot, doc) {
       const scene = doc();
-      if (scenario === "draft") {
+      if (scenario.startsWith("draft")) {
         scene.nodes[0].id = "empty";
         delete scene.nodes[0].data.textPath;
       }
@@ -151,8 +151,8 @@ export async function openCreation(page, baseUrl, theme, scenario) {
       if (!pathname.startsWith("/api/workspaces/text/")) return false;
       const data = req.postDataJSON();
       expect(req.method()).toBe("POST");
-      if (scenario === "draft" || scenario === "bound") {
-        const fresh = scenario === "draft";
+      if (scenario.startsWith("draft") || scenario === "bound") {
+        const fresh = scenario.startsWith("draft");
         if (pathname === writing.readBody.request.url) {
           expect(data.nodeId).toBe(body.source.nodeId);
           await ok(body);
@@ -165,6 +165,15 @@ export async function openCreation(page, baseUrl, theme, scenario) {
           const {range, ...expected} = writing.accept.request.body;
           expect(data).toEqual(fresh ? writing.firstSave.request.body : {...expected,text:"月夜归海"});
           writes.push(data);
+          if (scenario==="draftConflict") {
+            const scene = doc();
+            scene.nodes[0].data.textPath = "assets/empty/content.md";
+            snapshot.text = JSON.stringify(scene);
+            snapshot.revision = "10";
+            body = {source:writing.firstSave.response.body.data,text:"另一份原文"};
+            await replay(writing.stale);
+            return true;
+          }
           if (fresh) {
             const scene = doc();
             scene.nodes[0].data.textPath = "assets/empty/content.md";
@@ -224,6 +233,21 @@ async function writingCheck(page, baseUrl, theme, scenario) {
   try {
     const write = button(page,"写作");
     await heading(page,"剧本").click();
+    if (scenario === "draftConflict") {
+      await write.click();
+      const proposal = page.getByRole("dialog",{name:"修改建议"});
+      await expect(proposal).toContainText("海上升起月亮。");
+      await expect(proposal.getByRole("alert")).toContainText("冲突");
+      await expect(button(page,"接受")).toBeDisabled();
+      await proposal.getByText("对照原文和最新正文").click();
+      await expect(proposal).toContainText("另一份原文");
+      await shot(page,theme,"draft-conflict");
+      await button(page,"放弃").click();
+      await expect(proposal).toHaveCount(0);
+      expect(writes).toHaveLength(1);
+      expect(errors).toEqual([]);
+      return;
+    }
     if (scenario === "draft" || scenario === "bound") {
       await write.click();
       await expect(page.getByText(scenario === "draft" ? "海上升起月亮。" : "月夜归海",{exact:true})).toBeVisible();
@@ -590,7 +614,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;
