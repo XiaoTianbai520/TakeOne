@@ -102,12 +102,37 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         } else await replay(data.modelId === "textOnly" ? media.incompatible : media.preview);
         return true;
       }
+      if (pathname === media.withdraw.request.url) {
+        expect(req.method()).toBe("POST");
+        expect(req.postDataJSON()).toEqual({...media.withdraw.request.body,
+          revision:snapshot.revision,idempotencyKey:submits[0].idempotencyKey});
+        const scene = doc();
+        expect(scene.nodes[3].data.generation.key).toBe(submits[0].idempotencyKey);
+        if (scenario==="retryOwner") {
+          outcome = "running";
+          await replay(media.withdrawConflict);
+        } else if (scenario==="retryChanged") {
+          await replay(media.withdrawDenied);
+        } else {
+          delete scene.nodes[3].data.generation;
+          snapshot.revision = String(Number(snapshot.revision)+1);
+          snapshot.text = JSON.stringify(scene);
+          await ok({...media.withdraw.response.body.data,revision:snapshot.revision});
+        }
+        return true;
+      }
       if (pathname === media.submit.request.url) {
         const data = req.postDataJSON();
         const key = data.idempotencyKey;
         expect(key).toMatch(/^[a-f0-9-]{36}$/);
         expect(req.method()).toBe("POST");
         expect(doc().nodes[3].data.generation).toEqual({owner:12,key});
+        if (scenario==="retryRejected" && submits.length===1) {
+          expect(data).toEqual(submits[0]);
+          submits.push(data);
+          await replay(sample("canvas").stale);
+          return true;
+        }
         expect(data).toEqual({...media.submit.request.body,idempotencyKey:key,
           canvasInput:{ ...media.submit.request.body.canvasInput,revision:snapshot.revision }});
         submits.push(data);
@@ -120,7 +145,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         const key = submits.at(-1)?.idempotencyKey;
         if (pathname.endsWith("/by-key")) {
           expect(Object.fromEntries(searchParams)).toEqual({projectId:"8",idempotencyKey:key});
-          if(scenario.startsWith("retry") && submits.length===1 && outcome==="recover") {
+          if(scenario.startsWith("retry") && (submits.length===1 || scenario==="retryRejected") && outcome==="recover") {
             lookups.push("404");
             await replay(media.privateTask);
             return true;
@@ -136,7 +161,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         lookups.push(outcome);
         const result = scenario==="shared" ? (outcome==="complete" ? media.shared.response.body.data :
           {mediaType:"video",status:"running",resultFiles:[],resultAssets:[]}) :
-          {...media[outcome].response.body.data,idempotencyKey:key};
+          {...media[outcome==="running"?"recover":outcome].response.body.data,idempotencyKey:key};
         if (outcome === "complete" && doc().nodes[3].data.generation) {
           const scene = doc();
           const {assetId,...value} = result.resultAssets[0];
@@ -409,7 +434,8 @@ async function generationCheck(page,baseUrl,theme,scenario) {
       const retry = button(page,"按原请求重试");
       const stored = () => page.evaluate(key => Object.entries(sessionStorage)
         .filter(([name])=>name.includes(key)).map(([,value])=>JSON.parse(value)), submits[0].idempotencyKey);
-      if (scenario!=="retry") {
+      const withdraw = button(page,"撤回未受理请求");
+      if (scenario!=="retry" && scenario!=="retryRejected") {
         if(scenario==="retryOwner") await page.evaluate(key => {
           const item = Object.keys(sessionStorage).find(name=>name.includes(key));
           sessionStorage.setItem(item.replace("[12,","[13,"),sessionStorage.getItem(item));
@@ -428,6 +454,19 @@ async function generationCheck(page,baseUrl,theme,scenario) {
           await expect(generate).toBeDisabled();
           expect(submits).toHaveLength(1);
           expect(doc().nodes[3].data.outputs).toEqual(old);
+          await withdraw.click();
+          if (scenario==="retryRevision") {
+            await expect(generate).toBeEnabled();
+            expect(doc().nodes[3].data.prompt).toBe("新提示");
+            expect(doc().nodes[3].data.generation).toBeUndefined();
+          } else if (scenario==="retryOwner") {
+            await expect(page.getByText(/生成中 60%/)).toBeVisible();
+            await expect(generate).toBeDisabled();
+          } else {
+            await expect(page.getByRole("alert")).toContainText(media.withdrawDenied.response.body.message);
+            await expect(generate).toBeDisabled();
+          }
+          expect(submits).toHaveLength(1);
           expect(errors).toEqual([]);
           return;
         }
@@ -436,6 +475,11 @@ async function generationCheck(page,baseUrl,theme,scenario) {
       await expect(generate).toBeDisabled();
       expect(submits).toHaveLength(1);
       expect(await stored()).toEqual([{revision:submits[0].canvasInput.revision,digest:expect.stringMatching(/^[a-f0-9]{64}$/)}]);
+      await expect(withdraw).toHaveCount(0);
+      if (scenario==="retryRejected") {
+        await page.getByRole("textbox",{name:"创作提示词"}).fill("新提示");
+        await expect.poll(()=>doc().nodes[3].data.prompt).toBe("新提示");
+      }
       const queries = lookups.length;
       if (scenario==="retryFound") settle("complete");
       await retry.click();
@@ -449,6 +493,21 @@ async function generationCheck(page,baseUrl,theme,scenario) {
       }
       await expect.poll(()=>submits.length).toBe(2);
       expect(submits[1]).toEqual(submits[0]);
+      if (scenario==="retryRejected") {
+        await expect(withdraw).toBeEnabled({timeout:10000});
+        await expect(retry).toHaveCount(0);
+        await expect(generate).toBeDisabled();
+        await shot(page,theme,"withdraw");
+        await withdraw.click();
+        await expect(generate).toBeEnabled();
+        expect(doc().nodes[3].data.generation).toBeUndefined();
+        expect(doc().nodes[3].data.prompt).toBe("新提示");
+        expect(doc().nodes[3].data.outputs).toEqual(old);
+        expect(await stored()).toEqual([]);
+        expect(submits).toHaveLength(2);
+        expect(errors).toEqual([]);
+        return;
+      }
       await expect(page.getByText(/生成中 60%/)).toBeVisible();
       expect(errors).toEqual([]);
       return;
@@ -614,7 +673,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

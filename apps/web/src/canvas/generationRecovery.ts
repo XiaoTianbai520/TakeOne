@@ -4,7 +4,12 @@ import { useCanvas, useEditor } from "./editor";
 import { useUser } from "../session";
 
 export type GenerationInput = Record<string, unknown>;
-export type Recovery = { key:string; original?:object; send:(data:object, revision?:string)=>void };
+export type Recovery = {
+  key:string;
+  original?:object;
+  send:(data:object, revision?:string)=>void;
+  withdraw:(revision:string)=>void;
+};
 
 export function submission(editor:CanvasEditor, nodeId:string, idempotencyKey:string, input:GenerationInput) {
   const { projectId, path, fileId, revision } = editor.identity();
@@ -59,5 +64,8 @@ export function useGenerationRecovery(nodeId:string, recovery?:Recovery, input?:
   if (original) return {retry:()=>send(original)};
   if (candidate && revision && check.data === "") return {retry:()=>send(candidate,revision)};
   const reason = check.isError ? "无法校验原请求" : check.data;
-  return {warning:reason ? reason + "，无法重试。请核对生成历史，或在原标签页查看任务。" : ""};
+  return {
+    withdraw:revision && (reason || !input) ? () => recovery.withdraw(revision) : undefined,
+    warning:reason ? reason + "，无法重试。请核对生成历史，确认未受理后可撤回。" : "",
+  };
 }

@@ -83,7 +83,7 @@ export function useGenerationTask(node: CanvasNode) {
   });
   const output = lookup.data;
   const task = key ? output as Task | undefined : undefined;
-  const unconfirmed = !!job && lookup.isError && missing(lookup.error);
+  const unconfirmed = !!job && !output && lookup.isError && missing(lookup.error);
   const busy = sending || (!!job && !["failed", "cancelled"].includes(output?.status ?? ""));
 
   useEffect(() => {
@@ -129,8 +129,8 @@ export function useGenerationTask(node: CanvasNode) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       if (status && status >= 400 && status < 500 && status !== 408 && currentUser(owner)) {
         packet.current = undefined;
+        forget(receiptKey(editor,owner,node.id,idempotencyKey));
         if (job?.key !== idempotencyKey) {
-          forget(receiptKey(editor,owner,node.id,idempotencyKey));
           mark(job, { owner, key: idempotencyKey });
         }
         setMessage(errorText(error));
@@ -184,7 +184,23 @@ export function useGenerationTask(node: CanvasNode) {
     } finally { setCancelling(false); }
   }
 
-  async function retry(data:object, revision?:string) {
+  async function withdraw(idempotencyKey:string) {
+    try {
+      const result = await request<{withdrawn:boolean; revision:string}>({
+        method:"POST",url:tasks+"/withdraw-draft",
+        data:{...editor.identity(),nodeId:node.id,idempotencyKey},
+      });
+      if (!result.withdrawn || !result.revision) throw new Error("撤回结果未确认，请核对画布");
+      forget(receiptKey(editor,owner,node.id,idempotencyKey));
+      packet.current = undefined;
+    } catch (reason) {
+      setMessage(errorText(reason));
+    }
+    // 只认服务端的最新绑定。撤回与提交竞争时，原键查询仍可恢复已入队任务。
+    if (currentUser(owner)) await editor.refreshIfSaved();
+  }
+
+  async function retry(data:object | undefined, revision?:string) {
     if (!key || !currentUser(owner) || !unconfirmed || sending) return;
     setSending(true);
     setMessage("");
@@ -200,7 +216,8 @@ export function useGenerationTask(node: CanvasNode) {
         const marker = pending(state.document.nodes.find(n=>n.id===node.id && n.type===node.type));
         if (currentUser(owner) && marker?.owner===owner && marker.key===key &&
             (!revision || (state.status==="saved" && editor.revision()===revision))) {
-          await send(key,data);
+          if (data) await send(key,data);
+          else if (revision) await withdraw(key);
         } else setMessage("画布版本已变化，请核对生成历史");
       }
     } finally { setSending(false); }
@@ -221,5 +238,6 @@ export function useGenerationTask(node: CanvasNode) {
     cancel: task && !terminal(task) && task.canCancel !== false ? cancel : undefined,
     recovery: unconfirmed && key && !sending ? {
       key, original:packet.current?.idempotencyKey===key ? packet.current.data : undefined, send:retry,
+      withdraw:(revision:string) => retry(undefined,revision),
     } : undefined };
 }

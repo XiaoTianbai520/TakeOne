@@ -101,7 +101,7 @@ export function Composer({ node: rendered, task, onSubmit }: {
     mediaType: selected.type, providerId: selected.providerId, modelId: selected.modelId, ...parameters, ...refs.fields,
   } : undefined;
   const submit = inputFields && task ? () => void task.submit(inputFields) : onSubmit;
-  const {retry,warning} = useGenerationRecovery(node.id,task?.recovery,problem ? undefined : inputFields);
+  const {retry,withdraw,warning} = useGenerationRecovery(node.id,task?.recovery,problem || refs.pending ? undefined : inputFields);
   const locked = !submit || !!problem || !model || sources.some(n => !hasNodeOutput(n)) || !!task?.busy;
   const button = k === "text" ? "写作" : hasNodeOutput(node) ? "重新生成" : "生成";
   return (
@@ -194,6 +194,7 @@ export function Composer({ node: rendered, task, onSubmit }: {
         </Button>
         {task?.cancel && <Button variant="ghost" isDisabled={task.cancelling} onClick={task.cancel}>取消任务</Button>}
         {retry && <Button variant="ghost" onClick={retry}>按原请求重试</Button>}
+        {withdraw && !refs.pending && <Button variant="ghost" onClick={withdraw}>撤回未受理请求</Button>}
         <Button variant="ghost" className="nc-primary" isDisabled={locked || !prompt.trim()} onClick={submit}>
           {button}<ArrowUp size={16} />
         </Button>
