@@ -19,6 +19,7 @@ type State = {
   writingSelection?: CanvasTextRef;
   selected?: Set<string>;
   view?: {
+    reportError?(message:string): void;
     measure?(id: string): { width?: number; height?: number } | undefined;
     select(ids: string[]): void;
     fit(ids: string[]): Promise<void>;

@@ -743,6 +743,75 @@ async function longWritingCheck(page,baseUrl,theme) {
   expect(errors).toEqual([]);
 }
 
+async function copyConflictCheck(page,baseUrl,theme,scenario) {
+  let attempts = 0;
+  const source = writing.readBody.response.body.data.source;
+  const {errors,doc} = await openFourNodes(page,baseUrl,theme,true,{
+    init(snapshot,doc) {
+      const scene = doc();
+      const story = scene.nodes[0];
+      story.position = {x:185,y:185};
+      story.data.prompt = "@上篇 继续写";
+      story.data.mentions = [{sourceId:"earlier",start:0,end:3}];
+      const earlier = {...story,id:"earlier",position:{x:750,y:260},
+        data:{label:"上篇",prompt:"",mentions:[],parameters:{}}};
+      snapshot.text = JSON.stringify({...scene,nodes:[story,earlier],edges:[{id:"link",source:"earlier",target:"story"}]});
+    },
+    async route({req,pathname,ok,replay,doc,snapshot,searchParams,route}) {
+      if (pathname.endsWith("/files/read") && searchParams.get("path")==="assets/duplicate/content.md") {
+        await route.fulfill({body:"海🌙夜归"});
+        return true;
+      }
+      if (pathname === writing.readBody.request.url) {
+        const {nodeId,canvas} = req.postDataJSON();
+        await ok({source:{...source,nodeId,canvas,fileId:nodeId==="story"?source.fileId:"new-body"},text:"海🌙夜归"});
+        return true;
+      }
+      if (pathname.endsWith("/files/write") && scenario==="copyWriteConflict") {
+        await replay(sample("canvas").stale);
+        return true;
+      }
+      if (pathname !== "/api/workspaces/text/copy") return false;
+      const data = req.postDataJSON();
+      expect(data.source).toEqual(source);
+      if (!attempts++) {
+        await replay(writing.stale);
+        return true;
+      }
+      const scene = doc();
+      scene.nodes.push({...scene.nodes[0],id:"duplicate",position:data.position,
+        data:{label:data.label,prompt:"",mentions:[],parameters:{},textPath:"assets/duplicate/content.md"}});
+      snapshot.revision = "10";
+      snapshot.text = JSON.stringify(scene);
+      await ok({...source,nodeId:"duplicate",fileId:"new-body",canvas:{...source.canvas,revision:"10"}});
+      return true;
+    },
+  });
+  const copy = button(page,"复制 剧本");
+  await heading(page,"剧本").hover();
+  const initial = await copy.boundingBox();
+  await copy.click();
+  await expect(page.getByRole("alert")).toContainText(writing.stale.response.body.message);
+  await shot(page,theme,"copy-error");
+  expect(await copy.boundingBox()).toEqual(initial);
+  await copy.click();
+  await expect(heading(page,"剧本 1")).toBeVisible();
+  if (scenario==="copyWriteConflict") {
+    await expect(page.getByRole("alert").filter({hasText:"正文已复制"})).toContainText("不要重复复制");
+    expect(attempts).toBe(2);
+    expect(doc().nodes.at(-1).data.prompt).toBe("");
+    await shot(page,theme,"copy-settings-conflict");
+    expect(errors).toEqual([]);
+    return;
+  }
+  await expect.poll(() => doc().nodes.at(-1).data).toMatchObject({
+    textPath:"assets/duplicate/content.md",prompt:"@上篇 继续写",modelId:"write",providerId:"studio",
+    mentions:[{sourceId:"earlier",start:0,end:3}],
+  });
+  expect(doc().edges).toContainEqual({source:"earlier",target:"duplicate",id:expect.any(String)});
+  expect(errors).toEqual([]);
+}
+
 async function main() {
   mkdirSync(out,{recursive:true});
   const {server,baseUrl} = await startStaticServer();
@@ -750,7 +819,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

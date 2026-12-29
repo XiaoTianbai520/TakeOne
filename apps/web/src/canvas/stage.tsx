@@ -78,16 +78,17 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   useLayoutEffect(() => {
     if (chosen && !document.edges.some(edge => edge.id === chosen)) choose(undefined);
   }, [chosen, document.edges]);
-  const [connectError, setConnectError] = useState("");
+  const [stageError, setStageError] = useState("");
   const connectStart = useRef<{ nodeId: string; handleId?: string | null; handleType?: string | null } | null>(null);
   useEffect(() => {
-    if (!connectError) return;
-    const timer = setTimeout(() => setConnectError(""), 5000);
+    if (!stageError) return;
+    const timer = setTimeout(() => setStageError(""), 5000);
     return () => clearTimeout(timer);
-  }, [connectError]);
+  }, [stageError]);
   // 与发送时绑定的编辑器共存。切换画布后，旧会话不能控制新视图。
   useLayoutEffect(() => {
     store.setState({ view: {
+      reportError: setStageError,
       measure: id => flow.getInternalNode(id)?.measured,
       select(ids) { choose(undefined); select(new Set(ids)); },
       fit: ids => positionView(editor, flow, width, height, ids),
@@ -203,10 +204,10 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   function connect(connection: { source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }) {
     const check = validateConnection(document, connection);
     if (!check.valid) {
-      setConnectError(check.reason);
+      setStageError(check.reason);
       return;
     }
-    setConnectError("");
+    setStageError("");
     edit(current => connectReference(current, connection.source, connection.target), true);
     store.getState().view?.select([connection.target]);
   }
@@ -280,7 +281,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
           : { source: start.nodeId, target: dropId, sourceHandle: start.handleId, targetHandle: "in" };
         if (event.target instanceof Element && event.target.closest(".react-flow__handle")) {
           const check = validateConnection(document, attempt);
-          if (!check.valid) setConnectError(check.reason);
+          if (!check.valid) setStageError(check.reason);
           return;
         }
         connect(attempt);
@@ -293,9 +294,9 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     <SelectionActions nodes={document.nodes.filter(node => selected.has(node.id))} />
     <CanvasTools empty={!nodes.length} projectId={projectId} menu={menu} close={() => setMenu(undefined)} />
 
-    {connectError && <div className="canvasIsland top-20 left-1/2 -translate-x-1/2 px-3 py-1.5 text-sm" role="alert">
-      <span>{connectError}</span>
-      <Button size="sm" variant="ghost" onPress={() => setConnectError("")}>关闭</Button>
+    {stageError && <div className="canvasIsland top-20 left-1/2 -translate-x-1/2 px-3 py-1.5 text-sm" role="alert">
+      <span className="wrap-anywhere">{stageError}</span>
+      <Button size="sm" variant="ghost" onPress={() => setStageError("")}>关闭</Button>
     </div>}
     {edge && <div className="canvasIsland bottom-20 left-1/2 -translate-x-1/2">
       <Button size="sm" variant="ghost" onPress={() => unlink(edge.id)}>断开连线</Button>

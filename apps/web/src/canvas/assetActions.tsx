@@ -1,4 +1,5 @@
 import { Button, Input, Label, Modal, TextField } from "@heroui/react";
+import { hashKey } from "@tanstack/react-query";
 import { Copy, Pencil, Redo2, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { copyCanvasText, readCanvasText, type CanvasTextRef } from "@/lib/canvasText";
@@ -52,6 +53,8 @@ export function AssetActions({ node }: { node: CanvasNode }) {
     if (busy) return;
     setBusy(true);
     report("");
+    editor.store.getState().view?.reportError?.("");
+    let copiedText = false;
     try {
       const id = crypto.randomUUID();
       const data = structuredClone(node.data ?? {});
@@ -72,7 +75,22 @@ export function AssetActions({ node }: { node: CanvasNode }) {
             source, canvas, label:nextAssetName(document.nodes,label(current)),
             ...adjacentPosition(document.nodes,current,view?.measure),
           });
-          await editor.acceptPlacement(canvas.revision,copy.canvas.revision);
+          copiedText = true;
+          // 服务端只复制正文。仅在同一回执版本上补回原节点的设置、提及和输入边。
+          await editor.acceptPlacement(canvas.revision,copy.canvas.revision,doc => {
+            const created = doc.nodes.find(item => item.id === copy.nodeId);
+            if (!created || created.data?.textPath !== "assets/" + copy.nodeId + "/content.md") throw new Error("正文绑定已变化");
+            const settings: Record<string,unknown> = { ...current.data, label:label(created),textPath:created.data.textPath };
+            delete settings.originalPath;
+            delete settings.originalName;
+            if (hashKey([settings]) === hashKey([created.data])) return doc;
+            const inputs = doc.edges.filter(edge => edge.target === node.id)
+              .map(edge => ({ ...edge,id:crypto.randomUUID(),target:copy.nodeId }));
+            return { ...doc, nodes:doc.nodes.map(item => item === created ? {...item,data:settings} : item),
+              edges:[...doc.edges,...inputs] };
+          });
+          if (editor.revision() !== copy.canvas.revision) throw new Error("画布已有其他修改");
+          if (!await editor.flush()) throw new Error(editor.store.getState().error);
           editor.reveal(copy.nodeId);
           return;
         }
@@ -88,7 +106,8 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       }, true);
       editor.reveal(id);
     } catch (error) {
-      report(errorText(error));
+      const prefix = copiedText ? "正文已复制，请核对副本设置，不要重复复制。" : "";
+      editor.store.getState().view?.reportError?.(prefix + errorText(error));
     } finally {
       setBusy(false);
     }
@@ -103,7 +122,6 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       <Button variant="ghost" size="sm" isIconOnly aria-label={"删除 " + title} isDisabled={busy}
         onPress={() => editor.edit(current => removeAsset(current, node.id), true)}><Trash2 size={14} /></Button>
     </div>
-    {name === undefined && message && <span role="alert">{message}</span>}
     {name !== undefined && <Modal.Backdrop isOpen variant="opaque" onOpenChange={open => {
       if (!open) { change(undefined); report(""); }
     }}>
