@@ -170,7 +170,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void savedSubjectRequiresItsOwnLiveConfirmationAndReleasesOnlyItsParts() throws Exception {
+    void retiredSubjectRoutesCannotDiscardARetainedCopy() throws Exception {
         TestHttp owner = register("subject_delete", PASSWORD);
         String media = upload(owner, null, "front.png", "image/png", PNG_1X1);
         UUID id = UUID.randomUUID();
@@ -181,35 +181,15 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 SELECT ?,0,'image',object_key,mime_type,size_bytes FROM asset_item WHERE id=?
                 """, id, media);
         String url = "/api/asset-library/subjects/" + id;
-        String prepare = url + "/delete-confirmation";
-        assertThat(admin.request("POST", prepare, null).status()).isEqualTo(404);
-        var plan = owner.request("POST", prepare, null);
-        assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
-        String token = plan.dataText("token");
-        String suffix = "?confirm=true&expectedVersion=1&confirmationToken=" + token;
-        assertThat(admin.request("DELETE", url + suffix, null).status()).isEqualTo(404);
-        assertThat(owner.request("DELETE", "/api/asset-library/assets/" + id + suffix, null).status()).isEqualTo(404);
-        assertThat(owner.request("DELETE", url + suffix.replace("true", "false"), null).status()).isEqualTo(400);
-        assertThat(owner.request("PATCH", url, Map.of("name", "小夏", "expectedVersion", 1)).status()).isEqualTo(200);
-        assertThat(owner.request("DELETE", url + suffix, null).status()).isEqualTo(409);
-        String cancelled = owner.request("POST", prepare, null).dataText("token");
-        assertThat(owner.request("POST", prepare + "/" + cancelled + "/cancel", null).status()).isEqualTo(200);
-        String remove = url + "?confirm=true&expectedVersion=2&confirmationToken=";
-        assertThat(owner.request("DELETE", remove + cancelled, null).status()).isEqualTo(409);
-        String confirmed = remove + owner.request("POST", prepare, null).dataText("token");
-        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = pool.submit(() -> owner.request("DELETE", confirmed, null));
-            var again = pool.submit(() -> owner.request("DELETE", confirmed, null));
-            var cleanup = pool.submit(() -> bean(StorageCleanupService.class).retryPending());
-            assertThat(List.of(first.get().dataText("replayed"), again.get().dataText("replayed")))
-                    .containsExactlyInAnyOrder("true", "false");
-            cleanup.get();
-        }
+        assertThat(admin.request("GET", url, null).status()).isEqualTo(404);
         assertThat(owner.request("GET", url, null).status()).isEqualTo(404);
+        assertThat(owner.request("POST", url + "/delete-confirmation", null).status()).isIn(404, 405);
+        assertThat(owner.request("DELETE", url + "?confirm=true&expectedVersion=1", null).status()).isIn(404, 405);
         assertDownload(owner, media, PNG_1X1);
-        String prefix = "assets/users/" + userId(owner) + "/" + media + "/";
+        var key = jdbc.queryForObject("SELECT object_key FROM personal_subject_part WHERE subject_id=?", String.class, id);
         assertThat(owner.request("DELETE", confirmedDeletePath(owner, media, 1), null).status()).isEqualTo(200);
-        assertThat(storage.list(prefix)).isEmpty();
+        bean(StorageCleanupService.class).retryPending();
+        assertThat(storage.readAll(key, 65536)).isEqualTo(PNG_1X1);
     }
 
     @Test

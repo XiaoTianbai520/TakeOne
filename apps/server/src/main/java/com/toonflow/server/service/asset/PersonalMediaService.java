@@ -5,6 +5,11 @@ import static com.toonflow.server.service.asset.AssetLibraryService.be;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.TextSource;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -68,10 +73,17 @@ public class PersonalMediaService {
     private final GenerationReferences references;
     private final ObjectMapper mapper;
     private final TransactionTemplate transactions;
+    private final WorkspaceFileService files;
+    private final CanvasMedia media;
+    private final ProjectAccessService projects;
 
     public PersonalMediaService(NamedParameterJdbcTemplate jdbc, AssetLibraryService library, AssetRepository assets,
             GenerationHistoryService history, GenerationReferences references, ObjectMapper mapper,
-            PlatformTransactionManager manager) {
+            PlatformTransactionManager manager, WorkspaceFileService files, CanvasMedia media,
+            ProjectAccessService projects) {
+        this.files = files;
+        this.media = media;
+        this.projects = projects;
         this.transactions = new TransactionTemplate(manager);
         this.jdbc = jdbc;
         this.library = library;
@@ -121,6 +133,53 @@ public class PersonalMediaService {
         var results = jdbc.query(FIELDS + PERSONAL + " AND a.id = :id", Map.of("user", user, "id", id), ITEM);
         if (results.isEmpty()) throw be(404, "个人素材不存在", "ASSET_NOT_FOUND");
         return results.getFirst();
+    }
+
+    public record SaveCanvas(TextSource.Canvas canvas, String nodeId, String resultId, long version,
+                             String idempotencyKey) implements AssetDtos.StrictAssetRequest {}
+
+    /** 当前画布持有即可独立另存，不能借此取得私人原件或原任务及其输入。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Item saveCanvas(long user, SaveCanvas request) throws IOException {
+        var canvas = request.canvas();
+        String key = AssetLibraryCodec.normalizeIdempotencyKey(request.idempotencyKey());
+        if (canvas == null || canvas.revision() == null || key == null || request.version() < 1
+                || request.nodeId() == null || request.nodeId().isBlank() || request.resultId() == null
+                || request.resultId().isBlank()) throw be(400, "请选择当前画布作品", "INVALID_SAVE");
+        long project = canvas.projectId();
+        projects.authorizeCanvas(project, user);
+        projects.lockMembership(project, user);
+        var params = new MapSqlParameterSource("user", user).addValue("key", key)
+                .addValue("body", mapper.valueToTree(request).toString());
+        assets.lockAssetName("personal-save|" + user + "|" + key);
+        var prior = replay(user, params);
+        if (!prior.isEmpty()) return prior.getFirst();
+        media.lockFile(canvas.fileId(), project, canvas.path(), Long.valueOf(canvas.revision()));
+        var snapshot = files.readSnapshot(project, canvas.path(), null, user, canvas.fileId(), canvas.revision());
+        var document = CanvasMedia.requireDocument(mapper.readTree(snapshot.text()));
+        var node = document.path("nodes").valueStream()
+                .filter(item -> request.nodeId().equals(item.path("id").textValue())).findFirst()
+                .orElseThrow(() -> be(409, "节点已变化，请刷新后再保存", "RESULT_VERSION_CONFLICT"));
+        media.resolve(project, canvas.fileId(), request.nodeId(), request.resultId(), request.version());
+        String name = AssetMediaTypes.normalizeFileName(CanvasMedia.label(node));
+        var access = library.authorizeScope(user, "personal", null);
+        library.lockAssetName(access, null, name);
+        library.assertNoAssetNameConflict(access, null, name, null, OffsetDateTime.now());
+        String id = UUID.randomUUID().toString();
+        int written = jdbc.getJdbcTemplate().update("""
+                INSERT INTO asset_item (id,scope,owner_user_id,origin,media_type,display_name,mime_type,size_bytes,
+                    object_key,sha256,duration_ms,width,height,sample_rate_hz,original_file_name,curated,status,created_by)
+                SELECT ?,'personal',?,CASE WHEN composed THEN 'composed' ELSE 'copied' END,
+                    split_part(mime_type,'/',1),?,mime_type,size_bytes,object_key,sha256,duration_ms,
+                    width,height,sample_rate_hz,original_file_name,false,'ready',?
+                FROM canvas_media WHERE file_id=? AND media_id=? AND result_version=? AND undo_until IS NULL
+                """, id, user, name, user, canvas.fileId(), request.resultId(), request.version());
+        if (written != 1) throw changed();
+        jdbc.update("""
+                INSERT INTO personal_save_operation (user_id,operation_key,request_body,saved_ids)
+                VALUES (:user,:key,:body,:ids)
+                """, params.addValue("ids", id));
+        return item(user, id);
     }
 
     public List<Item> save(long user, Save request) {
@@ -222,8 +281,8 @@ public class PersonalMediaService {
     @Transactional
     public Item saveReference(long user, SaveReference request) {
         var ref = references.select(user, request.reference(), true);
-        if (ref.category() != null || ref.parts().size() != 1) {
-            throw be(400, "请整体保存主体", "INVALID_REFERENCE");
+        if (ref.parts().size() != 1) {
+            throw be(400, "请选择一份媒体参考", "INVALID_REFERENCE");
         }
         var part = ref.parts().getFirst();
         String name = AssetMediaTypes.normalizeFileName(request.name());

@@ -1156,7 +1156,7 @@ public class AssetLibraryService {
     }
 
     /** 同源读取的原件句柄；调用方负责关闭 {@link RawContent#stream()}。 */
-    public record RawContent(String displayName, PersonalSubjectService.Preview part) {
+    public record RawContent(String displayName, AssetPreview part) {
         public String mimeType() { return part.mimeType(); }
         public InputStream stream() { return part.stream(); }
     }
@@ -1186,9 +1186,9 @@ public class AssetLibraryService {
         if (cover && !("image".equals(row.mediaType()) || "video".equals(row.mediaType()))) {
             throw be(400, "封面仅支持图片或视频", "INVALID_MEDIA_TYPE");
         }
-        PersonalSubjectService.Preview part;
+        AssetPreview part;
         try {
-            part = PersonalSubjectService.Preview.open(storage, row.objectKey(), row.sizeBytes(), row.mimeType(), range);
+            part = AssetPreview.open(storage, row.objectKey(), row.sizeBytes(), row.mimeType(), range);
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
         }

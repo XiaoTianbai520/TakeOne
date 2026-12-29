@@ -13,111 +13,58 @@ public final class CanvasMentions {
     private CanvasMentions() {}
 
     private static final Map<String, String> OUTPUTS = Map.of(
-            "imageNode", "image", "imageGenerationNode", "image",
-            "videoNode", "video", "videoGenerationNode", "video",
-            "audioNode", "audio", "audioGenerationNode", "audio",
-            "textNode", "text", "subjectNode", "subject");
-    private static final Map<String, Set<String>> INPUTS = Map.of(
-            "imageGenerationNode", Set.of("text", "image", "subject"),
-            "videoGenerationNode", Set.of("text", "image", "video", "audio", "subject"),
-            "audioGenerationNode", Set.of("text", "image", "audio"));
+            "imageNode", "image", "videoNode", "video", "audioNode", "audio", "textNode", "text");
 
     public static String outputOf(JsonNode source) {
         return OUTPUTS.get(source.path("type").asText(""));
     }
 
-    static boolean accepts(String target, String output) {
-        return INPUTS.getOrDefault(target, Set.of()).contains(output);
-    }
-
+    /** 同一个来源可多次出现，连线只描述不同的身份对。改名不应改变绑定。 */
     public static Map<String, JsonNode> validate(JsonNode document) {
-        return validate(document, () -> null);
-    }
-
-    /** 保存时允许保留原先尚未绑定的入线。预览和提交仍要求用户逐条核对。 */
-    static Map<String, JsonNode> validate(JsonNode document, java.util.function.Supplier<JsonNode> previous) {
-        Set<JsonNode> preserved = null;
-        Map<String, JsonNode> nodes = new HashMap<>();
-        Map<String, Map<String, String>> inputs = new HashMap<>();
+        var nodes = new HashMap<String, JsonNode>();
         for (var node : document.path("nodes")) {
-            String id = node.path("id").asText("");
-            nodes.put(id, node);
-            if (node.path("data").has("mentions") || node.path("data").has("fileInputs")) inputs.put(id, new HashMap<>());
+            String id = node.path("id").textValue();
+            if (id == null || id.isBlank() || nodes.put(id, node) != null || outputOf(node) == null) throw invalid();
         }
-        CanvasConnections.validate(document, nodes);
-        if (inputs.isEmpty()) return nodes;
+        var links = new HashMap<String, Set<String>>();
+        var ids = new HashSet<String>();
         for (var edge : document.path("edges")) {
-            var incoming = inputs.get(edge.path("target").textValue());
-            if (incoming == null) continue;
-            if (!"in".equals(edge.path("targetHandle").textValue())
-                    || incoming.put(edge.path("source").textValue(), edge.path("sourceHandle").asText("")) != null) {
+            String id = edge.path("id").textValue();
+            String source = edge.path("source").textValue();
+            String target = edge.path("target").textValue();
+            if (id == null || id.isBlank() || !ids.add(id) || !nodes.containsKey(source) || !nodes.containsKey(target)
+                    || source.equals(target) || !links.computeIfAbsent(target, ignored -> new HashSet<>()).add(source)) {
                 throw invalid();
             }
         }
-        for (var entry : inputs.entrySet()) {
-            var target = nodes.get(entry.getKey());
-            var data = target.path("data");
-            var allowed = INPUTS.get(target.path("type").asText(""));
+        int index = -1;
+        for (var node : document.path("nodes")) {
+            index++;
+            String target = node.path("id").textValue();
+            var data = node.path("data");
             String prompt = data.path("prompt").textValue();
-            if (allowed == null || prompt == null || !data.path("mentions").isArray()) throw invalid();
-            var bound = new HashSet<String>();
+            if (prompt == null || !data.path("mentions").isArray()) throw invalid();
             int offset = 0;
-            for (var item : data.path("mentions")) {
-                String id = item.path("sourceId").textValue();
-                var source = nodes.get(id);
-                if (source == null || id.isBlank() || id.equals(entry.getKey()) || item.size() != 3
-                        || !item.path("start").isInt() || !item.path("end").isInt()) throw invalid();
-                String output = outputOf(source);
-                String label = CanvasMedia.label(source);
-                int start = item.get("start").intValue();
-                int end = item.get("end").intValue();
-                if (output == null || !allowed.contains(output) || !output.equals(entry.getValue().get(id))
-                        || label == null || label.isBlank() || start < offset || end <= start || end > prompt.length()
-                        || end - start != label.length() + 1 || prompt.charAt(start) != '@'
-                        || !prompt.startsWith(label, start + 1)) throw invalid();
-                offset = end;
-                bound.add(id);
-            }
-            if (data.has("fileInputs") && !data.get("fileInputs").isArray()) throw invalid();
-            for (var item : data.path("fileInputs")) {
-                String id = item.path("sourceId").textValue();
-                String output = switch (item.path("role").asText()) {
-                    case "参考图", "首帧", "尾帧" -> "image";
-                    case "参考视频" -> "video";
-                    case "参考音频" -> "audio";
-                    default -> throw invalid();
-                };
-                if (item.size() != 2 || id == null || !nodes.containsKey(id) || !bound.add(id)
-                        || !output.equals(outputOf(nodes.get(id))) || !output.equals(entry.getValue().get(id))
-                        || !allowed.contains(output) || id.equals(entry.getKey())) throw invalid();
-            }
-            if (!bound.equals(entry.getValue().keySet())) {
-                if (preserved == null) preserved = unbound(previous.get());
-                for (var edge : document.path("edges")) {
-                    if (entry.getKey().equals(edge.path("target").textValue())
-                            && !bound.contains(edge.path("source").textValue()) && !preserved.contains(edge)) throw invalid();
+            var sources = new HashSet<String>();
+            int i = 0;
+            for (var mention : data.path("mentions")) {
+                CanvasFormat.fields(mention, "nodes[" + index + "].data.mentions[" + i++ + "]",
+                        Set.of("sourceId", "start", "end"));
+                String source = mention.path("sourceId").textValue();
+                if (!nodes.containsKey(source) || source.equals(target)
+                        || !mention.path("start").isInt() || !mention.path("end").isInt()) throw invalid();
+                int start = mention.path("start").intValue();
+                int end = mention.path("end").intValue();
+                if (start < offset || end > prompt.length() || end < 2 || start >= end - 1
+                        || prompt.charAt(start) != '@' || Character.isHighSurrogate(prompt.charAt(end - 1))) {
+                    throw invalid();
                 }
+                sources.add(source);
+                offset = end;
             }
+            if (!sources.equals(links.getOrDefault(target, Set.of()))) throw invalid();
         }
         return nodes;
-    }
-
-    private static Set<JsonNode> unbound(JsonNode document) {
-        Set<JsonNode> edges = new HashSet<>();
-        if (document == null) return edges;
-        var bound = new HashMap<String, Set<String>>();
-        for (var node : document.path("nodes")) {
-            var ids = new HashSet<String>();
-            for (var mention : node.at("/data/mentions")) ids.add(mention.path("sourceId").asText());
-            for (var file : node.at("/data/fileInputs")) ids.add(file.path("sourceId").asText());
-            bound.put(node.path("id").asText(), ids);
-        }
-        for (var edge : document.path("edges")) {
-            if (!bound.getOrDefault(edge.path("target").asText(), Set.of()).contains(edge.path("source").asText())) {
-                edges.add(edge);
-            }
-        }
-        return edges;
     }
 
     /** 从库放入主体组成时也可能同步改名。先检查原区间，再按顺序更新所有后续偏移。 */
@@ -143,6 +90,6 @@ public final class CanvasMentions {
     }
 
     private static BusinessException invalid() {
-        return new BusinessException(400, "提示词提及与画布资产或连线不一致，请重新选择参考", Map.of("code", "INVALID_MENTION"));
+        return new BusinessException(400, "提示词提及与画布资产或连线不一致，请重新选择参考", Map.of("code", "INVALID_REFERENCE"));
     }
 }

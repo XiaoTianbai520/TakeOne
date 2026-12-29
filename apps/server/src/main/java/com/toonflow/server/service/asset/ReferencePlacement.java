@@ -2,13 +2,10 @@ package com.toonflow.server.service.asset;
 
 import static com.toonflow.server.service.asset.AssetLibraryService.be;
 
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.GenerationReferences.Reference;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
-import com.toonflow.server.service.workspacefile.CanvasSubjects;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -26,40 +23,12 @@ public class ReferencePlacement {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public ObjectNode append(String fileId, ObjectNode document, Set<String> names, double x, double y, Reference ref) {
-        String id = UUID.randomUUID().toString();
-        var node = ((ArrayNode) document.get("nodes")).addObject().put("id", id).put("type", ref.kind() + "Node");
-        node.putObject("position").put("x", x).put("y", y);
-        var data = node.putObject("data");
-        if (ref.category() == null) {
-            if (ref.parts().size() != 1) throw invalid();
-            var part = ref.parts().getFirst();
-            String kind = part.kind();
-            String url = media.hold(fileId, part.objectKey(), part.mimeType(), part.sizeBytes(), part.sha256(), part.durationMs());
-            data.put("label", CanvasMedia.allocate(names, ref.name()));
-            var value = data.putObject("outputs").putObject(kind).put("dataType", kind.toUpperCase(Locale.ROOT))
-                    .putObject("value").put("url", url).put("mimeType", part.mimeType());
-            if (part.durationMs() != null) value.put("durationMs", part.durationMs());
-        } else {
-            String label = CanvasMedia.subjectName(document, id, ref.name());
-            names.add(label);
-            var subject = data.put("label", label).putObject("subject").put("category", ref.category())
-                    .put("description", ref.description());
-            var images = subject.putArray("images");
-            for (var part : ref.parts()) {
-                if (part.keyframe()) continue;
-                var member = switch (part.kind()) {
-                    case "image" -> images.addObject();
-                    case "audio" -> subject.putObject("voice");
-                    case "video" -> subject.putObject("video");
-                    default -> throw invalid();
-                };
-                String url = media.holdSubjectPart(fileId, part.objectKey(), part.mimeType(), part.sizeBytes(),
-                        part.sha256(), part.durationMs());
-                member.putObject("file").put("url", url).put("mimeType", part.mimeType());
-            }
-            CanvasSubjects.validateDetails(label, subject);
-            if (CanvasSubjects.references(subject).isEmpty()) throw invalid();
-        }
+        if (ref.parts().size() != 1) throw invalid();
+        var part = ref.parts().getFirst();
+        var node = CanvasMedia.addNode(document, UUID.randomUUID().toString(), part.kind(),
+                CanvasMedia.allocate(names, ref.name()), x, y);
+        media.attach(fileId, node, new CanvasMedia.Result(UUID.randomUUID().toString(), 1,
+                part.objectKey(), part.mimeType(), part.sizeBytes(), part.sha256(), part.durationMs()), null);
         return node;
     }
 

@@ -104,7 +104,7 @@ public class AssetLibraryController {
             @PathVariable int ordinal, @PathVariable int index, @RequestParam long version,
             @RequestHeader(value = "Range", required = false) String range) throws IOException {
         var part = references.preview(identity.resolve(request), id, version, ordinal, index, range);
-        PersonalSubjectController.writePart(response, part, range);
+        writePart(response, part, range);
     }
 
     @GetMapping("/generation-history/{id}")
@@ -241,7 +241,7 @@ public class AssetLibraryController {
             throws IOException {
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
                 .filename(raw.displayName(), StandardCharsets.UTF_8).build().toString());
-        PersonalSubjectController.writePart(response, raw.part(), range);
+        writePart(response, raw.part(), range);
     }
 
     @GetMapping("/assets/{id}/thumbnail")
@@ -444,5 +444,25 @@ public class AssetLibraryController {
                 .cacheControl(CacheControl.noStore())
                 .header("Pragma", "no-cache")
                 .build();
+    }
+    static void writePart(HttpServletResponse response, com.toonflow.server.service.asset.AssetPreview part, String range) throws IOException {
+        try (var stream = part.stream()) {
+            response.setHeader("Cache-Control", "no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setHeader("Accept-Ranges", "bytes");
+            if (stream == null) {
+                response.setStatus(416);
+                response.setHeader("Content-Range", "bytes */" + part.size());
+                return;
+            }
+            if (range != null) {
+                response.setStatus(206);
+                response.setHeader("Content-Range", "bytes " + part.start() + "-"
+                        + (part.start() + part.length() - 1) + "/" + part.size());
+            }
+            response.setContentType(part.mimeType());
+            response.setContentLengthLong(part.length());
+            stream.transferTo(response.getOutputStream());
+        }
     }
 }

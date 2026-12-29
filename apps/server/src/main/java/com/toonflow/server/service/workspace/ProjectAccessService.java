@@ -105,6 +105,16 @@ public class ProjectAccessService {
         return accessOf(requireProject(projectId), userId);
     }
 
+    /** 四节点画布与素材放入在解析文件、重放操作前统一隐藏失权项目内容。 */
+    public ProjectAccess authorizeCanvas(Long projectId, long userId) {
+        try {
+            return authorize(projectId, userId);
+        } catch (BusinessException denied) {
+            if (denied.getStatus() != 403) throw denied;
+            throw new BusinessException(403, "无项目访问权限", Map.of("code", "ACCESS_DENIED"));
+        }
+    }
+
     public ProjectAccess check(Long projectId, long userId) {
         ProjectAccess access = authorize(projectId, userId);
         memberMapper.update(null, Wrappers.<WorkspaceProjectMember>lambdaUpdate()

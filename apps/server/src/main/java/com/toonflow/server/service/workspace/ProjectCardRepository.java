@@ -26,7 +26,8 @@ public class ProjectCardRepository {
                 SELECT p.id, p.name, member.role, p.owner_user_id, owner.username, owner.nickname,
                        member.last_opened_at, p.created_at,
                        (SELECT count(*) FROM workspace_project_member team WHERE team.project_id = p.id) AS members,
-                       images.id AS asset_id, images.version, images.thumbnail, canvases.total, canvases.media_id
+                       images.id AS asset_id, images.version, images.thumbnail,
+                       canvases.total, canvases.media_id, canvases.result_version
                 FROM workspace_project_member member
                 JOIN workspace_project p ON p.id = member.project_id
                 LEFT JOIN sys_user owner ON owner.id = p.owner_user_id
@@ -44,11 +45,14 @@ public class ProjectCardRepository {
                         WHERE f.project_id = p.id AND f.kind = 'canvas' AND f.deleted_at IS NULL
                           AND NOT starts_with(f.logical_path, '.agent/') AND f.logical_path !~* '(^|/)assets/'
                     )
-                    SELECT count(*) AS total, CASE WHEN images.id IS NULL THEN (
-                        SELECT m.media_id FROM visible v JOIN canvas_media m ON m.file_id = v.id
-                        WHERE m.undo_until IS NULL AND m.mime_type LIKE 'image/%' AND NOT m.embedded_subject
+                    SELECT tally.total, cover.media_id, cover.result_version
+                    FROM (SELECT count(*) AS total FROM visible) tally
+                    LEFT JOIN LATERAL (
+                        SELECT m.media_id, m.result_version FROM visible v JOIN canvas_media m ON m.file_id = v.id
+                        WHERE images.id IS NULL AND m.undo_until IS NULL
+                          AND m.mime_type LIKE 'image/%' AND m.result_version IS NOT NULL
                         ORDER BY v.updated_at DESC, m.media_id DESC LIMIT 1
-                    ) END AS media_id FROM visible
+                    ) cover ON TRUE
                 ) canvases
                 WHERE member.user_id = :user AND member.role IN ('owner', 'manager', 'editor')
                   AND (:scope = 'all' OR (:scope = 'owned' AND p.owner_user_id = :user)
@@ -61,7 +65,7 @@ public class ProjectCardRepository {
             String asset = rs.getString("asset_id");
             String media = rs.getString("media_id");
             Cover cover = asset != null ? new Cover("asset", asset, rs.getLong("version"), rs.getBoolean("thumbnail"))
-                    : media != null ? new Cover("canvas", media, 1, false) : null;
+                    : media != null ? new Cover("canvas", media, rs.getLong("result_version"), false) : null;
             return new Card(project, rs.getLong("total"), cover);
         });
     }

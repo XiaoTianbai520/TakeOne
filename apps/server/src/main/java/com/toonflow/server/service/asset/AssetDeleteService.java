@@ -1,7 +1,5 @@
 package com.toonflow.server.service.asset;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.asset.AssetDtos.AssetDeleteImpactView;
@@ -20,22 +18,16 @@ import com.toonflow.server.service.asset.AssetDtos.DeleteReferences;
 import com.toonflow.server.service.asset.AssetDtos.DeleteTarget;
 import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.workspace.ProjectAccessService;
-import com.toonflow.server.storage.ObjectStorage;
-import java.io.IOException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -55,27 +47,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class AssetDeleteService {
 
-    private static final Logger log = LoggerFactory.getLogger(AssetDeleteService.class);
     private static final Duration TOKEN_TTL = Duration.ofMinutes(10);
-    private static final long MAX_CANVAS_BYTES = 32L * 1024 * 1024;
     private static final int MAX_CANVASES = 200;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final AssetRepository repository;
-    private final ObjectStorage storage;
     private final ProjectAccessService projectAccessService;
-    private final ObjectMapper objectMapper;
     private final NamedParameterJdbcTemplate jdbc;
     private final CompositionInputGuard inputGuard;
     private final TransactionTemplate transactionTemplate;
 
-    public AssetDeleteService(AssetRepository repository, ObjectStorage storage,
-            ProjectAccessService projectAccessService, ObjectMapper objectMapper, NamedParameterJdbcTemplate jdbc,
+    public AssetDeleteService(AssetRepository repository,
+            ProjectAccessService projectAccessService, NamedParameterJdbcTemplate jdbc,
             CompositionInputGuard inputGuard, PlatformTransactionManager transactionManager) {
         this.repository = repository;
-        this.storage = storage;
         this.projectAccessService = projectAccessService;
-        this.objectMapper = objectMapper;
         this.jdbc = jdbc;
         this.inputGuard = inputGuard;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -139,18 +125,14 @@ public class AssetDeleteService {
                 : row.privateUpload() ? "只移除「我上传的」中的这条上传记录。"
                 : "upload".equals(row.origin()) ? "移除你的上传记录，本项目所有成员将无法再访问这份共享原件。"
                 : "本项目所有成员将无法再访问这份素材。";
-        return effect + "删除后不可恢复。已有画布、主体、其他个人副本和其他作品的参考均保留。";
+        return effect + "删除后不可恢复。已有画布、其他个人副本和其他作品的参考均保留。";
     }
 
-    private record Target(String id, boolean subject) {
+    private record Target(String id) {
         static Target asset(String raw) {
             String id = normalizeUuid(raw);
             if (id == null) throw confirmationInvalid();
-            return new Target(id, false);
-        }
-
-        static Target subject(UUID id) {
-            return new Target(id.toString(), true);
+            return new Target(id);
         }
     }
 
@@ -158,33 +140,13 @@ public class AssetDeleteService {
         String token = newToken();
         jdbc.update("""
                 INSERT INTO asset_delete_confirmation
-                    (token, asset_id, subject_id, user_id, expected_version, created_at, expires_at)
-                VALUES (:token, :asset, :subject, :user, :version, :now, :expires)
+                    (token, asset_id, user_id, expected_version, created_at, expires_at)
+                VALUES (:token, :asset, :user, :version, :now, :expires)
                 """, new MapSqlParameterSource("token", token)
-                .addValue("asset", target.subject() ? null : target.id())
-                .addValue("subject", target.subject() ? UUID.fromString(target.id()) : null)
+                .addValue("asset", target.id())
                 .addValue("user", userId).addValue("version", version)
                 .addValue("now", now).addValue("expires", now.plus(TOKEN_TTL)));
         return token;
-    }
-
-    public record SubjectImpact(String token, long expectedVersion, String notice) {}
-
-    public SubjectImpact preflightSubject(long userId, UUID id) {
-        var target = Target.subject(id);
-        long version = subjectVersion(userId, target, false);
-        return new SubjectImpact(issue(userId, target, version, OffsetDateTime.now(ZoneOffset.UTC)), version,
-                "只移除「我保存的」中的这份主体和随附参考，删除后不可恢复。已有画布、其他副本和作品的参考均保留。");
-    }
-
-    private long subjectVersion(long userId, Target target, boolean lock) {
-        return jdbc.queryForList("SELECT version FROM personal_subject WHERE id=:id AND owner_user_id=:user"
-                + (lock ? " FOR UPDATE" : ""), Map.of("id", UUID.fromString(target.id()), "user", userId), Long.class)
-                .stream().findFirst().orElseThrow(AssetDeleteService::assetNotFound);
-    }
-
-    public DeleteCancelResult cancelSubject(long userId, UUID id, String token) {
-        return cancel(userId, Target.subject(id), token);
     }
 
     public DeleteCancelResult cancel(long userId, String rawAssetId, String token) {
@@ -228,17 +190,13 @@ public class AssetDeleteService {
         return confirm(userId, Target.asset(rawAssetId), expectedVersion, confirm, token);
     }
 
-    public AssetDeleteResult confirmSubject(long userId, UUID id, long version, boolean confirm, String token) {
-        return confirm(userId, Target.subject(id), version, confirm, token);
-    }
-
     private AssetDeleteResult confirm(long userId, Target target, Long version, Boolean confirm, String token) {
         if (version == null || version < 1) throw be(400, "expectedVersion 必填且 >= 1", "INVALID_VERSION");
         if (!Boolean.TRUE.equals(confirm)) throw be(400, "请确认删除素材", "DELETE_CONFIRM_REQUIRED");
         // 先排除不匹配的请求，避免未经授权的调用占用业务行锁。
         requireToken(userId, target, token, false);
         AssetDeleteResult result = transactionTemplate.execute(status -> {
-            AssetRow asset = target.subject() ? null : repository.findAssetForUpdate(target.id());
+            AssetRow asset = repository.findAssetForUpdate(target.id());
             TokenRow plan = requireToken(userId, target, token, true);
             if (plan.expectedVersion() != version) throw changed();
             if (asset != null && asset.projectId() != null
@@ -250,13 +208,9 @@ public class AssetDeleteService {
             if ("cancelled".equals(plan.status())) {
                 throw be(409, "删除确认已取消，请重新发起删除", "DELETE_CONFIRMATION_CANCELLED");
             }
-            if (target.subject()) {
-                if (subjectVersion(userId, target, true) != version) throw changed();
-            } else {
-                if (asset == null || asset.deletedAt() != null || asset.version() != version) throw changed();
-                requireAuthorized(userId, asset);
-                assertNotBlocked(asset.id());
-            }
+            if (asset == null || asset.deletedAt() != null || asset.version() != version) throw changed();
+            requireAuthorized(userId, asset);
+            assertNotBlocked(asset.id());
             // 必须取等待全部业务锁后的实际时间，事务开始时间可能仍在有效期内。
             if (jdbc.update("""
                     UPDATE asset_delete_confirmation SET status='consumed', consumed_at=clock_timestamp()
@@ -264,14 +218,9 @@ public class AssetDeleteService {
                     """, Map.of("token", token)) != 1) {
                 throw be(409, "删除确认已过期，请重新发起删除", "DELETE_CONFIRMATION_EXPIRED");
             }
-            if (target.subject()) {
-                if (jdbc.update("DELETE FROM personal_subject WHERE id=:id AND owner_user_id=:user AND version=:version",
-                        Map.of("id", UUID.fromString(target.id()), "user", userId, "version", version)) != 1) throw changed();
-            } else {
-                var now = OffsetDateTime.now(ZoneOffset.UTC);
-                if (repository.softDeleteAsset(target.id(), version, now) != 1) throw changed();
-                cleanupCurationOnDelete(target.id(), userId, now);
-            }
+            var now = OffsetDateTime.now(ZoneOffset.UTC);
+            if (repository.softDeleteAsset(target.id(), version, now) != 1) throw changed();
+            cleanupCurationOnDelete(target.id(), userId, now);
             return deletedResult(target.id(), false);
         });
         inputGuard.cleanupEligibleObjects();
@@ -314,91 +263,19 @@ public class AssetDeleteService {
     // ------------------------------------------------------------------ impact helpers
 
     private DeleteCanvasReferences canvases(AssetRow row) {
-        List<DeleteCanvasReference> items = new ArrayList<>();
-        if ("project".equals(row.scope()) && row.projectId() != null) {
-            List<Map<String, Object>> files = jdbc.queryForList(
-                    "SELECT id, logical_path, name, object_key FROM workspace_file"
-                            + " WHERE project_id = :pid AND kind = 'canvas' AND deleted_at IS NULL"
-                            + " ORDER BY logical_path",
-                    Map.of("pid", row.projectId()));
-            for (Map<String, Object> file : files) {
-                if (items.size() >= MAX_CANVASES) {
-                    break;
-                }
-                String objectKey = (String) file.get("object_key");
-                if (objectKey == null) {
-                    continue;
-                }
-                try {
-                    byte[] bytes = storage.readAll(objectKey, MAX_CANVAS_BYTES);
-                    JsonNode root = objectMapper.readTree(bytes);
-                    Set<String> nodeIds = new LinkedHashSet<>();
-                    JsonNode nodes = root.path("nodes");
-                    if (nodes.isArray()) {
-                        int index = 0;
-                        for (JsonNode node : nodes) {
-                            String nodeId = node.path("id").asText("");
-                            if (nodeId.isBlank()) {
-                                nodeId = "node-" + index;
-                            }
-                            index++;
-                            if (referencesAsset(node.path("data"), row.id())) {
-                                nodeIds.add(nodeId);
-                            }
-                        }
-                    }
-                    if (!nodeIds.isEmpty()) {
-                        items.add(new DeleteCanvasReference(String.valueOf(file.get("id")),
-                                String.valueOf(file.get("name") != null ? file.get("name") : file.get("logical_path")),
-                                nodeIds.size(), new ArrayList<>(nodeIds)));
-                    }
-                } catch (IOException | RuntimeException exception) {
-                    log.warn("删除影响检查跳过无法读取的画布 {}: {}", file.get("id"),
-                            exception.getClass().getSimpleName());
-                }
-            }
-        }
+        if (!"project".equals(row.scope()) || row.projectId() == null) return new DeleteCanvasReferences(0, List.of());
+        var items = jdbc.query("""
+                SELECT f.id, f.name, array_agg(b.node_id ORDER BY b.node_id) AS nodes
+                FROM canvas_media m JOIN canvas_result_binding b USING (file_id,media_id)
+                JOIN workspace_file f ON f.id=m.file_id
+                WHERE m.source_asset_id=:asset AND f.project_id=:project AND f.kind='canvas'
+                  AND f.deleted_at IS NULL AND b.undo_until IS NULL AND m.undo_until IS NULL
+                GROUP BY f.id,f.name,f.logical_path ORDER BY f.logical_path LIMIT :max
+                """, Map.of("asset", row.id(), "project", row.projectId(), "max", MAX_CANVASES), (rs, index) -> {
+            var nodes = List.of((String[]) rs.getArray("nodes").getArray());
+            return new DeleteCanvasReference(rs.getString("id"), rs.getString("name"), nodes.size(), nodes);
+        });
         return new DeleteCanvasReferences(items.size(), items);
-    }
-
-    private static boolean referencesAsset(JsonNode data, String assetId) {
-        if (data == null || data.isMissingNode() || data.isNull()) {
-            return false;
-        }
-        JsonNode provenance = data.path("provenance");
-        if ("asset-library".equals(provenance.path("kind").asText())
-                && assetId.equals(provenance.path("assetId").asText())) {
-            return true;
-        }
-        return containsAssetId(data, assetId, 0);
-    }
-
-    private static boolean containsAssetId(JsonNode node, String assetId, int depth) {
-        if (node == null || depth > 8) {
-            return false;
-        }
-        if (node.isObject()) {
-            var fields = node.fields();
-            while (fields.hasNext()) {
-                var field = fields.next();
-                String name = field.getKey();
-                JsonNode value = field.getValue();
-                if (("assetId".equals(name) || "sourceAssetId".equals(name)) && value.isTextual()
-                        && assetId.equals(value.asText())) {
-                    return true;
-                }
-                if (containsAssetId(value, assetId, depth + 1)) {
-                    return true;
-                }
-            }
-        } else if (node.isArray()) {
-            for (JsonNode child : node) {
-                if (containsAssetId(child, assetId, depth + 1)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private DeleteConversationReferences conversations(AssetRow row, long viewerUserId) {
@@ -481,9 +358,8 @@ public class AssetDeleteService {
 
     private TokenRow requireToken(long userId, Target target, String token, boolean lock) {
         if (token == null || token.isBlank() || token.length() > 64) throw confirmationInvalid();
-        String column = target.subject() ? "subject_id::text" : "asset_id";
         return jdbc.query("SELECT token, expected_version, status, expires_at FROM asset_delete_confirmation"
-                + " WHERE token=:token AND user_id=:user AND " + column + "=:target" + (lock ? " FOR UPDATE" : ""),
+                + " WHERE token=:token AND user_id=:user AND asset_id=:target" + (lock ? " FOR UPDATE" : ""),
                 Map.of("token", token, "user", userId, "target", target.id()),
                 (rs, index) -> new TokenRow(rs.getString("token"), rs.getLong("expected_version"),
                         rs.getString("status"), rs.getObject("expires_at", OffsetDateTime.class)))

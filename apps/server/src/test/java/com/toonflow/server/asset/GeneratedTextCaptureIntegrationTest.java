@@ -383,7 +383,7 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         var canvas = owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=episode.json",
                 """
                 {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-                 {"type":"textNode","id":"script","position":{"x":0,"y":0},"data":{"label":"分镜"}}],"edges":[]}
+                 {"type":"textNode","id":"script","position":{"x":0,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"分镜"}}],"edges":[]}
                 """.getBytes(StandardCharsets.UTF_8));
         String canvasId = canvas.dataText("id");
         var saved = owner.request("POST", "/api/workspaces/text/save", Map.of(

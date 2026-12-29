@@ -35,12 +35,6 @@ public class AssistantAssetSearch {
     private static final String SAVED_MEDIA = """
             SELECT a.id, a.display_name AS name, a.media_type, a.version, NULL::bigint AS project_id, a.created_at AS stamp
             """ + PersonalMediaService.PERSONAL;
-    private static final String SAVED = SAVED_MEDIA + """
-            UNION ALL
-            SELECT id::text, name, 'subject', version, NULL::bigint, saved_at
-            FROM personal_subject WHERE owner_user_id = :userId
-            """;
-
     private final NamedParameterJdbcTemplate jdbc;
     private final ProjectAccessService projects;
     private final UserSettingStore settings;
@@ -72,7 +66,7 @@ public class AssistantAssetSearch {
 
     public Results search(Task task, String source, Long project, String query, String type, int page, int size) {
         if (page < 0 || size < 1 || size > 50 || (query != null && query.length() > 200)
-                || (type != null && !Set.of("image", "video", "audio", "text", "subject").contains(type))) {
+                || (type != null && !Set.of("image", "video", "audio", "text").contains(type))) {
             throw new BusinessException(400, "选材筛选或分页参数无效", null);
         }
         String scope = source == null ? "history" : source;
@@ -87,7 +81,7 @@ public class AssistantAssetSearch {
         String sql = switch (scope) {
             case "saved" -> {
                 if (!allowed.saved() || project != null) throw denied();
-                yield SAVED;
+                yield SAVED_MEDIA;
             }
             case "history" -> HISTORY + restrict(task, allowed.history(), project, params);
             case "uploads" -> UPLOADS + restrict(task, allowed.uploads(), project, params);
@@ -156,19 +150,12 @@ public class AssistantAssetSearch {
         try {
             var file = files.readSnapshot(task.project(), task.path(), null, task.user());
             var stat = files.stat(task.project(), task.path(), task.user());
-            if (!"canvas".equals(stat.kind()) || !stat.sha256().equals(file.sha256())
+            if (!"canvas".equals(stat.kind()) || !stat.id().equals(file.fileId()) || !stat.revision().equals(file.revision())
                     || (task.fileId() != null && !task.fileId().equals(stat.id()))) throw denied();
             JsonNode doc = mapper.readTree(file.text());
             var items = new ArrayList<Item>();
             for (var node : doc.path("nodes")) {
-                String kind = switch (node.path("type").asText()) {
-                    case "imageNode", "imageGenerationNode" -> "image";
-                    case "videoNode", "videoGenerationNode" -> "video";
-                    case "audioNode", "audioGenerationNode" -> "audio";
-                    case "textNode" -> "text";
-                    case "subjectNode" -> "subject";
-                    default -> null;
-                };
+                String kind = com.toonflow.server.service.workspacefile.CanvasMentions.outputOf(node);
                 String name = node.at("/data/label").asText();
                 String id = node.path("id").asText();
                 if (kind == null || (type != null && !kind.equals(type)) || id.isBlank()
