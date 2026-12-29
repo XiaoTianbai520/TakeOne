@@ -80,8 +80,8 @@ test("自主生成新视频选择支持全部直接参考的模型，保留已�
     await page.goto("/#/workspace?projectId="+projectId);
     provider.shots.push({mediaType:"video",providerId:"theatre",modelId:"first",
       prompt:shot.data.prompt,mentions:shot.data.mentions});
-    await autonomousScene(page,projectId,path);
-    expect(provider.requests).toEqual([{content,sound:false}]);
+    const reply = await autonomousScene(page,projectId,path);
+    expect(provider.requests, reply.text).toEqual([{content,sound:false}]);
     const saved = await read();
     expect(saved.nodes.slice(0,-1)).toEqual(doc.nodes);
     expect(saved.nodes.at(-1)).toMatchObject({type:"videoNode",data:{modelId:"motion",
