@@ -370,7 +370,16 @@ async function selectionFromPrompt(page, baseUrl) {
       // 右卡与左卡提示词浮层相交，按住修饰键仍应能点到视频并保持暂停。
       await prompt.focus();
       await page.keyboard.down(modifier);
-      await page.mouse.click(645,200);
+      const visible = () => prompt.evaluate(el=>el.checkVisibility({checkOpacity:true}));
+      expect(await visible()).toBe(true);
+      await page.mouse.move(645,200);
+      await expect(prompt).toBeFocused();
+      expect(await visible(),"指向视频时提示词面板让出视野").toBe(false);
+      await page.keyboard.up(modifier);
+      await expect(prompt).toBeFocused();
+      expect(await visible()).toBe(true);
+      await page.keyboard.down(modifier);
+      await page.mouse.click(648,201);
       await page.keyboard.up(modifier);
       await expect(toolbar).toBeInViewport({ratio:1});
       await page.keyboard.down(modifier);
@@ -381,6 +390,22 @@ async function selectionFromPrompt(page, baseUrl) {
       await expect(prompt).toHaveValue("续写直接导出成片");
       expect(await page.locator("video").evaluateAll(list=>list.every(v=>v.paused))).toBe(true);
     }
+    await heading(1).click({modifiers:["Control"]});
+    await heading(0).click();
+    await expect(toolbar).toBeVisible();
+    const point = await heading(0).boundingBox();
+    await page.mouse.move(point.x+8,point.y+6);
+    await page.mouse.down();
+    await page.mouse.move(point.x+68,point.y+38,{steps:8});
+    await page.mouse.up();
+    const positions = () => doc().nodes.map(node=>node.position);
+    await expect.poll(positions).toEqual([{x:160,y:152},{x:580,y:152}]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(positions).toEqual([{x:100,y:120},{x:520,y:120}]);
+    await expect(toolbar).toBeVisible();
+    await page.mouse.click(220,200);
+    await expect(prompt).toHaveValue("续写直接导出成片");
+    await expect(toolbar).toBeHidden();
     expect(doc().nodes).toHaveLength(2);
     expect(errors).toEqual([]);
   } finally {
