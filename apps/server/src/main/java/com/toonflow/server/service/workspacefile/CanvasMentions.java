@@ -1,7 +1,6 @@
 package com.toonflow.server.service.workspacefile;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -65,28 +64,6 @@ public final class CanvasMentions {
             if (!sources.equals(links.getOrDefault(target, Set.of()))) throw invalid();
         }
         return nodes;
-    }
-
-    /** 从库放入主体组成时也可能同步改名。先检查原区间，再按顺序更新所有后续偏移。 */
-    public static void rename(JsonNode document, String sourceId, String name) {
-        validate(document);
-        for (var node : document.path("nodes")) {
-            if (!(node.get("data") instanceof ObjectNode data) || !data.has("mentions")) continue;
-            String original = data.get("prompt").textValue();
-            var result = new StringBuilder();
-            int offset = 0;
-            for (var item : data.get("mentions")) {
-                int start = item.get("start").intValue();
-                int end = item.get("end").intValue();
-                result.append(original, offset, start);
-                ((ObjectNode) item).put("start", result.length());
-                if (sourceId.equals(item.get("sourceId").textValue())) result.append('@').append(name);
-                else result.append(original, start, end);
-                ((ObjectNode) item).put("end", result.length());
-                offset = end;
-            }
-            data.put("prompt", result.append(original, offset, original.length()).toString());
-        }
     }
 
     private static BusinessException invalid() {

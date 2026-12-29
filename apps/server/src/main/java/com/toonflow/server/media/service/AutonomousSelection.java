@@ -51,19 +51,22 @@ public final class AutonomousSelection {
                 String id = node.path("id").asText();
                 if (!sources.remove(id)) continue;
                 String handle = CanvasMentions.outputOf(node);
-                if (handle == null || "text".equals(handle)) throw CanvasInput.invalid();
+                if (handle == null) throw CanvasInput.invalid();
                 doc.withArray("edges").addObject().put("id", UUID.randomUUID().toString())
-                        .put("source", id).put("sourceHandle", handle).put("target", nodeId).put("targetHandle", "in");
+                        .put("source", id).put("target", nodeId);
             }
             if (!sources.isEmpty()) throw new BusinessException(409, "请先确认分享并放入当前画布", null);
-            doc.withArray("nodes").addObject().put("id", nodeId).put("type", type + "GenerationNode").set("data", data);
-            request.remove(List.of("mentions", "speakers"));
-            if ("image".equals(type) && !request.has("n")) request.put("n", 1);
+            var node = com.toonflow.server.service.workspacefile.CanvasMedia.addNode(doc, nodeId, type, nodeId, 0, 0);
+            var target = node.withObjectProperty("data");
+            for (String key : List.of("providerId", "modelId", "prompt", "mentions")) target.set(key, data.get(key));
+            var parameters = data.deepCopy();
+            parameters.remove(List.of("providerId", "modelId", "prompt", "mentions", "mediaType", "projectId"));
+            target.set("parameters", parameters);
+            request.remove("mentions");
             request.putObject("canvasInput").put("path", path).put("nodeId", nodeId);
-            var selected = choose(user, project, type, CanvasInput.draft(file, doc, nodeId), request);
+            var selected = choose(user, project, type, CanvasInput.expand(files, user, project, file.fileId(), file.revision(), doc, nodeId, type), request);
             selected.request().remove("canvasInput");
             selected.request().set("mentions", data.get("mentions"));
-            if (data.has("speakers")) selected.request().set("speakers", data.get("speakers"));
             return selected;
         } catch (IOException ex) {
             throw new BusinessException(409, "请重新打开并核对画布参考", null);
@@ -86,7 +89,6 @@ public final class AutonomousSelection {
             adjust(type, model, proposal);
             try {
                 if (workflow) {
-                    if (proposal.path("n").asInt(1) > 1) continue;
                     var target = workflows.resolveExecutionTarget(user, model.get("providerId").textValue(),
                             model.get("modelId").textValue(), type);
                     if (target == null) continue;

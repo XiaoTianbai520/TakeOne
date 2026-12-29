@@ -13,11 +13,8 @@ import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.media.service.GenerationInputs;
 import com.toonflow.server.service.asset.GenerationReferences;
 import com.toonflow.server.service.composition.CompositionInputGuard;
-import com.toonflow.server.service.workspacefile.CanvasMedia;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.ByteArrayInputStream;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService;
@@ -133,19 +130,17 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     }
 
     @Test
-    void legalImageBatchCapturesEveryCandidateOnce() throws Exception {
+    void multiResultNotificationsCannotCreateAnyHistory() throws Exception {
         var image = new Output("batch.png", "image/png", png(16, 16, Color.RED));
-        for (int count : List.of(16, 17, 100)) {
+        for (int count : List.of(2, 16, 17, 100)) {
             long project = createProject(owner, "批量候选" + count);
             String id = UUID.randomUUID().toString();
             var payload = MAPPER.createObjectNode().put("prompt", "夕阳").put("n", count);
             insertTask(id, ownerId, project, "image", "completed", payload, null, null, null, "agent");
             var request = new CaptureRequest(ownerId, project, id, "image", java.util.Collections.nCopies(count, image));
-            var first = captureService.capture(request);
-            assertThat(first).hasSize(count);
-            assertThat(captureService.capture(request)).isEqualTo(first);
+            assertThatThrownBy(() -> captureService.capture(request)).isInstanceOf(BusinessException.class);
             var history = owner.request("GET", "/api/asset-library/generation-history?projectId=" + project, null);
-            assertThat(history.data().path("total").asInt()).isEqualTo(count);
+            assertThat(history.data().path("total").asInt()).isZero();
         }
     }
 
@@ -160,21 +155,28 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         insertTask(id, ownerId, project, "image", "running", payload, null, null, null, "agent");
         Output png = new Output("fox.png", "image/png", png(16, 16, Color.RED));
         CaptureRequest request = new CaptureRequest(ownerId, project, id, "image",
-                List.of(png, png, png, png));
+                List.of(png));
         assertThatThrownBy(() -> captureService.capture(request)).isInstanceOf(BusinessException.class);
 
         String url = "/api/asset-library/generation-history";
         assertThat(editor.request("GET", url + "?projectId=" + project, null).data().path("total").asLong(-1)).isZero();
         MediaGenerationTask task = taskMapper.selectById(id);
         ObjectNode snapshot = MAPPER.createObjectNode().put("originalPrompt", original).put("modelLabel", "创作模型");
-        snapshot.putObject("parameters").put("ratio", "1:1").put("n", 4);
+        snapshot.putObject("parameters").put("ratio", "1:1");
         task.setGenerationSnapshot(snapshot);
         task.setStatus("completed");
         taskMapper.updateById(task);
-        List<CapturedAsset> results = captureService.capture(request);
-        assertThat(results).hasSize(4);
+        var results = new java.util.ArrayList<>(captureService.capture(request));
         assertThat(captureService.capture(request)).isEqualTo(results);
         taskMapper.deleteById(id);
+        for (int i = 0; i < 3; i++) {
+            String other = UUID.randomUUID().toString();
+            task.setId(other);
+            taskMapper.insert(task);
+            results.addAll(captureService.capture(new CaptureRequest(ownerId, project, other, "image", List.of(png))));
+            taskMapper.deleteById(other);
+        }
+        assertThat(results).hasSize(4);
         String filter = "?projectId=" + project + "&mediaType=image&size=2&page=";
         JsonNode page = editor.request("GET", url + filter + "0", null).data();
         assertThat(page.path("total").asInt()).isEqualTo(4);
@@ -265,6 +267,9 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(owner.request("POST", move, Map.of("folderId", foreign, "items", items))
                 .status()).isEqualTo(404);
         assertThat(editor.request("POST", move, Map.of("folderId", folder, "items", List.of(first, missingSubject)))
+                .status()).isEqualTo(400);
+        var missing = Map.of("kind", "media", "id", UUID.randomUUID().toString(), "expectedVersion", 1);
+        assertThat(editor.request("POST", move, Map.of("folderId", folder, "items", List.of(first, missing)))
                 .status()).isEqualTo(404);
         String filtered = saved + "?folderId=" + folder;
         assertThat(editor.request("GET", filtered, null).data().path("total").asInt(-1)).isZero();
@@ -275,7 +280,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     }
 
     @Test
-    void restoreRequiresFrozenSnapshotAndBindingsButNeverTreatsPlainTextAsAMention() throws Exception {
+    void placementOnlyUsesResultAndRejectsDraftEvenWhenOriginalIsPresent() throws Exception {
         long project = createProject(owner, "还原");
         var original = "  @夏禾 ↗ <图片 1>\n  ";
         var payload = MAPPER.createObjectNode().put("prompt", original).put("apiKey", "never-share").put("n", 4);
@@ -305,34 +310,19 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 assertThat(history.data().path("parameters").isEmpty()).isTrue();
                 assertThat(history.data().path("canRestore").asBoolean(true)).isFalse();
                 assertThat(history.raw()).doesNotContain("夏禾", "never-share");
-                assertThat(plan.errorCode()).isEqualTo("INVALID_GENERATION_SNAPSHOT");
-                continue;
             }
-            assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
-            var commit = owner.request("POST", placements, Map.of("token", plan.data().get("token"), "confirm", true));
-            if ("broken".equals(kind)) {
-                assertThat(commit.errorCode()).isEqualTo("INVALID_GENERATION_SNAPSHOT");
-                assertThat(owner.request("GET", read, null).status()).isEqualTo(404);
-                continue;
-            }
-            assertThat(commit.status()).as(commit.raw()).isEqualTo(200);
-            var canvas = MAPPER.readTree(owner.request("GET", read, null).data().get("text").textValue());
-            assertThat(canvas.path("nodes").size()).isOne();
-            assertThat(canvas.path("edges").size()).isZero();
-            var data = canvas.at("/nodes/0/data");
-            assertThat(data.path("prompt").textValue()).isEqualTo(original);
-            assertThat(data.path("mentions").size()).isZero();
-            assertThat(data.path("n").intValue()).isEqualTo(4);
-            assertThat(data.toString()).doesNotContain("never-share", "apiKey", "taskId", "outputs");
+            assertThat(plan.status()).as(plan.raw()).isEqualTo(400);
+            var asset = MAPPER.createObjectNode().put("id", work.assetId()).put("version", 1);
+            com.toonflow.server.support.CanvasFiles.place(owner, project, path, null, asset);
+            JsonNode node = MAPPER.readTree(owner.request("GET", read, null).dataText("text")).at("/nodes/0");
+            assertThat(node.path("type").asText()).isEqualTo("imageNode");
+            var data = node.path("data");
+            assertThat(data.get("prompt").asText()).isEmpty();
+            assertThat(data.get("mentions").isEmpty()).isTrue();
+            assertThat(data.get("parameters").isEmpty()).isTrue();
+            assertThat(data.at("/outputs/image/value/resultId").asText()).isNotBlank();
+            assertThat(data.toString()).doesNotContain("never-share", "夏禾");
         }
-        assertThat(count("SELECT count(*) FROM media_generation_task WHERE project_id=?", project)).isZero();
-    }
-
-    private String bindCanvasImage(String fileId, String key, byte[] image) {
-        var node = CanvasMedia.addNode(MAPPER.createObjectNode(), "source", "image", "海", 0, 0);
-        var result = new CanvasMedia.Result(UUID.randomUUID().toString(), 1, key, "image/png", image.length,
-                com.toonflow.server.common.RevisionUtils.sha256(image), null);
-        return bean(CanvasMedia.class).attach(fileId, node, result, null).get("url").textValue();
     }
 
     @Test
@@ -341,22 +331,22 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         var inputs = bean(GenerationInputs.class);
         var references = bean(GenerationReferences.class);
         var cleanup = bean(CompositionInputGuard.class);
-        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
-        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
-                "nodes", List.of(), "edges", List.of()));
         byte[] original = png(16, 16, Color.YELLOW);
         for (String end : List.of("completed", "cancelled", "failed")) {
             long project = createProject(owner, "引用寿命-" + end);
-            var file = files.write(project, "scene.json", ownerId, new ByteArrayInputStream(doc), doc.length, true, null, null);
-            String key = StorageObjectKeys.original("project", null, project, UUID.randomUUID(), 1);
-            storage.putBytes(key, original, "image/png");
-            String path = tx.execute(s -> bindCanvasImage(file.id(), key, original));
+            String path = "assets/scene.png";
+            var file = files.write(project, path, ownerId, new ByteArrayInputStream(original), original.length, true, null, null);
+            String key = bean(JdbcTemplate.class).queryForObject("SELECT object_key FROM workspace_file WHERE id=?", String.class, file.id());
             String id = UUID.randomUUID().toString();
             var payload = MAPPER.createObjectNode().put("prompt", "第二幕");
             payload.putArray("images").addObject().put("path", path);
             MediaGenerationTask task = fixtureTask(id, ownerId, project, "image", "running", payload, null, null, null, "canvas");
             inputs.submit(task, null, null, null);
             files.removeConditional(project, file.path(), false, ownerId, file.revision(), file.id(), file.sha256());
+            // 模拟本夹具的工作区版本保留期已过，原字节只由这一任务直接持有。
+            assertThat(bean(JdbcTemplate.class).update("""
+                    DELETE FROM workspace_file_revision WHERE project_id=? AND file_id=? AND object_key=?
+                    """, project, file.id(), key)).isOne();
             cleanup.cleanupEligibleObjects();
             assertThat(storage.readAll(key, 65536)).isEqualTo(original);
             if ("cancelled".equals(end)) {
@@ -367,9 +357,9 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
             }
             if ("completed".equals(end)) {
                 Output out = new Output("two.png", "image/png", png(16, 16, Color.RED));
-                var capture = new CaptureRequest(ownerId, project, id, "image", List.of(out, out));
+                var capture = new CaptureRequest(ownerId, project, id, "image", List.of(out));
                 var results = captureService.capture(capture);
-                assertThat(results).hasSize(2);
+                assertThat(results).hasSize(1);
                 assertThat(captureService.capture(capture)).isEqualTo(results);
                 taskMapper.deleteById(id);
                 for (var result : results) {
@@ -395,14 +385,9 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     void personalWorkAllowsSeparateMediaOnlyAfterExplicitSelection() throws Exception {
         long project = createProject(owner, "直接参考");
         var files = bean(WorkspaceFileService.class);
-        var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
-        byte[] doc = MAPPER.writeValueAsBytes(Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
-                "nodes", List.of(), "edges", List.of()));
         byte[] original = png(16, 16, Color.YELLOW);
-        var file = files.write(project, "shot.json", ownerId, new ByteArrayInputStream(doc), doc.length, true, null, null);
-        String key = StorageObjectKeys.original("project", null, project, UUID.randomUUID(), 1);
-        storage.putBytes(key, original, "image/png");
-        String path = tx.execute(s -> bindCanvasImage(file.id(), key, original));
+        String path = "assets/shot.png";
+        files.write(project, path, ownerId, new ByteArrayInputStream(original), original.length, true, null, null);
         String taskId = UUID.randomUUID().toString();
         var payload = MAPPER.createObjectNode().put("prompt", "海边");
         payload.putArray("images").addObject().put("path", path);
@@ -467,7 +452,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     // ------------------------------------------------------------------ 用例 1：多输出入库 + 脱敏元数据 + 独立副本
 
     @Test
-    void captureRegistersAllOutputsWithoutChangingTheSourceOnSave() throws Exception {
+    void captureRegistersEachTaskWithoutChangingTheSourceOnSave() throws Exception {
         Object[] registration = registerNamed("cap_recipient", PASSWORD);
         TestHttp recipient = (TestHttp) registration[0];
         long recipientId = userId(recipient);
@@ -496,12 +481,12 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         advanced.putArray("references").add("uploads/ref-a.png").add("/Users/c1338/private/ref.png");
         insertTask(taskId, ownerId, projectId, "image", "completed", payload, null, null, null, "canvas");
 
-        List<CapturedAsset> captured = captureService.capture(new CaptureRequest(ownerId, projectId, taskId,
-                "image",
-                List.of(new Output("image-a.png", "image/png", first), new Output("image-b.png", "image/jpeg", second))));
-        assertThat(captured).hasSize(2);
-        CapturedAsset firstAsset = captured.get(0);
-        CapturedAsset secondAsset = captured.get(1);
+        CapturedAsset firstAsset = captureService.capture(new CaptureRequest(ownerId, projectId, taskId,
+                "image", List.of(new Output("image-a.png", "image/png", first)))).getFirst();
+        String secondTaskId = UUID.randomUUID().toString();
+        insertTask(secondTaskId, ownerId, projectId, "image", "completed", payload, null, null, null, "canvas");
+        CapturedAsset secondAsset = captureService.capture(new CaptureRequest(ownerId, projectId, secondTaskId,
+                "image", List.of(new Output("image-b.png", "image/jpeg", second)))).getFirst();
         assertThat(firstAsset.mediaType()).isEqualTo("image");
         assertThat(firstAsset.mimeType()).isEqualTo("image/png");
         assertThat(firstAsset.fileName()).isEqualTo("image-a.png");
@@ -549,7 +534,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(meta.path("providerId").asText()).isEqualTo("provider-x");
         assertThat(meta.path("modelId").asText()).isEqualTo("model-y");
         assertThat(meta.path("outputIndex").asInt()).isEqualTo(0);
-        assertThat(meta.path("outputCount").asInt()).isEqualTo(2);
+        assertThat(meta.path("outputCount").asInt()).isEqualTo(1);
         assertThat(meta.path("originalPrompt").asText()).isEqualTo("一只在雪地里的狐狸");
         assertThat(meta.path("params").path("seed").asLong()).isEqualTo(12345L);
         assertThat(meta.path("params").path("steps").asInt()).isEqualTo(20);
@@ -564,7 +549,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
                 .doesNotContain("api_key").doesNotContain("anthropic").doesNotContain("cost").doesNotContain("authorization")
                 .doesNotContain("callback");
         JsonNode secondMeta = secondItem.path("generationMeta");
-        assertThat(secondMeta.path("outputIndex").asInt()).isEqualTo(1);
+        assertThat(secondMeta.path("outputIndex").asInt()).isEqualTo(0);
         assertThat(secondMeta.path("originalPrompt").asText()).isEqualTo("一只在雪地里的狐狸");
 
         // 生成作品只出现在历史，不扩大通用默认列表的范围。
@@ -670,36 +655,35 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
     }
 
     @Test
-    void captureIsIdempotentPerTaskAndOutputIndex() throws Exception {
+    void captureIsIdempotentPerTask() throws Exception {
         long projectId = createProject(owner, "产物幂等项目");
         String taskId = UUID.randomUUID().toString();
         ObjectNode payload = MAPPER.createObjectNode();
         payload.put("prompt", "海边灯塔");
         insertTask(taskId, ownerId, projectId, "image", "completed", payload, null, null, null, "agent");
         byte[] first = png(40, 30, Color.GREEN);
-        byte[] second = png(24, 24, Color.ORANGE);
         CaptureRequest request = new CaptureRequest(ownerId, projectId, taskId, "image",
-                List.of(new Output("frame-1.png", "image/png", first), new Output("frame-2.png", "image/png", second)));
+                List.of(new Output("frame-1.png", "image/png", first)));
 
         List<CapturedAsset> firstCapture = captureService.capture(request);
         List<CapturedAsset> replay = captureService.capture(request);
         assertThat(replay).extracting(CapturedAsset::assetId)
-                .containsExactly(firstCapture.get(0).assetId(), firstCapture.get(1).assetId());
+                .containsExactly(firstCapture.get(0).assetId());
         assertThat(replay).extracting(CapturedAsset::contentPath)
-                .containsExactly(firstCapture.get(0).contentPath(), firstCapture.get(1).contentPath());
+                .containsExactly(firstCapture.get(0).contentPath());
 
         // 即使重试时上游字节不同，也不再写新对象、不改已有内容
         byte[] other = png(16, 16, Color.PINK);
         List<CapturedAsset> third = captureService.capture(new CaptureRequest(ownerId, projectId, taskId, "image",
-                List.of(new Output("frame-1.png", "image/png", other), new Output("frame-2.png", "image/png", other))));
+                List.of(new Output("frame-1.png", "image/png", other))));
         assertThat(third).extracting(CapturedAsset::assetId)
-                .containsExactly(firstCapture.get(0).assetId(), firstCapture.get(1).assetId());
+                .containsExactly(firstCapture.get(0).assetId());
 
         TestHttp.Response artifacts = owner.request("GET", "/api/asset-library/assets?scope=project&projectId="
                 + projectId + "&view=artifacts&size=100", null);
         assertThat(artifacts.status()).as(artifacts.raw()).isEqualTo(200);
-        assertThat(artifacts.data().path("total").asLong()).isEqualTo(2L);
-        assertThat(artifacts.data().path("items").size()).isEqualTo(2);
+        assertThat(artifacts.data().path("total").asLong()).isEqualTo(1L);
+        assertThat(artifacts.data().path("items").size()).isEqualTo(1);
         assertThat(artifacts.data().path("items").get(0).path("version").asLong()).isEqualTo(1L);
 
         String key = StorageObjectKeys.original("project", null, projectId,
@@ -707,7 +691,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(storage.readAll(key, 1024 * 1024)).isEqualTo(first);
         List<String> projectObjects = storage.list("assets/projects/" + projectId + "/").stream()
                 .map(ObjectStorage.StoredObjectEntry::key).toList();
-        assertThat(projectObjects).hasSize(2);
+        assertThat(projectObjects).hasSize(1);
 
         for (CapturedAsset output : firstCapture) {
             String path = "/api/asset-library/assets/" + output.assetId();
@@ -832,7 +816,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         byte[] valid = png(20, 20, Color.CYAN);
         byte[] unknown = new byte[] {0x00, 0x01, 0x02, 0x03, 0x05, 0x06};
 
-        // 第一份合法、第二份无法识别：整体失败，第一份已上传对象被清理
+        // 多份结果直接拒绝，不会将其中任何一份写入存储
         assertThatThrownBy(() -> captureService.capture(new CaptureRequest(ownerId, projectId, taskId, "image",
                 List.of(new Output("ok.png", "image/png", valid), new Output("bad.bin", "image/png", unknown)))))
                 .isInstanceOf(BusinessException.class)

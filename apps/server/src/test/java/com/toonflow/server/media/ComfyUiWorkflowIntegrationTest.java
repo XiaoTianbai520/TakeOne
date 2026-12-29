@@ -484,12 +484,12 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(toolkitModelsJson).contains("sdxlPublic").contains("sdxlAnime");
 
         String toolkitResultJson = toolkit.generateImage(
-                publicInstanceId, "sdxlAnime", "助手调用生成雨夜街景", "assets/agentOut",
-                null, "16:9", "1K", null, null, null, Map.of("steps", 33, "samplerName", "euler"));
+                publicInstanceId, "sdxlAnime", "助手调用生成雨夜街景",
+                "16:9", "1K", null, null, Map.of("steps", 33, "samplerName", "euler"));
         JsonNode toolkitFiles = objectMapper.readTree(toolkitResultJson);
         assertThat(toolkitFiles.size()).isEqualTo(1);
         String agentSavedPath = toolkitFiles.get(0).asText();
-        assertThat(agentSavedPath).startsWith("assets/agentOut/image-");
+        assertThat(agentSavedPath).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceBytes(projectAId, creatorAId, agentSavedPath)).isEqualTo(TINY_PNG);
 
         JsonNode agentPrompt = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");

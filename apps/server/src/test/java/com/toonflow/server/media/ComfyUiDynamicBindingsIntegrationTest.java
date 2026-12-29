@@ -50,11 +50,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
             0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, (byte) 0xC4, (byte) 0x89
     };
 
-    private static final byte[] VALID_FLAC = new byte[]{
-            'f', 'L', 'a', 'C', 0x00, 0x00, 0x00, 0x22,
-            0x10, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
+    private byte[] flac;
 
     private static final String OBJECT_INFO_JSON = """
             {
@@ -182,7 +178,10 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
     }
 
     @BeforeAll
-    void startMockComfyAndSetupUsers() throws Exception {
+    void startMockComfyAndSetupUsers(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        com.toonflow.server.composition.MediaTestTools.install(bean(com.toonflow.server.service.ffmpeg.FfmpegCatalog.class));
+        var ffmpeg = bean(com.toonflow.server.service.ffmpeg.FfmpegExecuteService.class).requireTools().ffmpeg();
+        flac = CanvasWorkflowFixture.audio(ffmpeg, directory, "flac");
         mockComfy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         mockComfy.createContext("/system_stats", ex -> {
             if (!("Bearer " + AUTH_TOKEN).equals(ex.getRequestHeaders().getFirst("Authorization"))) {
@@ -273,7 +272,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         });
         mockComfy.createContext("/view", ex -> {
             String query = ex.getRequestURI().getQuery();
-            byte[] bytes = query.contains(".flac") ? VALID_FLAC : buildMp4Bytes(5.0);
+            byte[] bytes = query.contains(".flac") ? flac : buildMp4Bytes(5.0);
             ex.getResponseHeaders().set("Content-Type", query.contains(".flac") ? "audio/flac" : "video/mp4");
             ex.sendResponseHeaders(200, bytes.length);
             try (OutputStream os = ex.getResponseBody()) {
@@ -653,7 +652,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
                 bean(MediaTaskService.class),
-                approved(ctx, bean(WorkspaceFileService.class)),
+                approved(ctx, bean(WorkspaceFileService.class), admin, buildWavBytes(2.0)),
                 mapper);
 
         // 1. AgentScope listMediaModels 返回一致的动态模型能力
@@ -662,13 +661,12 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
 
         // 2. AgentScope 调用声音克隆（带 transcript -> 省略 Whisper 节点 3，输出 .flac）
         String audioJsonWithText = toolkit.generateAudio(
-                instanceId, "customVoiceClone", "你好，这是助手发起的克隆配音测试台词。",
-                "assets/agentAudio",
-                List.of(Map.of("path", "refs/voice.wav", "mimeType", "audio/wav", "text", "原始参考台词")),
+                instanceId, "customVoiceClone", "@音 你好，这是助手发起的克隆配音测试台词。",
+                List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), "原始参考台词",
                 null, null, null, null, null, "wav", 24000, null);
         JsonNode audioFiles = mapper.readTree(audioJsonWithText);
         assertThat(audioFiles.size()).isEqualTo(1);
-        assertThat(audioFiles.get(0).asText()).startsWith("assets/agentAudio/audio-").endsWith(".flac");
+        assertThat(audioFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectAId, adminUserId, audioFiles.get(0).asText())).isTrue();
         JsonNode graphWithText = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(graphWithText.has("3")).isFalse();
@@ -677,9 +675,8 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
 
         // 3. AgentScope 调用声音克隆（无 transcript -> 保留 Whisper 节点 3 并连线 ["3", 1]）
         toolkit.generateAudio(
-                instanceId, "customVoiceClone", "第二段台词",
-                "assets/agentAudio",
-                List.of(Map.of("path", "refs/voice.wav", "mimeType", "audio/wav")),
+                instanceId, "customVoiceClone", "@音 第二段台词",
+                List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), null,
                 null, null, null, null, null, "mp3", 24000, null);
         JsonNode graphWithoutText = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(graphWithoutText.has("3")).isTrue();
@@ -690,8 +687,8 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         // 4. AgentScope 调用自定义多参考视频，缺少必填参考图/视频时抛出 BusinessException
         assertThatThrownBy(() -> toolkit.generateVideo(
                 instanceId, "customMultiRefVideo", "无参考素材",
-                "assets/agentVideo", null, null, null, null, null, null, null,
-                "16:9", "352p", 5, true, null, null, Map.of("profile", "official")))
+                null,
+                "16:9", "352p", 5, true, null, Map.of("profile", "official")))
                 .isInstanceOf(BusinessException.class);
     }
 

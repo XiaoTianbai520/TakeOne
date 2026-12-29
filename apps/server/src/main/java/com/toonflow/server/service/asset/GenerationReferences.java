@@ -99,7 +99,7 @@ public class GenerationReferences {
             result.add(new Reference(rs.getString("source_id"), rs.getString("name"), kind,
                     rs.getString("result_id"), rs.getObject("result_version", Long.class), new ArrayList<>()));
             result.getLast().parts().add(new Part(kind, rs.getString("mime_type"), rs.getObject("duration_ms", Long.class),
-                    rs.getString("role"), rs.getObject("input_index", Integer.class), rs.getBoolean("keyframe"),
+                    rs.getString("role"), rs.getObject("input_index", Integer.class) == null ? null : rs.getInt("input_index") - 1, rs.getBoolean("keyframe"),
                     rs.getString("object_key"), rs.getLong("size_bytes"), rs.getString("sha256")));
         }, id);
         return result;

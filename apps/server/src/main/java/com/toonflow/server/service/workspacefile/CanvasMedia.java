@@ -76,6 +76,15 @@ public class CanvasMedia {
         var result = new Result(UUID.randomUUID().toString(), asset.version(), asset.objectKey(),
                 asset.mimeType(), asset.sizeBytes(), asset.sha256(), asset.durationMs());
         var value = attach(fileId, node, result, "composed".equals(asset.origin()), exportJobId);
+        // 生成回写与历史在同一事务内完成。此处历史尚未插入，来源取已校验的交付行。
+        if ("generated".equals(asset.origin()) && asset.generationTaskId() != null) {
+            jdbc.getJdbcTemplate().update("""
+                    UPDATE canvas_media SET source_asset_id=?,original_file_name=?,width=?,height=?
+                    WHERE file_id=? AND media_id=? AND object_key=? AND result_version=?
+                    """, asset.id(), asset.displayName(), asset.width(), asset.height(), fileId, result.resultId(),
+                    asset.objectKey(), asset.version());
+            return value;
+        }
         jdbc.getJdbcTemplate().update("""
                 UPDATE canvas_media m SET source_asset_id=a.id, original_file_name=coalesce(a.original_file_name,a.display_name),
                     width=a.width,height=a.height,sample_rate_hz=a.sample_rate_hz FROM asset_item a
@@ -254,18 +263,6 @@ public class CanvasMedia {
         return names;
     }
 
-    public static String subjectName(JsonNode document, String targetId, String base) {
-        var names = byName(document);
-        names.values().removeIf(ids -> ids.equals(Set.of(targetId)));
-        String name = base;
-        for (int i = 1; names.containsKey(name); i++) {
-            String suffix = " " + i;
-            int count = Math.min(base.codePointCount(0, base.length()), 20 - suffix.length());
-            name = base.substring(0, base.offsetByCodePoints(0, count)).stripTrailing() + suffix;
-        }
-        return name;
-    }
-
     public static ObjectNode addNode(ObjectNode document, String id, String kind, String label, double x, double y) {
         var node = document.withArray("nodes").addObject().put("id", id).put("type", kind + "Node")
                 .put("width", 300).put("height", 200);
@@ -302,6 +299,56 @@ public class CanvasMedia {
         validateNames(document, () -> before);
         verifyText(fileId, document);
         CanvasSources.reconcile(jdbc, fileId, document.path("nodes"), before);
+        reconcileShots(fileId, document, before);
+    }
+
+    private void reconcileShots(String fileId, JsonNode document, JsonNode before) {
+        var current = CanvasMentions.validate(document);
+        var previous = before == null ? Map.<String, JsonNode>of() : CanvasMentions.validate(before);
+        var sql = jdbc.getJdbcTemplate();
+        for (var entry : previous.entrySet()) {
+            String id = entry.getKey();
+            var next = current.get(id);
+            if (next == null || !entry.getValue().get("type").equals(next.get("type"))) {
+                sql.update("DELETE FROM canvas_shot_binding WHERE file_id=? AND node_id=?", fileId, id);
+            }
+        }
+        for (var entry : current.entrySet()) {
+            String id = entry.getKey();
+            var marker = entry.getValue().at("/data/generation");
+            var prior = previous.get(id);
+            if (prior != null && prior.get("type").equals(entry.getValue().get("type"))
+                    && prior.at("/data/generation").equals(marker)
+                    && prior.at("/data/outputs").equals(entry.getValue().at("/data/outputs"))) continue;
+            if (marker.isObject()) {
+                sql.update("""
+                        INSERT INTO canvas_shot_binding(file_id,node_id,marker_id) VALUES (?,?,?)
+                        ON CONFLICT(file_id,node_id) DO UPDATE SET marker_id=excluded.marker_id
+                        """, fileId, id, UUID.randomUUID().toString());
+            } else if (prior != null && prior.at("/data/generation").isObject()) {
+                sql.update("UPDATE canvas_shot_binding SET marker_id=NULL WHERE file_id=? AND node_id=?", fileId, id);
+            }
+        }
+    }
+
+    void bindShot(String fileId, String nodeId, String number) {
+        if (jdbc.getJdbcTemplate().update("""
+                INSERT INTO canvas_shot_binding(file_id,node_id,shot_number) VALUES (?,?,?)
+                ON CONFLICT(file_id,node_id) DO UPDATE SET shot_number=excluded.shot_number
+                WHERE canvas_shot_binding.shot_number IS NULL OR canvas_shot_binding.shot_number=excluded.shot_number
+                """, fileId, nodeId, number) != 1) throw TextSource.conflict();
+    }
+
+    String shotNumber(String fileId, String nodeId) {
+        return jdbc.getJdbcTemplate().queryForList("""
+                SELECT shot_number FROM canvas_shot_binding WHERE file_id=? AND node_id=? AND shot_number IS NOT NULL
+                """, String.class, fileId, nodeId).stream().findFirst().orElse("");
+    }
+
+    public String markerId(String fileId, String nodeId) {
+        return jdbc.getJdbcTemplate().queryForList("""
+                SELECT marker_id FROM canvas_shot_binding WHERE file_id=? AND node_id=? AND marker_id IS NOT NULL
+                """, String.class, fileId, nodeId).stream().findFirst().orElse(null);
     }
 
     public void verifySources(String fileId, Iterable<JsonNode> nodes) {

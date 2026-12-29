@@ -120,8 +120,9 @@ public class WorkspaceFileService {
         return FileView.of(requireActiveFile(pid, p));
     }
 
-    void verifyCanvasSources(CanvasInput input) {
-        media.verifySources(input.fileId(), input.sources());
+    CanvasInput resolveInput(TextSource.Canvas canvas, long user,
+                             java.util.function.Function<com.fasterxml.jackson.databind.JsonNode, CanvasInput> expand) {
+        return tx.execute(status -> expand.apply(canvasDocument(lockCanvas(canvas, user))));
     }
 
     /** 读取文本快照（正文 + 编码 + 乐观锁 revision + sha256）。超过 maxBytes 或文件体积上限 → 413；二进制 → 415。 */
@@ -511,8 +512,23 @@ public class WorkspaceFileService {
         CanvasMedia.requireDocument(media.parse(bytes));
     }
 
-    public void prepareTimeline(long projectId, String fileId, JsonNode document, JsonNode previous) {
-        CanvasMedia.requireDocument(document);
+    public FileWriteResult saveStoryboard(long project, String path, long user, TextSnapshotView file, byte[] bytes,
+                                          java.util.Map<String, String> numbers, Runnable check) {
+        return tx.execute(status -> {
+            lockCanvas(new TextSource.Canvas(project, path, file.fileId(), file.revision()), user);
+            check.run();
+            var result = writeBytes(project, path, user, bytes, false, file.revision(), file.fileId(), file.sha256(), "utf-8");
+            numbers.forEach((node, number) -> media.bindShot(file.fileId(), node, number));
+            check.run();
+            return result;
+        });
+    }
+
+    public String shotNumber(long project, String path, long user, String fileId, String revision, String node) {
+        return tx.execute(status -> {
+            lockCanvas(new TextSource.Canvas(project, path, fileId, revision), user);
+            return media.shotNumber(fileId, node);
+        });
     }
 
     /** 创建新文件：先 PUT 不可变对象，再在单事务内插入 file(revision=1) 与 revision 历史；失败清理本次对象。 */

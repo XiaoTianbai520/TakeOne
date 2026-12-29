@@ -34,6 +34,10 @@ record CallBoundTool(AgentTool description, AgentToolContext context,
         if (call == null || call.getId() == null || call.getId().isBlank()) {
             return Mono.error(new IllegalArgumentException("缺少工具调用身份"));
         }
+        if (param.getInput() != null && getParameters().get("properties") instanceof Map<?, ?> properties
+                && !properties.keySet().containsAll(param.getInput().keySet())) {
+            return Mono.just(ToolResultBlock.text("请求包含不支持的字段，请按当前工具参数重新提交"));
+        }
         var bound = new AgentToolContext(context.userId(), context.projectId(), context.workspaceDir(),
                 context.readOnly(), context.memoryEnabled(), context.initialCanvasId(), context.canvasSession(),
                 context.questionSession(), call::getId, context.searchGrant(), context.policy());

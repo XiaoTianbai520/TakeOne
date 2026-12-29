@@ -120,7 +120,6 @@ public class AgentToolkitAssembler {
             CallBoundTool.register(toolkit, context, bound -> new StoryboardToolkit(bound, workspaceFileService, search,
                     objectMapper, mediaEngine, mediaTaskService, authGate.forCall(bound)));
             toolkit.registerTool(new TimelineToolkit(context, workspaceFileService, search, objectMapper));
-            toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
                     canvasToolkit.registerDynamicNodeTool(toolkit, spec);
@@ -182,7 +181,6 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(canvasToolkit);
             if (effectiveRole.allows("media")) CallBoundTool.register(toolkit, context, bound -> new StoryboardToolkit(
                     bound, workspaceFileService, search, objectMapper, mediaEngine, mediaTaskService, authGate.forCall(bound)));
-            toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
                     canvasToolkit.registerDynamicNodeTool(toolkit, spec);

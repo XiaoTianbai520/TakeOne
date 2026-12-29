@@ -504,16 +504,16 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         String t1Id = t1.dataText("id");
         waitUntilStatus(creatorA, t1Id, "running");
 
-        var data = Map.of("label", "创作", "prompt", "版本固定-排队中v1", "other", Map.of("steps", 17),
-                "model", objectMapper.writeValueAsString(List.of(publicInstanceAId, "queuePublicImg")));
+        var data = Map.of("label", "创作", "prompt", "版本固定-排队中v1", "mentions", List.of(),
+                "parameters", Map.of("other", Map.of("steps", 17)), "providerId", publicInstanceAId, "modelId", "queuePublicImg");
         var canvas = Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
                 "edges", List.of(), "nodes", List.of(Map.of(
-                "id", "shot", "type", "imageGenerationNode", "position", Map.of("x", 0, "y", 0), "data", data)));
+                "id", "shot", "type", "imageNode", "width", 300, "height", 200, "position", Map.of("x", 0, "y", 0), "data", data)));
         var saved = creatorA.putBytes("/api/workspaces/files/write?projectId=" + projectA1Id + "&path=queue.json",
                 objectMapper.writeValueAsBytes(canvas));
         assertThat(saved.status()).isEqualTo(200);
         var request = new LinkedHashMap<String, Object>(Map.of("projectId", projectA1Id, "mediaType", "image",
-                "providerId", publicInstanceAId, "modelId", "queuePublicImg", "other", data.get("other"),
+                "providerId", publicInstanceAId, "modelId", "queuePublicImg", "other", Map.of("steps", 17),
                 "canvasInput", Map.of("path", "queue.json", "fileId", saved.dataText("id"),
                         "revision", saved.dataText("revision"), "nodeId", "shot")));
         var preview = creatorA.request("POST", "/api/ai/media/preview", request);
@@ -521,7 +521,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(preview.dataText("text")).isEqualTo("版本固定-排队中v1");
         assertThat(preview.data().at("/fields/revision").asText()).isEqualTo(publicWorkflowAV1Id);
         preview.data().path("fields").properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
-        request.put("idempotencyKey", "canvas-v1-queued-86");
+        CanvasWorkflowFixture.arm(creatorA, creatorAId, request, "canvas-v1-queued-86");
         var t2 = creatorA.request("POST", "/api/ai/media/tasks", request);
         assertThat(t2.status()).isEqualTo(200);
         String t2Id = t2.dataText("id");
@@ -664,8 +664,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
                 toolContext, bean(DeclarativeMediaProviderEngine.class), taskService, approved(toolContext, bean(WorkspaceFileService.class)), objectMapper);
         String agentJson = toolkit.generateImage(
-                publicInstanceAId, "queuePublicImg", "助手队列任务", "assets/agentQueue",
-                null, "1:1", "1K", null, null, null, null);
+                publicInstanceAId, "queuePublicImg", "助手队列任务",
+                "1:1", "1K", null, null, null);
         JsonNode agentFiles = objectMapper.readTree(agentJson);
         assertThat(agentFiles).hasSize(1);
         assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, agentFiles.get(0).asText())).isEqualTo(TINY_PNG);
@@ -682,8 +682,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         MediaGenerationToolkit nullProjectToolkit = new MediaGenerationToolkit(
                 nullProjectCtx, bean(DeclarativeMediaProviderEngine.class), taskService, null, objectMapper);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> nullProjectToolkit.generateImage(
-                publicInstanceAId, "queuePublicImg", "无项目上下文助手任务", "assets/agentQueueNullProj",
-                null, "1:1", "1K", null, null, null, null))
+                publicInstanceAId, "queuePublicImg", "无项目上下文助手任务",
+                "1:1", "1K", null, null, null))
                 .isInstanceOf(com.toonflow.server.common.BusinessException.class);
     }
 
@@ -752,8 +752,8 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
             var toolkit = new MediaGenerationToolkit(context, bean(DeclarativeMediaProviderEngine.class), tasks,
                     approved(context, bean(WorkspaceFileService.class)), objectMapper);
             var waiting = CompletableFuture.supplyAsync(() -> toolkit.generateImage(
-                    publicInstanceAId, "queuePublicImg", "尚在本地排队", "assets/waiting",
-                    null, "1:1", "1K", null, null, null, null));
+                    publicInstanceAId, "queuePublicImg", "尚在本地排队",
+                "1:1", "1K", null, null, null));
             String id = null;
             for (int i = 0; i < 100 && id == null && !waiting.isDone(); i++) {
                 id = tasks.listTasks(creatorAId, projectA1Id, 10).stream()
@@ -787,10 +787,10 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         var published = creatorA.request("POST", "/api/comfyui/workflows/" + created.dataText("id") + "/publish", Map.of());
         assertThat(published.status()).isEqualTo(200);
         var data = Map.of("label", "试拍", "prompt", "雪夜",
-                "model", objectMapper.writeValueAsString(List.of(publicInstanceAId, "studio86")));
+                "parameters", Map.of(), "mentions", List.of(), "providerId", publicInstanceAId, "modelId", "studio86");
         var canvas = Map.of("toonflowCanvas", true, "viewport", Map.of("x", 0, "y", 0, "zoom", 1),
                 "edges", List.of(), "nodes", List.of(Map.of(
-                "id", "close-up", "type", "imageGenerationNode", "position", Map.of("x", 0, "y", 0), "data", data)));
+                "id", "close-up", "type", "imageNode", "width", 300, "height", 200, "position", Map.of("x", 0, "y", 0), "data", data)));
         var saved = creatorA.putBytes("/api/workspaces/files/write?projectId=" + projectA1Id + "&path=studio.json",
                 objectMapper.writeValueAsBytes(canvas));
         var request = new LinkedHashMap<String, Object>(Map.of("projectId", projectA1Id, "mediaType", "image",
@@ -804,6 +804,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(preview.data().toString()).doesNotContain("privatePrefix", "workflowJson", "KSampler");
         assertThat(submittedPayloadsA).hasSize(before);
         preview.data().path("fields").properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
+        CanvasWorkflowFixture.arm(creatorA, creatorAId, request, "studio-snow-86");
         var task = creatorA.request("POST", "/api/ai/media/tasks", request);
         assertThat(waitTerminal(creatorA, task.dataText("id")).path("status").asText()).isEqualTo("completed");
         assertThat(submittedOrderA.get(before)).isEqualTo("近景 · 雪夜，胶片");

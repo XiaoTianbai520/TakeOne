@@ -75,7 +75,7 @@ class BuiltinCloudProviderTest {
         responses.add("media");
         MediaGenerationTask task = new MediaGenerationTask();
         task.setProjectId(7L);
-        List<String> outputs = engine.executeGeneration(1, root, type, request, task, List.of(), null, null, null, beforeDispatch);
+        List<String> outputs = engine.executeGeneration(1, root, type, request, task, null, null, null, beforeDispatch);
         assertEquals("media", Files.readString(root.resolve(outputs.getFirst())));
         assertTrue(responses.isEmpty());
     }

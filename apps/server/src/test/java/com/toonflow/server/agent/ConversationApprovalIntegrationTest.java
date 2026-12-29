@@ -8,6 +8,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.support.CanvasFiles;
+import com.toonflow.server.composition.TimelineMedia;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import java.io.BufferedReader;
@@ -46,6 +49,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     private long userId;
     private long project;
     private JsonNode mediaProvider;
+    private volatile List<String> arrangedIds = List.of();
     private volatile CountDownLatch received;
     private volatile CountDownLatch release;
 
@@ -98,6 +102,60 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void pairedAgentArrangesThenExecutesTheSameTwoShotsOnlyAfterApproval() throws Exception {
+        var cases = JSON.readTree(java.nio.file.Path.of("../../docs/api/122/agent.json").toFile());
+        var arrangement = cases.get("arrange");
+        var execute = cases.get("execute");
+        String instruction = execute.at("/request/body/prompt").asText();
+        try (var arranged = new Conversation(arrangement.at("/request/body/prompt").asText(),
+                Map.of("operation", arrangement.at("/request/body/operation"), "approvalMode", "required"))) {
+            var prepare = arranged.next("canvasCall");
+            assertThat(prepare.path("name").asText()).isEqualTo("prepareComposition");
+            arranged.reply(prepare);
+            var commit = arranged.next("canvasCall");
+            assertThat(commit.path("name")).isEqualTo(arrangement.at("/response/events/1/name"));
+            arranged.reply(commit);
+            arranged.next("done");
+            assertThat(submitted).isEmpty();
+            assertThat(arranged.canvas.path("nodes")).hasSize(2);
+            arrangedIds = arranged.canvas.path("nodes").findValuesAsText("id");
+            var fields = Map.<String,Object>of("operation", execute.at("/request/body/operation"),
+                    "approvalMode", execute.at("/request/body/approvalMode"), "sessionFile", arranged.session);
+            try (var run = new Conversation(instruction, fields, arranged)) {
+                var event = run.next("question");
+                var expected = execute.at("/response/events/1");
+                assertThat(event.path("options")).isEqualTo(expected.get("options"));
+                assertThat(event.path("generation")).hasSize(2);
+                for (int i = 0; i < 2; i++) {
+                    var shot = event.path("generation").get(i);
+                    assertThat(shot.get("nodeId").asText()).isEqualTo(arrangedIds.get(i));
+                    for (String key : List.of("mediaType", "prompt", "parameters", "count")) {
+                        assertThat(shot.get(key)).isEqualTo(expected.get("generation").get(i).get(key));
+                    }
+                }
+                assertThat(submitted).isEmpty();
+                var approval = (ObjectNode) cases.at("/answer/request/body");
+                approval.put("projectId", project).put("sessionFile", run.session).set("callId", event.get("callId"));
+                var answer = user.request("POST", cases.at("/answer/request/url").asText(), approval);
+                assertThat(answer.status()).as(answer.raw()).isEqualTo(200);
+                assertThat(answer.data().get("answer")).isEqualTo(cases.at("/answer/response/body/data/answer"));
+                run.next("done");
+                assertThat(submitted).extracting(request -> request.path("prompt").textValue())
+                        .containsExactlyInAnyOrder("海面 01", "海面 02");
+            }
+            try (var stopped = new Conversation(instruction, fields, arranged)) {
+                stopped.next("question");
+                var request = (ObjectNode) cases.at("/stop/request/body");
+                request.put("projectId", project).put("sessionFile", stopped.session).put("runId", stopped.runId);
+                var stop = user.request("POST", cases.at("/stop/request/url").asText(), request);
+                assertThat(stop.data()).isEqualTo(cases.at("/stop/response/body/data"));
+                stopped.next("done");
+                assertThat(submitted).hasSize(2);
+            }
+        }
+    }
+
+    @Test
     void onlyTheCreatorsMatchingGenerationDecisionCanConsumeTheCardOnce() throws Exception {
         try (var run = new Conversation("请生成雨夜远景", Map.of())) {
             JsonNode question = run.next("question");
@@ -105,7 +163,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             assertThat(shot.path("prompt").asText()).isEqualTo(PROMPT);
             assertThat(shot.path("modelLabel").asText()).isEqualTo("绘图");
             assertThat(shot.at("/parameters/ratio").asText()).isEqualTo("16:9");
-            assertThat(shot.path("count").asInt()).isEqualTo(2);
+            assertThat(shot.path("count").asInt()).isEqualTo(1);
             String id = question.get("callId").asText();
             var other = user.request("POST", "/api/agent/create", Map.of("projectId", project)).dataText("file");
             assertThat(user.request("POST", "/api/agent/answer",
@@ -118,7 +176,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             run.next("done");
             assertThat(submitted).singleElement().satisfies(request -> {
                 assertThat(request.path("prompt").asText()).isEqualTo(PROMPT);
-                assertThat(request.path("n").asInt()).isEqualTo(2);
+                assertThat(request.path("n").asInt()).isEqualTo(1);
             });
         }
     }
@@ -207,7 +265,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         }
         var result = user.request("GET", byKey, null);
         assertThat(result.dataText("status")).isEqualTo("completed");
-        assertThat(result.data().path("resultFiles")).hasSize(2);
+        assertThat(result.data().path("resultFiles")).hasSize(1);
         assertThat(submitted).hasSize(1);
     }
 
@@ -254,7 +312,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         try (var run = new Conversation("自主生成三个镜头", Map.of("approvalMode", "autonomous"))) {
             run.next("done");
             assertThat(submitted).extracting(request -> request.path("prompt").textValue())
-                    .containsExactly("月台", "站牌", "末班车");
+                    .containsExactlyInAnyOrder("月台", "站牌", "末班车");
         }
     }
 
@@ -318,16 +376,13 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
 
     @Test
     void replacingAReferenceWhileApprovingDoesNotAuthorizeTheNewImage() throws Exception {
-        var files = bean(WorkspaceFileService.class);
-        byte[] png = java.util.Base64.getDecoder().decode(PIXEL);
-        var first = files.write(project, "reference.png", userId, new ByteArrayInputStream(png), png.length, true, null, null);
         try (var run = new Conversation("使用普通参考图生成", Map.of())) {
             var question = run.next("question");
-            assertThat(question.at("/generation/0/parameters/images/0/path").asText()).isEqualTo("reference.png");
+            assertThat(question.at("/generation/0/references/0").asText()).contains("图");
             var changed = new java.io.ByteArrayOutputStream();
             javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2, 2, 1), "png", changed);
-            files.write(project, "reference.png", userId, new ByteArrayInputStream(changed.toByteArray()),
-                    changed.size(), false, first.revision(), null);
+            var newAsset = TimelineMedia.upload(user, project, "new.png", "image/png", changed.toByteArray());
+            CanvasFiles.place(user, project, run.path, "ref", newAsset);
             assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
             run.next("done");
             assertThat(submitted).isEmpty();
@@ -359,14 +414,14 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
-    void autonomousSelectionUsesASupportedRatioAndPreservesTheRequestedQuantity() throws Exception {
-        try (var run = new Conversation("自动选材并生成两张图", Map.of("approvalMode", "autonomous"))) {
+    void autonomousSelectionUsesASupportedRatioForOneResult() throws Exception {
+        try (var run = new Conversation("自动选材并生成一张图", Map.of("approvalMode", "autonomous"))) {
             run.next("done");
             assertThat(submitted).singleElement().satisfies(request -> {
                 assertThat(request.path("ratio").asText()).isEqualTo("16:9");
-                assertThat(request.path("n").asInt()).isEqualTo(2);
+                assertThat(request.path("n").asInt()).isEqualTo(1);
             });
-            assertThat(run.canvas.at("/nodes/0/data/ratio").asText()).isEqualTo("16:9");
+            assertThat(run.canvas.at("/nodes/0/data/parameters/ratio").asText()).isEqualTo("16:9");
         }
     }
 
@@ -457,50 +512,28 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
-    void aCompletedShotCanBeWrittenBackWhileLaterShotsStillRequireTheApprovedDraft() throws Exception {
-        for (boolean edit : List.of(false, true)) {
-            submitted.clear();
-            try (var run = new Conversation("生成三个镜头", Map.of())) {
-                var question = run.next("question");
-                assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
-                run.reply(run.next("canvasCall"));
-                for (int i = 0; i < (edit ? 1 : 3); i++) {
-                    var data = (ObjectNode) run.canvas.at("/nodes/" + i + "/data");
-                    String key = data.at("/generation/key").textValue();
-                    assertThat(key).isNotBlank();
-                    var path = "/api/ai/media/tasks/by-key?projectId=" + project + "&idempotencyKey=" + key;
-                    var task = user.request("GET", path, null).data();
-                    for (int n = 0; n < 100 && !"completed".equals(task.path("status").textValue()); n++) {
-                        Thread.sleep(50);
-                        task = user.request("GET", path, null).data();
-                    }
-                    assertThat(task.path("status").textValue()).isEqualTo("completed");
-                    data.remove("generation");
-                    var candidates = data.putArray("candidates");
-                    for (var file : task.get("resultFiles")) {
-                        var asset = task.get("resultAssets").valueStream().filter(item ->
-                                file.textValue().contains("-" + item.get("assetId").textValue() + ".")).findFirst().orElseThrow();
-                        candidates.addObject().put("url", file.textValue()).put("assetId", asset.get("assetId").asText())
-                                .put("mimeType", asset.path("mimeType").asText());
-                    }
-                    data.put("selectedCandidateIndex", 0).putObject("outputs").putObject("image")
-                            .put("dataType", "IMAGE").set("value", candidates.get(0));
-                    if (edit) ((ObjectNode) run.canvas.at("/nodes/1/data")).put("prompt", "人工修改");
-                    run.save();
-                    if (!edit && i < 2) {
-                        var call = run.next("canvasCall");
-                        if ("generationBatchSettled".equals(call.get("name").textValue())) {
-                            run.reply(call);
-                            call = run.next("canvasCall");
-                        }
-                        assertThat(call.at("/args/revision").asText()).isEqualTo(run.revision);
-                        run.reply(call);
-                    }
-                }
-                run.next("done");
-                assertThat(submitted).hasSize(edit ? 1 : 3);
-                if (edit) assertThat(run.canvas.at("/nodes/1/data/prompt").textValue()).isEqualTo("人工修改");
-            }
+    void editingAnArmedNodePreservesTheEditAndEachAlreadyApprovedShot() throws Exception {
+        release = new CountDownLatch(1);
+        try (var run = new Conversation("生成三个镜头", Map.of())) {
+            var question = run.next("question");
+            assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
+            var call = run.next("canvasCall");
+            assertThat(call.at("/args/jobs")).hasSize(3);
+            run.reply(call);
+            assertThat(received.await(10, TimeUnit.SECONDS)).isTrue();
+            ((ObjectNode) run.canvas.at("/nodes/1/data")).put("prompt", "人工修改");
+            run.save();
+            release.countDown();
+            run.next("done");
+            assertThat(submitted).hasSize(3);
+            run.reload();
+            assertThat(run.canvas.at("/nodes/1/data/prompt").textValue()).isEqualTo("人工修改");
+            assertThat(run.canvas.path("nodes")).allSatisfy(node -> {
+                assertThat(node.at("/data/outputs/image/value/resultId").asText()).isNotBlank();
+                assertThat(node.path("data").has("generation")).isFalse();
+            });
+        } finally {
+            release.countDown();
         }
     }
 
@@ -533,14 +566,14 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
-    void oneBatchApprovalDispatchesThreeShotsInOrderAndSavesThreeRealRecoveryKeys() throws Exception {
+    void oneBatchApprovalDispatchesThreeShotsWithThreeRealRecoveryKeys() throws Exception {
         try (var run = new Conversation("生成三个镜头", Map.of())) {
             var question = run.next("question");
             assertThat(question.get("generation")).hasSize(3);
             assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
             run.next("done");
             assertThat(submitted).extracting(request -> request.path("prompt").textValue())
-                    .containsExactly("月台", "站牌", "末班车");
+                    .containsExactlyInAnyOrder("月台", "站牌", "末班车");
             for (var node : run.canvas.path("nodes")) {
                 var key = node.at("/data/generation/key").textValue();
                 var task = user.request("GET", "/api/ai/media/tasks/by-key?projectId=" + project + "&idempotencyKey=" + key, null);
@@ -550,31 +583,25 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
-    void freshRetryOfAnEarlierShotStopsBeforeTheRemainingTwoRequests() throws Exception {
-        String main;
-        try (var run = new Conversation("再来一镜雨巷", Map.of())) {
-            main = run.session;
-            String id = run.next("question").path("callId").textValue();
-            switchMode(main, "autonomous");
-            assertThat(decide(main, id, "reject")).isEqualTo(200);
+    void stoppingTheApprovedBatchBeforeArmingLeavesNoRecoveryKeys() throws Exception {
+        try (var run = new Conversation("生成三个镜头", Map.of())) {
+            var question = run.next("question");
+            assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
+            assertThat(run.next("canvasCall").at("/args/jobs")).hasSize(3);
+            assertThat(stop(run.session, run.runId)).isTrue();
             run.next("done");
             assertThat(submitted).isEmpty();
+            run.reload();
+            assertThat(run.canvas.get("nodes")).allSatisfy(node -> assertThat(node.path("data").has("generation")).isFalse());
         }
-        release = new CountDownLatch(1);
-        try (var run = new Conversation("关页前再试一次", Map.of("sessionFile", main))) {
-            var prepared = run.next("canvasCall");
-            assertThat(prepared.path("name").textValue()).isEqualTo("prepareGeneration");
-            run.reply(prepared);
-            run.reply(run.next("canvasCall"));
-            assertThat(received.await(8, TimeUnit.SECONDS)).isTrue();
-            assertThat(stop(main, run.runId)).isTrue();
-            release.countDown();
+    }
+
+    @Test
+    void retiredCountEvenOneCannotPrepareOrCharge() throws Exception {
+        try (var run = new Conversation("生成图片并伪造张数", Map.of())) {
             run.next("done");
-            assertThat(submitted).extracting(request -> request.path("prompt").asText()).containsExactly("月台");
-            assertThat(run.canvas.at("/nodes/1/data/generation").isMissingNode()).isTrue();
-            assertThat(run.canvas.at("/nodes/2/data/generation").isMissingNode()).isTrue();
-        } finally {
-            release.countDown();
+            assertThat(run.canvas.get("nodes")).isEmpty();
+            assertThat(submitted).isEmpty();
         }
     }
 
@@ -614,7 +641,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                 }
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, 0);
-                JSON.writeValue(exchange.getResponseBody(), Map.of("images", List.of(PIXEL, PIXEL)));
+                JSON.writeValue(exchange.getResponseBody(), Map.of("images", List.of(PIXEL)));
                 return;
             }
             var messages = body.get("messages");
@@ -626,10 +653,11 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             String ratio = last.path("content").toString().contains("自动选材") ? "4:3" : "16:9";
             var args = delegate ? Map.of("tasks", List.of(Map.of("name", "远景", "role", "canvas_director",
                     "task", "生成雨夜远景"))) : Map.of("providerId", "sketch", "modelId", "v1", "prompt", PROMPT,
-                    "n", 2, "ratio", ratio);
+                    "ratio", ratio);
             ObjectNode input = JSON.valueToTree(args);
+            if (messages.toString().contains("伪造张数")) input.put("n", 1);
             if (last.path("content").toString().contains("使用普通参考图")) {
-                input.putArray("images").addObject().put("path", "reference.png").put("mimeType", "image/png");
+                input.put("prompt", "@图 远景").putArray("mentions").addObject().put("sourceId", "ref").put("start", 0).put("end", 2);
             }
             if (last.path("content").toString().contains("未授权参考")) {
                 input.put("prompt", "@远景").putArray("mentions").addObject().put("sourceId", "ref")
@@ -646,8 +674,19 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                 var shots = input.putArray("shots");
                 for (String prompt : List.of("月台", "站牌", "末班车")) {
                     shots.addObject().put("providerId", "sketch").put("modelId", "v1")
-                            .put("mediaType", "image").put("prompt", prompt).put("n", 2).put("ratio", "16:9");
+                            .put("mediaType", "image").put("prompt", prompt).put("ratio", "16:9");
                 }
+            }
+            if (last.path("content").toString().contains("只编排 01、02 两镜图片")) {
+                toolName = "arrangeStoryboard";
+                var shots = input.removeAll().putArray("shots");
+                for (String number : List.of("01", "02")) {
+                    shots.addObject().put("shotNumber", number).putObject("image").put("providerId", "sketch")
+                            .put("modelId", "v1").put("prompt", "海面 " + number).putObject("parameters").put("ratio", "16:9");
+                }
+            } else if (last.path("content").toString().contains("生成 01、02 两镜图片")) {
+                toolName = "generateStoryboard";
+                input.removeAll().set("nodeIds", JSON.valueToTree(arrangedIds));
             }
             String toolId = UUID.randomUUID().toString();
             boolean waiting = messages.toString().contains("先生成待输入镜头再画图");
@@ -684,7 +723,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     private final class Conversation implements AutoCloseable {
-        final String path = UUID.randomUUID() + ".json";
+        final String path;
         final ObjectNode canvas = JSON.createObjectNode().put("toonflowCanvas", true);
         final BufferedReader stream;
         final String session;
@@ -693,17 +732,31 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
         String revision;
 
         Conversation(String instruction, Map<String, Object> fields) throws Exception {
+            this(instruction, fields, null);
+        }
+
+        Conversation(String instruction, Map<String, Object> fields, Conversation prior) throws Exception {
+            path = prior == null ? UUID.randomUUID() + ".json" : prior.path;
             canvas.putArray("nodes");
             canvas.putArray("edges");
             canvas.putObject("viewport").put("x", 0).put("y", 0).put("zoom", 1);
             if (instruction.contains("待输入镜头")) {
-                var nodes = canvas.withArray("nodes");
-                nodes.addObject().put("id", "empty").put("type", "imageGenerationNode").putObject("position").put("x", 0).put("y", 0);
-                nodes.addObject().put("id", "waiting").put("type", "videoGenerationNode").putObject("position").put("x", 300).put("y", 0);
-                canvas.withArray("edges").addObject().put("id", "line").put("source", "empty").put("target", "waiting")
-                        .put("sourceHandle", "image").put("targetHandle", "in");
+                CanvasMedia.addNode(canvas, "empty", "image", "空", 0, 0);
+                var waiting = CanvasMedia.addNode(canvas, "waiting", "video", "待输入", 300, 0).withObjectProperty("data");
+                waiting.put("prompt", "@空").withArray("mentions").addObject().put("sourceId", "empty").put("start", 0).put("end", 2);
+                canvas.withArray("edges").addObject().put("id", "line").put("source", "empty").put("target", "waiting");
             }
-            save();
+            if (instruction.contains("使用普通参考图")) CanvasMedia.addNode(canvas, "ref", "image", "图", 0, 0);
+            if (prior == null) save();
+            else {
+                fileId = prior.fileId;
+                reload();
+            }
+            if (instruction.contains("使用普通参考图")) {
+                var asset = TimelineMedia.upload(user, project, "reference.png", "image/png", java.util.Base64.getDecoder().decode(PIXEL));
+                CanvasFiles.place(user, project, path, "ref", asset);
+                reload();
+            }
             ObjectNode body = JSON.valueToTree(fields);
             body.put("projectId", project).put("providerId", "local").put("modelId", "studio")
                     .put("prompt", instruction).putObject("canvas").put("id", path);
@@ -743,14 +796,16 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             Object result = switch (event.get("name").asText()) {
                 case "prepareGeneration" -> {
                     for (JsonNode shot : args.get("shots")) {
-                        boolean video = "video".equals(shot.path("mediaType").asText());
-                        var node = canvas.withArray("nodes").addObject().put("id", shot.path("nodeId").asText())
-                                .put("type", video ? "videoGenerationNode" : "imageGenerationNode");
-                        node.putObject("position").put("x", 0).put("y", 0);
-                        node.putObject("data").put("label", (video ? "视频生成" : "图片生成") + canvas.path("nodes").size())
-                                .put("model", video ? "[\"sketch\",\"clip\"]" : "[\"sketch\",\"v1\"]")
-                                .put("n", shot.path("count").asInt()).put("prompt", shot.path("prompt").asText())
-                                .setAll((ObjectNode) shot.path("parameters"));
+                        String kind = shot.get("mediaType").asText();
+                        var node = CanvasMedia.addNode(canvas, shot.get("nodeId").asText(), kind, "镜头" + canvas.path("nodes").size(), 0, 0);
+                        var data = node.withObjectProperty("data");
+                        for (String key : List.of("providerId", "modelId", "prompt")) data.set(key, shot.get(key));
+                        var parameters = (ObjectNode) shot.path("parameters").deepCopy();
+                        if (parameters.has("mentions")) {
+                            data.set("mentions", parameters.remove("mentions"));
+                            canvas.withArray("edges").addObject().put("id", "ref-edge").put("source", "ref").set("target", shot.get("nodeId"));
+                        }
+                        data.set("parameters", parameters);
                     }
                     yield save();
                 }
@@ -762,6 +817,12 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                     }
                     yield save();
                 }
+                case "canvasCommitted" -> {
+                    assertThat(args.path("expected").asText()).isEqualTo(revision);
+                    reload();
+                    assertThat(args.path("committed").asText()).isEqualTo(revision);
+                    yield revision;
+                }
                 case "generationBatchSettled" -> revision;
                 case "prepareComposition" -> Map.of("fileId", bean(WorkspaceFileService.class).stat(project, path, userId).id(),
                         "revision", revision);
@@ -772,10 +833,18 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             assertThat(reply.status()).isEqualTo(200);
         }
 
+        private void reload() throws IOException {
+            var snapshot = bean(WorkspaceFileService.class).readSnapshot(project, path, null, userId);
+            canvas.removeAll().setAll((ObjectNode) JSON.readTree(snapshot.text()));
+            revision = snapshot.revision();
+        }
+
+        private String fileId;
         private Map<String, String> save() throws IOException {
             var bytes = JSON.writeValueAsBytes(canvas);
             var result = bean(WorkspaceFileService.class).write(project, path, userId, new ByteArrayInputStream(bytes),
-                    bytes.length, revision == null, revision, null);
+                    bytes.length, revision == null, revision, null, fileId, null);
+            fileId = result.id();
             revision = result.revision();
             return Map.of("fileId", result.id(), "revision", revision);
         }

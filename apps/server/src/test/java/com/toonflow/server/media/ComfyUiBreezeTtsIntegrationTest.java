@@ -50,18 +50,9 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
     private static final String PASSWORD = "BreezeTts-Pass-98765!";
 
     private static final byte[] VALID_WAV = buildMinimalWav();
-    private static final byte[] VALID_FLAC = new byte[]{
-            'f', 'L', 'a', 'C', 0x00, 0x00, 0x00, 0x22, 0x10, 0x00, 0x10, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04
-    };
-    private static final byte[] VALID_MP3 = new byte[]{
-            'I', 'D', '3', 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            (byte) 0xFF, (byte) 0xFB, (byte) 0x90, 0x00, 0x00, 0x00, 0x00, 0x00
-    };
-    private static final byte[] VALID_OGG = new byte[]{
-            'O', 'g', 'g', 'S', 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06
-    };
+    private byte[] flac;
+    private byte[] mp3;
+    private byte[] ogg;
 
     private static final String FULL_BREEZE_OBJECT_INFO = """
             {
@@ -201,7 +192,12 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
     private String presetInstanceId;
 
     @BeforeAll
-    void setupServersAndUsers() throws Exception {
+    void setupServersAndUsers(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        com.toonflow.server.composition.MediaTestTools.install(bean(com.toonflow.server.service.ffmpeg.FfmpegCatalog.class));
+        var ffmpeg = bean(com.toonflow.server.service.ffmpeg.FfmpegExecuteService.class).requireTools().ffmpeg();
+        flac = CanvasWorkflowFixture.audio(ffmpeg, directory, "flac");
+        ogg = CanvasWorkflowFixture.audio(ffmpeg, directory, "ogg");
+        mp3 = CanvasWorkflowFixture.audio(ffmpeg, directory, "mp3");
         mockComfyPrimary = createMockComfyServer();
         primaryOrigin = "http://127.0.0.1:" + mockComfyPrimary.getAddress().getPort();
 
@@ -309,13 +305,13 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
             byte[] payload;
             String mime;
             if (query != null && query.contains(".mp3")) {
-                payload = VALID_MP3;
+                payload = mp3;
                 mime = "audio/mpeg";
             } else if (query != null && query.contains(".ogg")) {
-                payload = VALID_OGG;
+                payload = ogg;
                 mime = "audio/ogg";
             } else {
-                payload = VALID_FLAC;
+                payload = flac;
                 mime = "audio/flac";
             }
             ex.getResponseHeaders().set("Content-Type", mime);
@@ -634,7 +630,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 ctx,
                 bean(DeclarativeMediaProviderEngine.class),
                 bean(MediaTaskService.class),
-                approved(ctx, bean(WorkspaceFileService.class)),
+                approved(ctx, bean(WorkspaceFileService.class), creator, VALID_WAV),
                 om);
 
         String listedModels = toolkit.listMediaModels();
@@ -646,26 +642,24 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 presetInstanceId,
                 "breezeTtsDesign",
                 "助手调用声音设计模式",
-                "assets/agent-breeze",
-                null,
+                null, null,
                 "一位甜美的年轻女性，声音轻柔，略带气声，亲切自然。",
                 null, null, null, "zh-CN", "mp3", 24000, Map.of("seed", 8001));
         JsonNode designFiles = om.readTree(designOut);
         assertThat(designFiles.isArray()).isTrue();
-        assertThat(designFiles.get(0).asText()).endsWith(".mp3");
+        assertThat(designFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectId, creatorId, designFiles.get(0).asText())).isTrue();
 
         // 4b. AgentScope Clone（无逐字稿 -> 自动启用 Whisper）
         String cloneOut = toolkit.generateAudio(
                 presetInstanceId,
                 "breezeTtsClone",
-                "助手调用音色克隆模式",
-                "assets/agent-breeze",
-                List.of(Map.of("path", "assets/speaker-ref.wav", "mimeType", "audio/wav")),
+                "@音 助手调用音色克隆模式",
+                List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), null,
                 null,
                 null, null, null, "zh-CN", "wav", 24000, Map.of("seed", 8002));
         JsonNode cloneFiles = om.readTree(cloneOut);
-        assertThat(cloneFiles.get(0).asText()).endsWith(".flac");
+        assertThat(cloneFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectId, creatorId, cloneFiles.get(0).asText())).isTrue();
         assertThat(submittedPrompts.get(submittedPrompts.size() - 1).path("prompt").has("3")).isTrue();
 
@@ -673,13 +667,12 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         String dirOut = toolkit.generateAudio(
                 presetInstanceId,
                 "breezeTtsDirection",
-                "助手调用声音导演模式",
-                "assets/agent-breeze",
-                List.of(Map.of("path", "assets/speaker-ref.wav", "mimeType", "audio/wav", "text", "参考原声逐字稿")),
+                "@音 助手调用声音导演模式",
+                List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), "参考原声逐字稿",
                 "情绪激动，语速加快，音量提高，声音带一点颤抖。",
                 null, null, null, "zh-CN", "ogg_opus", 24000, Map.of("seed", 8003));
         JsonNode dirFiles = om.readTree(dirOut);
-        assertThat(dirFiles.get(0).asText()).endsWith(".ogg");
+        assertThat(dirFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectId, creatorId, dirFiles.get(0).asText())).isTrue();
         JsonNode lastPrompt = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(lastPrompt.has("3")).isFalse();
@@ -717,18 +710,19 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         String transcript = "这是参考音频的原始逐字稿";
         var request = CanvasWorkflowFixture.request(creator, projectId, presetInstanceId, "breezeTtsClone", "audio",
                 Map.of("format", "mp3", "language", "zh-CN", "referenceAudioTranscript", transcript),
-                List.of("assets/speaker-ref.wav"));
+                List.of(VALID_WAV));
         var preview = creator.request("POST", "/api/ai/media/preview", request);
         assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
         var fields = preview.data().path("fields");
         assertThat(fields.at("/audios/0/transcript").asText()).isEqualTo(transcript);
         fields.properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
         int before = submittedPrompts.size();
+        CanvasWorkflowFixture.arm(creator, creatorId, request, "clone-transcript");
         for (var forged : List.of(Map.of("language", "en"), Map.of("format", "ogg_opus"),
                 Map.of("audios", List.of(Map.of("path", "assets/speaker-ref.wav", "transcript", "篡改"))))) {
             var bad = new java.util.LinkedHashMap<>(request);
             bad.putAll(forged);
-            assertThat(creator.request("POST", "/api/ai/media/tasks", bad).status()).isEqualTo(400);
+            assertThat(creator.request("POST", "/api/ai/media/tasks", bad).status()).isEqualTo(409);
         }
         assertThat(submittedPrompts).hasSize(before);
         var task = creator.request("POST", "/api/ai/media/tasks", request);

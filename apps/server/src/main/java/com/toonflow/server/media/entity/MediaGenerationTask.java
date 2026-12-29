@@ -69,7 +69,7 @@ public class MediaGenerationTask {
     private OffsetDateTime completedAt;
     /** #57 自动收录后的产物引用（assetId/文件名/类型等），仅任务查询视图回填，不落库。 */
     @TableField(exist = false)
-    private List<Map<String, Object>> resultAssets;
+    private List<Map<String, Object>> resultAssets = List.of();
 
     public String getId() { return id; }
     public void setId(String id) { this.id = id; }

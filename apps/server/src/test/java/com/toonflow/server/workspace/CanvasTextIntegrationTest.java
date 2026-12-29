@@ -81,6 +81,93 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void writingSuggestsOnlyTheSelectedTextAndCommitsOnlyAfterAcceptance() throws Exception {
+        long project = project();
+        var source = post(author, "save", Map.of("canvas", canvas(project, "book.json"),
+                "nodeId", "story", "text", "海🌙夜归"));
+        var cases = JSON.readTree(java.nio.file.Path.of("../../docs/api/122/writing.json").toFile());
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var provider = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        provider.createContext("/", exchange -> {
+            calls.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            String answer = List.of("月夜", "月夜归海", "海上升起月亮。", "朝阳出海").get(calls.size() - 1);
+            byte[] bytes = """
+                    data: {"id":"local","object":"chat.completion.chunk","model":"write","choices":[{"index":0,"delta":{"role":"assistant","content":"%s"},"finish_reason":"stop"}]}
+
+                    data: [DONE]
+
+                    """.formatted(answer).getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var out = exchange.getResponseBody()) { out.write(bytes); }
+        });
+        provider.start();
+        try {
+            var chat = Map.of("id", "studio", "label", "测试", "protocol", "openai-completions",
+                    "apiUrl", "http://127.0.0.1:" + provider.getAddress().getPort() + "/v1", "apiKey", "local-only",
+                    "enabled", true, "models", List.of(Map.of("id", "write", "label", "写作")));
+            assertThat(author.request("PUT", "/api/settings/save", Map.of("settings",
+                    Map.of("providers", List.of(chat)))).status()).isEqualTo(200);
+            for (String name : List.of("split", "suggest", "full", "readBody", "accept", "stale", "after")) {
+                var sample = cases.get(name);
+                var request = sample.path("request");
+                var body = (ObjectNode) request.path("body");
+                var ref = body.path("source").isObject() ? (ObjectNode) body.get("source") : body;
+                ref.set("canvas", source.get("canvas"));
+                ref.put("fileId", source.get("fileId").asText()).put("revision", name.equals("after") ? "2" : "1");
+                var result = author.request(request.get("method").asText(), request.get("url").asText(), body);
+                var expected = sample.at("/response/body/data");
+                assertThat(result.status()).as("%s %s", name, result.raw()).isEqualTo(sample.at("/response/status").asInt());
+                if (expected.has("code")) assertThat(result.data().get("code")).isEqualTo(expected.get("code"));
+                if (expected.has("text")) {
+                    assertThat(result.data().get("text")).isEqualTo(expected.get("text"));
+                    assertThat(result.data().get("source")).isEqualTo(ref);
+                }
+            }
+            assertThat(calls).hasSize(2);
+            assertThat(calls.getFirst()).contains("🌙夜", "写得更简洁").doesNotContain("海🌙夜归");
+            assertThat(calls.getLast()).contains("海🌙夜归");
+            var draft = (ObjectNode) cases.at("/draft/request/body");
+            draft.set("source", privateBook(project));
+            assertThat(author.request("POST", API + "suggest", draft).status()).isEqualTo(400);
+            var empty = JSON.createObjectNode().put("kind", "canvasText").put("nodeId", "story");
+            empty.set("canvas", canvas(project(), "empty.json"));
+            draft.set("source", empty);
+            var suggestion = post(author, "suggest", draft);
+            assertThat(suggestion.get("source")).isEqualTo(JSON.readTree(empty.toString()));
+            assertThat(suggestion.get("text")).isEqualTo(cases.at("/draft/response/body/data/text"));
+            var first = (ObjectNode) cases.at("/firstSave/request/body");
+            first.set("canvas", empty.get("canvas"));
+            first.put("nodeId", "story");
+            var saved = post(author, "save", first);
+            assertThat(post(author, "read", saved).get("text")).isEqualTo(suggestion.get("text"));
+            assertThat(calls).hasSize(3);
+
+            var doc = (ObjectNode) JSON.readTree(CANVAS.replace("story", "seed"));
+            var target = com.toonflow.server.service.workspacefile.CanvasMedia.addNode(doc, "out", "text", "改写", 400, 0);
+            var data = target.withObject("/data").put("prompt", "请改写@小说");
+            data.withArray("mentions").addObject().put("sourceId", "seed").put("start", 3).put("end", 6);
+            doc.withArray("edges").addObject().put("id", "rel").put("source", "seed").put("target", "out");
+            var linked = author.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=link.json",
+                    JSON.writeValueAsBytes(doc));
+            assertThat(linked.status()).as(linked.raw()).isEqualTo(200);
+            var canvas = JSON.createObjectNode().put("projectId", project).put("path", "link.json")
+                    .put("fileId", linked.dataText("id")).put("revision", linked.dataText("revision"));
+            draft.put("prompt", "请改写@小说");
+            empty.put("nodeId", "out").set("canvas", canvas);
+            var waiting = author.request("POST", API + "suggest", draft);
+            assertThat(waiting.errorCode()).as(waiting.raw()).isEqualTo("WAITING_FOR_INPUT");
+            assertThat(calls).hasSize(3);
+            var upstream = post(author, "save", Map.of("canvas", canvas, "nodeId", "seed", "text", "海上日出"));
+            empty.set("canvas", upstream.get("canvas"));
+            assertThat(post(author, "suggest", draft).get("text").asText()).isEqualTo("朝阳出海");
+            assertThat(calls.getLast()).contains("请改写海上日出").doesNotContain("@小说");
+        } finally {
+            provider.stop(0);
+        }
+    }
+
+    @Test
     void theSameTextPathCannotAttachToAnotherCanvasOrARecreatedDocument() throws Exception {
         long project = project();
         var source = post(author, "save", Map.of("canvas", canvas(project, "a.json"), "nodeId", "story", "text", "原本文字"));

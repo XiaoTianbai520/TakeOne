@@ -59,6 +59,9 @@ public class GlobalExceptionHandler {
             ConstraintViolationException.class, HandlerMethodValidationException.class,
             IllegalArgumentException.class, InvalidPathException.class})
     public ResponseEntity<byte[]> badRequest(Exception exception) {
+        if (exception instanceof HttpMessageNotReadableException unreadable
+                && unreadable.getMostSpecificCause() instanceof BusinessException error
+                && Map.of("code", "INVALID_RANGE").equals(error.getData())) return business(error);
         return response(400, null, "参数错误");
     }
 

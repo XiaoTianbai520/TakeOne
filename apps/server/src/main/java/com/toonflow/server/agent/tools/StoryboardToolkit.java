@@ -13,53 +13,51 @@ import com.toonflow.server.service.workspacefile.TextSnapshotView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
-/** 一次编排对应一次条件保存。只在发起本轮对话时绑定的编辑器上工作。 */
+/** 一次编排对应一次条件保存。只在发起本轮对话时绑定的画布上工作。 */
 public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService files, AssistantAssetSearch search,
                                 ObjectMapper mapper, DeclarativeMediaProviderEngine models,
                                 MediaTaskService tasks, GenerationAuthorizationGate authorizationGate) {
     @Tool(name = "arrangeStoryboard", description = """
             只编排分镜并保存，绝不发起生成、合成或导出。先用 listMediaModels 核对模型。
-            每镜创建图片、视频生成节点，依次连接本组图片到视频、视频到同一剪辑器。保留原始提示词。
-            分镜脚本在普通文本节点中按镜号读写，正文与生成设置分别修改。用户只要编排时在此停止。
+            每镜按需要创建或修改普通图片和视频节点。新建同镜图片和视频会给视频追加图片提及。
+            分镜脚本在普通文本节点中按镜号读写。用户只要求编排时在此停止。
             """)
     public Map<String, Object> arrangeStoryboard(
-            @ToolParam(name = "editorId", description = "不填则新建剪辑器，续编或改镜时指定原剪辑器节点 ID", required = false) String editorId,
             @ToolParam(name = "shots", description = """
-                    按接入顺序给出 [{shotNumber:"01",image:{providerId,modelId,prompt,n?,size?,ratio?},
-                    video:{providerId,modelId,prompt,duration?,resolution?,ratio?,generateAudio?}}]，镜号为不重复字符串。
-                    两端都可填 mentions:[{sourceId,start,end}]、fileInputs:[{sourceId,role}]、other。
-                    已有镜号只给要改的一侧及变化字段，修改提及时同时传完整 prompt 和 mentions。
+                    每项为 {shotNumber,imageNodeId?,videoNodeId?,image?,video?}，镜号为不重复字符串。
+                    image 和 video 至少给一项，格式为 {providerId,modelId,prompt,parameters?,mentions?}。
+                    修改时提供原节点 ID 与完整设置。提及为 [{sourceId,start,end}]，UTF-16 半开区间含 @。
                     """) List<Map<String, Object>> shots) throws IOException {
         var file = read(List.of());
         ObjectNode document = CanvasMedia.requireDocument(mapper.readTree(file.text()));
         var board = new Storyboard(document, mapper.valueToTree(models.listModels(context.userId())));
-        editorId = board.editor(editorId);
-        var result = board.arrange(editorId, mapper.valueToTree(shots));
-        byte[] bytes = mapper.writeValueAsBytes(document);
-        context.policy().checkConnection();
-        search.requireCanvas(context.searchTask());
-        var saved = files.write(context.projectId(), context.initialCanvasId(), context.userId(),
-                new ByteArrayInputStream(bytes), bytes.length, false, file.revision(), null, file.fileId(), file.sha256());
-        context.canvasSession().call("subjectCommitted", Map.of("expected", file.revision(), "committed", saved.revision()));
-        return Map.of("editorId", editorId, "shots", result, "revision", saved.revision());
+        var result = board.arrange(mapper.valueToTree(shots));
+        var saved = files.saveStoryboard(context.projectId(), context.initialCanvasId(), context.userId(), file,
+                mapper.writeValueAsBytes(document), board.bindings(), () -> {
+                    context.policy().checkConnection();
+                    search.requireCanvas(context.searchTask());
+                });
+        var revision = context.canvasSession().call("canvasCommitted",
+                Map.of("expected", file.revision(), "committed", saved.revision()));
+        if (!saved.revision().equals(revision)) throw new IllegalStateException("画布已保存，请核对最新版本");
+        return Map.of("shots", result, "revision", saved.revision());
     }
 
     @Tool(name = "generateStoryboard", description = """
-            仅在用户明确要求执行时，读取画布上指定生成节点的最新设置与参考，按本轮审批规则生成。
+            仅在用户明确要求执行时，读取画布上指定媒体节点的最新设置与参考，按本轮审批规则生成。
             等待输入的镜头会返回原因，不自动补交。不得用于只编排、只改提示词或改分镜脚本。
             """)
     public List<Map<String, Object>> generateStoryboard(
-            @ToolParam(name = "nodeIds", description = "已编排的图片、视频生成节点 ID，禁止传入剪辑器 ID") List<String> nodeIds)
+            @ToolParam(name = "nodeIds", description = "已编排的普通媒体节点 ID") List<String> nodeIds)
             throws IOException {
         if (nodeIds == null || nodeIds.isEmpty() || nodeIds.stream().anyMatch(id -> id == null || id.isBlank())
-                || new HashSet<>(nodeIds).size() != nodeIds.size()) throw new IllegalArgumentException("请选择不同的生成节点");
+                || new HashSet<>(nodeIds).size() != nodeIds.size()) throw new IllegalArgumentException("请选择不同的媒体节点");
         var file = read(nodeIds);
         var doc = CanvasMedia.requireDocument(mapper.readTree(file.text()));
         var nodes = CanvasMentions.validate(doc);
@@ -67,11 +65,20 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
         var results = new ArrayList<Map<String, Object>>();
         var ready = new ArrayList<Shot>();
         for (String id : nodeIds) {
-            if (!nodes.containsKey(id) || !List.of("imageGenerationNode", "videoGenerationNode")
-                    .contains(nodes.get(id).path("type").asText())) throw new IllegalArgumentException("请选择本画布生成节点");
+            if (!nodes.containsKey(id) || !List.of("imageNode", "videoNode", "audioNode")
+                    .contains(nodes.get(id).path("type").asText())) throw new IllegalArgumentException("请选择本画布媒体节点");
             var waiting = CanvasConnections.waiting(doc, nodes, id);
             if (!waiting.isEmpty()) results.add(Map.of("nodeId", id, "status", "等待输入", "reasons", waiting));
-            else ready.add(board.prepare(id, context.projectId(), mapper));
+            else {
+                var shot = board.prepare(id, context.projectId(), mapper);
+                try {
+                    authorizationGate.preview(shot, file.fileId(), file.revision(), tasks);
+                    ready.add(shot);
+                } catch (com.toonflow.server.common.BusinessException failure) {
+                    if (!(failure.getData() instanceof Map<?, ?> data) || !"WAITING_FOR_INPUT".equals(data.get("code"))) throw failure;
+                    results.add(Map.of("nodeId", id, "status", "等待输入", "reasons", List.of(failure.getMessage())));
+                }
+            }
         }
         if (ready.isEmpty()) return results;
         var submitted = authorizationGate.generatePrepared(ready, tasks, file.fileId(), file.revision());

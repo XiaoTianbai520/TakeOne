@@ -12,13 +12,8 @@ import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.ConversationPolicy;
-import com.toonflow.server.agent.tools.SubjectAssembly;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
-import com.toonflow.server.service.asset.GenerationReferences;
-import com.toonflow.server.service.composition.CompositionRepository;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
-import com.toonflow.server.storage.ObjectStorage;
-import com.toonflow.server.storage.StorageObjectKeys;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
 import io.agentscope.core.message.TextBlock;
@@ -51,6 +46,9 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     private long project;
     private long owner;
     private HttpServer provider;
+    private volatile java.util.concurrent.CountDownLatch together;
+    private volatile boolean extraImage;
+    private volatile Runnable duringGeneration;
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<String> images = new ArrayList<>();
 
@@ -72,13 +70,26 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
             images.add(Base64.getEncoder().encodeToString(bytes.toByteArray()));
         }
         provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        com.toonflow.server.composition.MediaTestTools.install(bean(com.toonflow.server.service.ffmpeg.FfmpegCatalog.class));
+        provider.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
         provider.createContext("/", exchange -> {
             try (exchange) {
                 requests.add(mapper.readTree(exchange.getRequestBody()));
+                if (duringGeneration != null) duringGeneration.run();
+                var latch = together;
+                if (latch != null) {
+                    latch.countDown();
+                    try {
+                        if (!latch.await(6, java.util.concurrent.TimeUnit.SECONDS)) {
+                            exchange.sendResponseHeaders(409, -1);
+                            return;
+                        }
+                    } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                }
                 byte[] bytes = mapper.writeValueAsBytes(exchange.getRequestURI().getPath().equals("/clip")
                         ? Map.of("video", Base64.getEncoder().encodeToString(
                                 Files.readAllBytes(Path.of("../../tests/e2e/react/fixtures/blue.mp4"))))
-                        : Map.of("images", exchange.getRequestURI().getPath().equals("/frame") ? images.subList(0, 1) : images));
+                        : Map.of("images", images.subList(0, extraImage ? 2 : 1)));
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);
@@ -140,7 +151,12 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                 var saved = files.readSnapshot(project, path, null, owner);
                 Object result = switch (event.name()) {
                     case "prepareComposition" -> Map.of("fileId", saved.fileId(), "revision", saved.revision());
-                    case "subjectCommitted", "generationBatchSettled" -> saved.revision();
+                    case "canvasCommitted" -> {
+                        assertThat(event.args()).containsEntry("committed", saved.revision())
+                                .containsEntry("expected", Long.toString(Long.parseLong(saved.revision()) - 1));
+                        yield saved.revision();
+                    }
+                    case "generationBatchSettled" -> saved.revision();
                     case "checkGeneration" -> {
                         assertThat(event.args()).containsEntry("fileId", saved.fileId()).containsEntry("revision", saved.revision());
                         var doc = mapper.readTree(saved.text());
@@ -191,110 +207,10 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         return mapper.readTree(snapshot.dataText("text"));
     }
 
-    @Test
-    void savesPendingInputsInOrderButRejectsInvalidPortsAndSelfLinksEvenWithoutMentions() throws Exception {
-        String canvas = """
-                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-                {"id":"still","type":"imageGenerationNode","position":{"x":0,"y":0}},
-                {"id":"shot","type":"videoGenerationNode","position":{"x":300,"y":0}},
-                {"id":"voice","type":"audioGenerationNode","position":{"x":300,"y":300}},
-                {"id":"cut","type":"videoEditorNode","position":{"x":600,"y":0}}],
-                "edges":[{"id":"e1","source":"still","target":"shot","sourceHandle":"image","targetHandle":"in"},
-                {"id":"e2","source":"shot","target":"cut","sourceHandle":"video","targetHandle":"in"},
-                {"id":"e3","source":"voice","target":"cut","sourceHandle":"audio","targetHandle":"in"}]}
-                """;
-        JsonNode doc = mapper.readTree(canvas);
-        assertThat(save("ports.json", doc).status()).isEqualTo(200);
-        for (String invalid : List.of(canvas.replace("\"target\":\"shot\"", "\"target\":\"still\""),
-                canvas.replace("\"target\":\"shot\"", "\"target\":\"cut\""),
-                canvas.replace("\"sourceHandle\":\"video\"", "\"sourceHandle\":\"audio\""),
-                canvas.replace("\"targetHandle\":\"in\"", "\"targetHandle\":\"out\""),
-                canvas.replace("\"source\":\"voice\"", "\"source\":\"cut\""))) {
-            assertThat(save("ports.json", mapper.readTree(invalid)).status()).isEqualTo(400);
-        }
-        assertThat(read("ports.json")).isEqualTo(doc);
-    }
-
-    private Map<String, Object> shot(String number) {
-        return Map.of("shotNumber", number,
-                "image", Map.of("providerId", "studio", "modelId", "photo", "prompt", "  海面 " + number + "\n", "n", 4, "size", "2K"),
-                "video", Map.of("providerId", "studio", "modelId", "clip", "prompt", "推镜 " + number, "duration", 5, "resolution", "720p"));
-    }
-
-    @Test
-    void arrangesThreeShotsOnOneEditorWithoutApprovingGeneratingOrExporting() throws Exception {
-        String path = "episode.json";
-        var original = mapper.readTree("""
-                {"toonflowCanvas":true,"viewport":{"x":1,"y":2,"zoom":1},"nodes":[
-                {"id":"book","type":"textNode","position":{"x":0,"y":0},"data":{"label":"分镜脚本"}},
-                {"id":"cut","type":"videoEditorNode","position":{"x":1200,"y":0}}],"edges":[]}
-                """);
-        assertThat(save(path, original).status()).isEqualTo(200);
-        int before = requests.size();
-        var reply = call(path, "arrangeStoryboard", Map.of("editorId", "cut",
-                "shots", List.of(shot("01"), shot("02"), shot("03"))));
-        assertThat(reply).contains("\"editorId\":\"cut\"", "等待输入");
-        var doc = read(path);
-        assertThat(doc.path("nodes")).hasSize(8);
-        assertThat(doc.path("edges")).hasSize(6);
-        assertThat(doc.at("/nodes/0")).isEqualTo(original.at("/nodes/0"));
-        var cuts = doc.path("edges").valueStream().filter(edge -> "cut".equals(edge.path("target").asText())).toList();
-        assertThat(cuts).hasSize(3);
-        for (int i = 0; i < 3; i++) {
-            String number = "0" + (i + 1);
-            JsonNode video = node(doc, cuts.get(i).path("source").textValue());
-            assertThat(video.path("type").asText()).isEqualTo("videoGenerationNode");
-            assertThat(video.at("/data/shotNumber").asText()).isEqualTo(number);
-            assertThat(video.at("/data/model").asText()).isEqualTo("[\"studio\",\"clip\"]");
-            assertThat(video.at("/data/duration").asInt()).isEqualTo(5);
-            assertThat(video.at("/data/prompt").asText()).isEqualTo("推镜 " + number);
-            var image = node(doc, video.at("/data/fileInputs/0/sourceId").textValue());
-            assertThat(image.path("type").asText()).isEqualTo("imageGenerationNode");
-            assertThat(image.at("/data/shotNumber").asText()).isEqualTo(number);
-            assertThat(image.at("/data/model").asText()).isEqualTo("[\"studio\",\"photo\"]");
-            assertThat(image.at("/data/prompt").asText()).isEqualTo("  海面 " + number + "\n");
-            assertThat(image.at("/data/n").asInt()).isEqualTo(4);
-            assertThat(doc.path("edges").valueStream()).anyMatch(edge -> edge.get("source").equals(image.get("id"))
-                    && edge.get("target").equals(video.get("id")) && "image".equals(edge.path("sourceHandle").asText()));
-        }
-        assertThat(read(path).toString()).doesNotContain("\"generation\"", "\"outputs\"");
-        assertThat(requests).hasSize(before);
-    }
-
     private void empty(String path) throws Exception {
         assertThat(save(path, mapper.readTree("""
                 {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[],"edges":[]}
                 """)).status()).isEqualTo(200);
-    }
-
-    @Test
-    void updatesJustTheSpecifiedShotAndKeepsItsRealBindingsAndOtherNodes() throws Exception {
-        String path = "rewrite.json";
-        empty(path);
-        var result = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01"), shot("02")))));
-        String editor = result.path("editorId").asText();
-        String first = result.at("/shots/0/imageNodeId").asText();
-        String target = result.at("/shots/1/videoNodeId").asText();
-        var original = read(path);
-        var patch = Map.of("shotNumber", "02", "video", Map.of("prompt", "  @镜头 01 图片 入画\n",
-                "mentions", List.of(Map.of("sourceId", first, "start", 2, "end", 11))));
-        var reply = call(path, "arrangeStoryboard", Map.of("editorId", editor, "shots", List.of(patch)));
-        assertThat(reply).contains(target);
-        var saved = read(path);
-        var modified = node(saved, target).get("data");
-        assertThat(modified.path("prompt").textValue()).isEqualTo("  @镜头 01 图片 入画\n");
-        assertThat(modified.path("model")).isEqualTo(node(original, target).at("/data/model"));
-        assertThat(modified.path("fileInputs")).isEqualTo(node(original, target).at("/data/fileInputs"));
-        assertThat(modified.at("/mentions/0/sourceId").asText()).isEqualTo(first);
-        assertThat(saved.path("nodes")).hasSize(5);
-        for (JsonNode node : original.path("nodes")) {
-            String id = node.get("id").asText();
-            if (!id.equals(target)) assertThat(node(saved, id)).isEqualTo(node);
-        }
-        assertThat(saved.path("edges")).hasSize(5);
-        assertThat(saved.path("edges").valueStream()).anyMatch(edge -> target.equals(edge.path("target").textValue())
-                && first.equals(edge.path("source").textValue()));
-        assertThat(saved.path("edges").valueStream()).containsAll(original.path("edges"));
     }
 
     @Test
@@ -321,178 +237,6 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void missingImagesBlockOnlyDependentVideoBeforeAnyApprovalOrSubmission() throws Exception {
-        String path = "waiting.json";
-        empty(path);
-        var arranged = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01")))));
-        int before = requests.size();
-        var snapshot = read(path);
-        var videoId = arranged.at("/shots/0/videoNodeId").asText();
-        var attempt = call(path, "generateStoryboard", Map.of("nodeIds", List.of(videoId)));
-        assertThat(attempt).contains("等待输入", "镜头 01 图片");
-        var direct = creator.request("POST", "/api/ai/media/tasks", Map.of("providerId", "studio", "modelId", "clip",
-                "mediaType", "video", "duration", 5, "resolution", "720p", "projectId", project,
-                "canvasInput", Map.of("path", path, "fileId", bean(WorkspaceFileService.class).stat(project, path, owner).id(),
-                        "revision", arranged.get("revision"), "nodeId", videoId)));
-        assertThat(direct.status()).isEqualTo(400);
-        assertThat(direct.raw()).contains("等待输入", "镜头 01 图片");
-        assertThat(read(path)).isEqualTo(snapshot);
-        assertThat(requests).hasSize(before);
-    }
-
-    @Test
-    void authorizesOnlyReadyExistingShotsAndMakesTheirFourCandidatesRecoverable() throws Exception {
-        String path = "approved.json";
-        empty(path);
-        var arranged = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01")))));
-        var imageId = arranged.at("/shots/0/imageNodeId").textValue();
-        var videoId = arranged.at("/shots/0/videoNodeId").textValue();
-        var approvals = new ArrayList<JsonNode>();
-        int before = requests.size();
-        var reply = call(path, "generateStoryboard", Map.of("nodeIds", List.of(videoId, imageId)), approvals);
-        assertThat(reply).contains("等待输入", "completed", imageId, videoId);
-        assertThat(approvals).hasSize(1);
-        assertThat(approvals.getFirst()).hasSize(1);
-        var card = approvals.getFirst().get(0);
-        assertThat(card.path("nodeId").textValue()).isEqualTo(imageId);
-        assertThat(card.path("prompt").textValue()).isEqualTo("  海面 01\n");
-        assertThat(card.path("count").intValue()).isEqualTo(4);
-        assertThat(card.at("/parameters/size").textValue()).isEqualTo("2K");
-        assertThat(requests).hasSize(before + 1);
-        assertThat(requests.getLast().path("prompt").textValue()).isEqualTo("  海面 01\n");
-        var doc = read(path);
-        assertThat(doc.path("nodes")).hasSize(3);
-        assertThat(node(doc, videoId).path("data").has("generation")).isFalse();
-        var key = node(doc, imageId).at("/data/generation/key").textValue();
-        var result = creator.request("GET", "/api/ai/media/tasks/by-key?projectId=" + project + "&idempotencyKey=" + key, null);
-        assertThat(result.data().path("resultAssets")).hasSize(4);
-    }
-
-    private JsonNode completed(String path, String nodeId) throws Exception {
-        var reply = call(path, "generateStoryboard", Map.of("nodeIds", List.of(nodeId)), new ArrayList<>());
-        assertThat(reply).contains("completed");
-        var key = node(read(path), nodeId).at("/data/generation/key").textValue();
-        return creator.request("GET", "/api/ai/media/tasks/by-key?projectId=" + project + "&idempotencyKey=" + key, null).data();
-    }
-
-    private JsonNode withCandidates(String path) throws Exception {
-        empty(path);
-        var board = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01")))));
-        String image = board.at("/shots/0/imageNodeId").textValue();
-        var task = completed(path, image);
-        var doc = read(path);
-        setCandidates((ObjectNode) node(doc, image).get("data"), task);
-        return doc;
-    }
-
-    private void setCandidates(ObjectNode data, JsonNode task) {
-        data.remove("generation");
-        var values = data.putArray("candidates");
-        for (var url : task.get("resultFiles")) {
-            var asset = task.get("resultAssets").valueStream()
-                    .filter(item -> url.asText().contains("-" + item.get("assetId").asText() + ".")).findFirst().orElseThrow();
-            var candidate = values.addObject().put("url", url.asText()).put("assetId", asset.get("assetId").asText())
-                    .put("mimeType", asset.get("mimeType").asText());
-            if (asset.has("durationMs")) candidate.set("durationMs", asset.get("durationMs"));
-        }
-    }
-
-    @Test
-    void onlyTheAutomaticEditAfterVideoCompletionCanContinueTheApprovedBatch() throws Exception {
-        for (String edit : List.of("none", "prompt", "volume")) {
-            String path = "batch-" + edit + ".json";
-            empty(path);
-            var board = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01"), shot("02")))));
-            var videos = new ArrayList<String>();
-            for (var shot : board.get("shots")) {
-                videos.add(shot.path("videoNodeId").asText());
-                String image = shot.path("imageNodeId").asText();
-                var task = completed(path, image);
-                var doc = read(path);
-                setCandidates((ObjectNode) node(doc, image).get("data"), task);
-                assertThat(save(path, doc).status()).isEqualTo(200);
-            }
-            var approvals = new ArrayList<JsonNode>();
-            int before = requests.size();
-            String answer = call(path, "generateStoryboard", Map.of("nodeIds", videos), approvals, "required", "生成两镜视频",
-                    event -> {
-                        if (!event.equals("generationBatchSettled")) return;
-                        var doc = read(path);
-                        for (String video : videos) {
-                            var data = (ObjectNode) node(doc, video).get("data");
-                            if (!data.has("generation")) continue;
-                            var task = creator.request("GET", "/api/ai/media/tasks/by-key?projectId=" + project
-                                    + "&idempotencyKey=" + data.at("/generation/key").asText(), null).data();
-                            assertThat(task.path("status").asText()).isEqualTo("completed");
-                            setCandidates(data, task);
-                            data.put("selectedCandidateIndex", 0).putObject("outputs").putObject("video")
-                                    .put("dataType", "VIDEO").set("value", data.at("/candidates/0"));
-                        }
-                        var saved = save(path, doc);
-                        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-                        if (!edit.equals("none")) {
-                            var changed = read(path);
-                            if (edit.equals("prompt")) ((ObjectNode) node(changed, videos.getLast()).get("data")).put("prompt", "人工修改");
-                            else ((ObjectNode) data(changed, "videoEditorNode").at("/videoClips/0")).put("volume", 37);
-                            assertThat(save(path, changed).status()).isEqualTo(200);
-                        }
-                    });
-            assertThat(approvals).hasSize(1);
-            assertThat(approvals.getFirst()).hasSize(2);
-            int expected = edit.equals("none") ? 2 : 1;
-            assertThat(requests.size() - before).as(answer).isEqualTo(expected);
-            var reopened = read(path);
-            var clips = data(reopened, "videoEditorNode").get("videoClips");
-            assertThat(clips.valueStream().map(clip -> clip.path("sourceNodeId").asText()).toList())
-                    .isEqualTo(videos.subList(0, expected));
-            if (edit.equals("prompt")) assertThat(node(reopened, videos.getLast()).at("/data/prompt").asText()).isEqualTo("人工修改");
-            if (edit.equals("volume")) assertThat(clips.at("/0/volume").asInt()).isEqualTo(37);
-        }
-    }
-
-    private ObjectNode data(JsonNode doc, String type) {
-        return (ObjectNode) doc.get("nodes").valueStream().filter(n -> n.path("type").asText().equals(type))
-                .findFirst().orElseThrow().get("data");
-    }
-
-    private TestHttp.Response preview(String path, String revision, String video) throws Exception {
-        return creator.request("POST", "/api/ai/media/preview", Map.of("projectId", project, "providerId", "studio",
-                "modelId", "clip", "mediaType", "video", "duration", 5, "resolution", "720p",
-                "canvasInput", Map.of("path", path, "fileId", bean(WorkspaceFileService.class).stat(project, path, owner).id(),
-                        "revision", revision, "nodeId", video)));
-    }
-
-    @Test
-    void usesFirstThenSelectedCandidateButPreservesTheSubmittedReferenceInHistory() throws Exception {
-        String path = "choice.json";
-        var doc = withCandidates(path);
-        var image = data(doc, "imageGenerationNode");
-        String video = doc.at("/edges/0/target").textValue();
-        String first = save(path, doc).dataText("revision");
-        var initial = preview(path, first, video);
-        assertThat(initial.status()).as(initial.raw()).isEqualTo(200);
-        assertThat(initial.data().at("/fields/images/0/path")).isEqualTo(image.at("/candidates/0/url"));
-        var selected = image.putObject("outputs").putObject("image").put("dataType", "IMAGE");
-        selected.set("value", image.at("/candidates/2"));
-        var next = save(path, doc);
-        assertThat(preview(path, first, video).status()).isEqualTo(409);
-        assertThat(preview(path, next.dataText("revision"), video).data().at("/fields/images/0/path"))
-                .isEqualTo(image.at("/candidates/2/url"));
-        var task = completed(path, video);
-        assertThat(requests.getLast().at("/content/1/image_url/url").textValue()).isEqualTo("data:image/png;base64," + images.get(2));
-        int count = requests.size();
-        selected.set("value", image.at("/candidates/3"));
-        assertThat(save(path, doc).status()).isEqualTo(200);
-        String asset = task.at("/resultAssets/0/assetId").textValue();
-        var history = creator.request("GET", "/api/asset-library/generation-history/" + asset, null).data();
-        assertThat(history.path("originalPrompt").asText()).isEqualTo("推镜 01");
-        try (var input = bean(GenerationReferences.class).preview(owner, asset, history.path("version").asLong(), 0, 0, null).stream()) {
-            assertThat(input.readAllBytes()).isEqualTo(Base64.getDecoder().decode(images.get(2)));
-        }
-        assertThat(requests).hasSize(count);
-    }
-
-    @Test
     void onlyTheRequestedShotNumberCanRunAutonomously() throws Exception {
         String path = "limited.json";
         empty(path);
@@ -511,201 +255,168 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(requests).hasSize(before + 1);
     }
 
-    @Test
-    void deletedHistoryCannotBeBoundAnewButTheOriginalBoardKeepsAllCandidates() throws Exception {
-        String path = "kept.json";
-        var doc = withCandidates(path);
-        var image = data(doc, "imageGenerationNode");
-        var candidate = image.at("/candidates/2");
-        assertThat(save(path, doc).status()).isEqualTo(200);
-        String asset = "/api/asset-library/assets/" + candidate.get("assetId").asText();
-        var confirmation = creator.request("POST", asset + "/delete-confirmation", null).data();
-        var deleted = creator.request("DELETE", asset + "?expectedVersion=" + confirmation.get("expectedVersion").asLong()
-                + "&confirm=true&confirmationToken=" + confirmation.get("token").asText(), null);
-        assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
-        ((ObjectNode) doc.at("/nodes/0/position")).put("x", 987);
-        var saved = save(path, doc);
-        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-        var video = doc.at("/edges/0/target").asText();
-        assertThat(preview(path, saved.dataText("revision"), video).status()).isEqualTo(200);
-        empty("forged.json");
-        assertThat(save("forged.json", doc).status()).isEqualTo(400);
-        var changed = doc.deepCopy();
-        var forged = ((com.fasterxml.jackson.databind.node.ArrayNode) changed.get("nodes")).addObject()
-                .put("id", "new-shot").put("type", "imageGenerationNode");
-        forged.putObject("position").put("x", 50).put("y", 400);
-        forged.putObject("data").put("label", "伪造镜头").putArray("candidates").add(candidate);
-        assertThat(save(path, changed).status()).isEqualTo(400);
-        image.putObject("outputs").putObject("image").put("dataType", "IMAGE").set("value", candidate);
-        assertThat(save(path, doc).status()).isEqualTo(200);
-        assertThat(CanvasFiles.remove(creator, project, candidate.get("url").asText()).status()).isEqualTo(200);
-        completed(path, video);
-        assertThat(requests.getLast().at("/content/1/image_url/url").asText()).isEqualTo("data:image/png;base64," + images.get(2));
+    private Map<String, Object> shot(String number) {
+        return Map.of("shotNumber", number,
+                "image", Map.of("providerId", "studio", "modelId", "photo", "prompt", "海面 " + number,
+                        "parameters", Map.of("size", "2K")),
+                "video", Map.of("providerId", "studio", "modelId", "clip", "prompt", "慢推",
+                        "parameters", Map.of("duration", 5, "resolution", "720p")));
     }
 
     @Test
-    void refusesForgedOrReplacedSourcesBeforeApprovingOrSendingMedia() throws Exception {
-        String path = "source.json";
-        var doc = withCandidates(path);
-        var image = data(doc, "imageGenerationNode");
-        var original = image.at("/candidates/0");
-        image.putObject("outputs").putObject("image").put("dataType", "IMAGE").set("value", original);
-        var saved = save(path, doc);
-        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-        String video = doc.at("/edges/0/target").textValue();
+    void arrangeOnlyWritesOrdinaryNodesAndUpdatesOnlyAnExplicitId() throws Exception {
+        String path = "board.json";
+        empty(path);
         int before = requests.size();
-        for (String field : List.of("assetId", "url", "mimeType")) {
-            var forged = doc.deepCopy();
-            var data = data(forged, "imageGenerationNode");
-            var bad = (ObjectNode) data.at("/candidates/3");
-            bad.put(field, field.equals("mimeType") ? "video/mp4" : original.get(field).asText());
-            assertThat(save(path, forged).status()).as(field).isEqualTo(400);
+        var arranged = call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01"), shot("02"))),
+                null, "required", "只编排分镜");
+        assertThat(arranged).contains("imageNodeId", "videoNodeId").doesNotContain("editorId");
+        var board = mapper.readTree(arranged);
+        assertThat(board.at("/revision").asText()).isEqualTo("2");
+        String image = board.at("/shots/0/imageNodeId").asText();
+        String video = board.at("/shots/0/videoNodeId").asText();
+        var document = read(path);
+        assertThat(document.get("nodes")).hasSize(4);
+        assertThat(document.get("edges")).hasSize(2);
+        assertThat(node(document, image).path("type").asText()).isEqualTo("imageNode");
+        assertThat(node(document, video).at("/data/mentions/0/sourceId").asText()).isEqualTo(image);
+        assertThat(node(document, image).at("/data/parameters/size").asText()).isEqualTo("2K");
+        var adjusted = Map.of("shotNumber", "01", "imageNodeId", image,
+                "image", Map.of("providerId", "studio", "modelId", "photo", "prompt", "改为黄昏"));
+        var changed = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(adjusted))));
+        assertThat(changed.at("/shots/0/imageNodeId").asText()).isEqualTo(image);
+        var current = read(path);
+        assertThat(current.get("nodes")).hasSize(4);
+        assertThat(node(current, image).at("/data/prompt").asText()).isEqualTo("改为黄昏");
+        assertThat(node(current, video)).isEqualTo(node(document, video));
+        for (var invalid : List.of(Map.of("editorId", video, "shots", List.of(shot("04"))),
+                Map.of("shots", List.of(shot("04"), Map.of("shotNumber", "05", "image", Map.of("n", 2)))),
+                Map.of("shots", List.of(Map.of("shotNumber", "07", "imageNodeId", image, "image", shot("07").get("image")))))) {
+            call(path, "arrangeStoryboard", new java.util.HashMap<>(invalid));
+            assertThat(read(path)).isEqualTo(current);
         }
-        var wrongSelection = doc.deepCopy();
-        ((ObjectNode) data(wrongSelection, "imageGenerationNode").at("/outputs/image/value"))
-                .put("url", image.at("/candidates/2/url").textValue());
-        assertThat(save(path, wrongSelection).status()).isEqualTo(400);
-        assertThat(read(path)).isEqualTo(doc);
-        var verified = preview(path, saved.dataText("revision"), video);
-        assertThat(verified.status()).isEqualTo(200);
-        var replaced = creator.putBytes(CanvasFiles.writeUrl(creator, project, original.get("url").textValue()),
-                Base64.getDecoder().decode(images.get(2)));
-        assertThat(replaced.status()).as(replaced.raw()).isEqualTo(200);
-        assertThat(preview(path, saved.dataText("revision"), video).status()).isEqualTo(400);
-        var submission = (ObjectNode) verified.data().get("fields");
-        submission.put("providerId", "studio").put("modelId", "clip").put("mediaType", "video").put("projectId", project)
-                .put("duration", 5).put("resolution", "720p").putObject("canvasInput").put("path", path)
-                .put("nodeId", video).put("fileId", saved.dataText("id")).put("revision", saved.dataText("revision"));
-        assertThat(creator.request("POST", "/api/ai/media/tasks", submission).status()).isEqualTo(400);
         assertThat(requests).hasSize(before);
+        assertThat(creator.request("GET", "/api/ai/media/tasks?projectId=" + project, null).data()
+                .valueStream().noneMatch(task -> path.equals(task.at("/requestPayload/canvasInput/path").asText()))).isTrue();
     }
 
     @Test
-    void rejectsSameNameSameRevisionReplacementInThePreviewAndTheSubmission() throws Exception {
-        String path = "replaced.json";
+    void oneApprovalDispatchesIndependentImagesInParallelAndNeverEnqueuesTheirWaitingVideo() throws Exception {
+        String path = "parallel.json";
         empty(path);
-        var arranged = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01")))));
-        var file = bean(WorkspaceFileService.class).readSnapshot(project, path, null, owner);
-        var input = mapper.createObjectNode().put("mediaType", "image").put("projectId", project)
-                .put("providerId", "studio").put("modelId", "photo").put("size", "2K").put("n", 4);
-        input.putObject("canvasInput").put("path", path).put("fileId", file.fileId()).put("revision", file.revision())
-                .put("nodeId", arranged.at("/shots/0/imageNodeId").textValue());
-        var preview = creator.request("POST", "/api/ai/media/preview", input);
-        assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
-        bean(WorkspaceFileService.class).removeConditional(project, path, false, owner, file.revision(), file.fileId(), file.sha256());
-        empty(path);
-        assertThat(save(path, mapper.readTree(file.text())).dataText("revision")).isEqualTo(file.revision());
-        assertThat(creator.request("POST", "/api/ai/media/preview", input).status()).isEqualTo(409);
-        input.setAll((ObjectNode) preview.data().get("fields"));
-        assertThat(creator.request("POST", "/api/ai/media/tasks", input).status()).isEqualTo(409);
-        ((ObjectNode) input.get("canvasInput")).remove("fileId");
-        assertThat(creator.request("POST", "/api/ai/media/preview", input).status()).isEqualTo(400);
-        assertThat(creator.request("POST", "/api/ai/media/tasks", input).status()).isEqualTo(400);
-    }
-
-    private JsonNode place(String path, String asset) throws Exception {
-        String placements = "/api/asset-library/placements";
-        var plan = creator.request("POST", placements + "/prepare", Map.of("projectId", project, "path", path,
-                "create", true, "idempotencyKey", UUID.randomUUID().toString(), "sources", List.of(Map.of("id", asset, "version", 1))));
-        assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
-        var result = creator.request("POST", placements, Map.of("token", plan.dataText("token"), "confirm", true));
-        assertThat(result.status()).as(result.raw()).isEqualTo(200);
-        return read(path);
-    }
-
-    // 测试从已交付成片开始，使用与合成服务相同的登记入口，避免依赖本机编码器写文件的权限。
-    private String composedMovie() throws Exception {
-        return composedMovie("blue.mp4", "video/mp4", 1000L);
-    }
-
-    private String composedMovie(String fixture, String mime, long duration) throws Exception {
-        var id = UUID.randomUUID();
-        var bytes = Files.readAllBytes(Path.of("../../tests/e2e/react/fixtures/" + fixture));
-        var key = StorageObjectKeys.original("project", null, project, id, 1);
-        bean(ObjectStorage.class).putBytes(key, bytes, mime);
-        var now = OffsetDateTime.now();
-        bean(CompositionRepository.class).insertComposedAsset(new CompositionRepository.ComposedAssetRow(id.toString(),
-                "project", null, project, "composed", "video", "海面" + fixture.substring(fixture.lastIndexOf('.')), mime, bytes.length, key, null, null,
-                WorkspaceFileService.sha256(bytes), null, null, duration, null, "[]", false, "ready", 1L, owner,
-                now, now, UUID.randomUUID().toString(), "{\"source\":\"composition\"}", 0));
-        return id.toString();
-    }
-
-    @Test
-    void imageOnlyModelsUseAKeyframeOfTheVideoSubjectWithTheConversationsApproval() throws Exception {
-        for (String mode : List.of("required", "autonomous")) {
-            String path = "frame-" + mode + ".json";
-            var doc = (ObjectNode) place(path, composedMovie("blue-2.webm", "video/webm", 2000L));
-            var subject = SubjectAssembly.append(doc, new SubjectAssembly.Plan("昼海", "场景", "远景",
-                    List.of(), null, doc.at("/nodes/0/id").textValue(), false));
-            String source = subject.get("id").asText();
-            var shot = doc.withArray("nodes").addObject().put("id", "shot").put("type", "imageGenerationNode");
-            shot.putObject("position").put("x", 850).put("y", 60);
-            var settings = shot.putObject("data").put("label", "绘画").put("prompt", "@昼海上空")
-                    .put("n", 1).put("model", mapper.writeValueAsString(List.of("studio", "drawing")));
-            settings.putArray("fileInputs");
-            settings.putArray("mentions").addObject().put("sourceId", source).put("start", 0).put("end", 3);
-            doc.withArray("edges").addObject().put("id", "link").put("source", source)
-                    .put("sourceHandle", "subject").put("target", "shot").put("targetHandle", "in");
-            var saved = save(path, doc);
-            assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-            var approvals = new ArrayList<JsonNode>();
-            int before = requests.size();
-            var reply = call(path, "generateStoryboard", Map.of("nodeIds", List.of("shot")), approvals, mode);
-            assertThat(reply).contains("completed");
-            if ("required".equals(mode)) {
-                assertThat(approvals).hasSize(1);
-                assertThat(approvals.getFirst().at("/0/frames/0/sourceId").asText()).isEqualTo(source);
-            } else {
-                assertThat(approvals).isEmpty();
-            }
-            assertThat(requests).hasSize(before + 1);
-            assertThat(requests.getLast().toString()).contains("data:image/jpeg;base64,").doesNotContain("data:video/");
+        var plan = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01"), shot("02")))));
+        var images = plan.get("shots").findValuesAsText("imageNodeId");
+        String video = plan.at("/shots/0/videoNodeId").asText();
+        var cards = new ArrayList<JsonNode>();
+        int before = requests.size();
+        together = new java.util.concurrent.CountDownLatch(2);
+        String result;
+        try {
+            result = call(path, "generateStoryboard", Map.of("nodeIds", List.of(images.getFirst(), video, images.getLast())), cards);
+        } finally {
+            together = null;
         }
+        assertThat(result).contains("等待输入", "completed").doesNotContain("failed");
+        assertThat(cards).hasSize(1);
+        assertThat(cards.getFirst().findValuesAsText("nodeId")).isEqualTo(images);
+        assertThat(cards.getFirst().findValuesAsText("count")).containsExactly("1", "1");
+        var doc = read(path);
+        for (String id : images) {
+            assertThat(node(doc, id).at("/data/outputs/image/value/resultId").asText()).isNotBlank();
+            assertThat(node(doc, id).at("/data").has("generation")).isFalse();
+        }
+        assertThat(node(doc, video).at("/data").has("generation")).isFalse();
+        assertThat(requests).hasSize(before + 2);
+        var clip = call(path, "generateStoryboard", Map.of("nodeIds", List.of(video)), cards);
+        assertThat(clip).contains("completed");
+        assertThat(requests).hasSize(before + 3);
+        assertThat(requests.getLast().toString()).contains("data:image/png", "图1");
+        assertThat(node(read(path), video).at("/data/outputs/video/value/durationMs").asLong()).isPositive();
     }
 
     @Test
-    void composedCopiesKeepTheirOriginAndMovieWhenEditingANewPrompt() throws Exception {
-        String work = "work.json";
-        var doc = withCandidates(work);
-        assertThat(save(work, doc).status()).isEqualTo(200);
-        var task = completed(work, doc.at("/edges/0/target").textValue());
-        String clip = task.at("/resultAssets/0/assetId").textValue();
-        int count = requests.size();
-        String path = "again.json";
-        var copy = place(path, composedMovie());
-        var video = data(copy, "videoNode");
-        assertThat(video.path("origin").asText()).isEqualTo("composed");
-        assertThat(video.has("prompt")).isFalse();
-        var original = video.get("outputs").deepCopy();
-        video.put("prompt", "续作").put("model", "[\"studio\",\"clip\"]").put("duration", 5).put("resolution", "720p");
-        assertThat(save(path, copy).status()).isEqualTo(200);
-        var duplicate = CanvasFiles.duplicate(creator, project, path, "copy.json");
-        assertThat(duplicate.status()).as(duplicate.raw()).isEqualTo(200);
-        var duplicateDoc = read("copy.json");
-        assertThat(save("copy.json", duplicateDoc).status()).isEqualTo(200);
-        assertThat(data(duplicateDoc, "videoNode").path("outputs")).isEqualTo(original);
-        assertThat(data(duplicateDoc, "videoNode").path("origin").asText()).isEqualTo("composed");
+    void failedAndCancelledShotsKeepTheOldResultAndOnlyTheExplicitRetryReplacesIt() throws Exception {
+        String path = "retry.json";
         empty(path);
-        assertThat(save(path, copy).status()).isEqualTo(200);
-        assertThat(data(read(path), "videoNode")).isEqualTo(video);
-        var fake = place("ordinary.json", clip);
-        data(fake, "videoNode").put("origin", "composed");
-        assertThat(save("ordinary.json", fake).status()).isEqualTo(400);
-        assertThat(requests).hasSize(count);
+        var plan = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("03")))));
+        String image = plan.at("/shots/0/imageNodeId").asText();
+        var request = Map.<String, Object>of("nodeIds", List.of(image));
+        var cards = new ArrayList<JsonNode>();
+        int before = requests.size();
+        String run = "generateStoryboard";
+        assertThat(call(path, run, request, cards)).contains("completed");
+        var original = node(read(path), image).at("/data/outputs");
+        String fileId = bean(WorkspaceFileService.class).stat(project, path, owner).id();
+        String tasks = "/api/ai/media/tasks";
+        String shared = tasks + "/shared-result?projectId=" + project + "&path=" + path + "&fileId=" + fileId + "&nodeId=" + image;
+        String history = "/api/asset-library/generation-history?projectId=" + project;
+        int total = creator.request("GET", history, null).data().get("total").intValue();
+        try {
+            extraImage = true;
+            assertThat(call(path, run, request, cards)).contains("failed");
+        } finally {
+            extraImage = false;
+        }
+        assertThat(node(read(path), image).at("/data/outputs")).isEqualTo(original);
+        assertThat(creator.request("GET", shared, null).dataText("status")).isEqualTo("failed");
+        var error = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        try {
+            duringGeneration = () -> {
+                try {
+                    var pending = creator.request("GET", tasks + "?projectId=" + project + "&status=active", null);
+                    var task = pending.data().get(0);
+                    assertThat(creator.request("GET", shared, null).dataText("status")).isEqualTo("running");
+                    var cancelled = creator.request("POST", tasks + "/" + task.get("id").asText() + "/cancel", null);
+                    assertThat(cancelled.dataText("status")).as(cancelled.raw()).isEqualTo("cancelled");
+                } catch (Throwable failure) { error.set(failure); }
+            };
+            assertThat(call(path, run, request, cards)).contains("cancelled");
+        } finally {
+            duringGeneration = null;
+        }
+        assertThat(error.get()).isNull();
+        assertThat(creator.request("GET", shared, null).dataText("status")).isEqualTo("cancelled");
+        assertThat(node(read(path), image).at("/data/outputs")).isEqualTo(original);
+        assertThat(creator.request("GET", history, null).data().get("total").intValue()).isEqualTo(total);
+        assertThat(call(path, run, request, cards)).contains("completed");
+        assertThat(cards).hasSize(4);
+        assertThat(requests).hasSize(before + 4);
+        assertThat(node(read(path), image).at("/data/outputs")).isNotEqualTo(original);
+        assertThat(creator.request("GET", history, null).data().get("total").intValue()).isEqualTo(total + 1);
     }
 
     @Test
-    void unsupportedShotParametersDoNotPartiallyOverwriteAnExistingBoard() throws Exception {
-        String path = "limits.json";
+    void staleDeliveryCannotReviveADeletedTargetEvenIfTheMarkerAndNodeIdAreReused() throws Exception {
+        String path = "late.json";
         empty(path);
-        var result = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01")))));
-        var original = read(path);
-        call(path, "arrangeStoryboard", Map.of("editorId", result.get("editorId").asText(), "shots", List.of(
-                Map.of("shotNumber", "01", "image", Map.of("prompt", "修改")), Map.of("shotNumber", "02",
-                "image", shot("02").get("image"), "video", Map.of("providerId", "studio", "modelId", "clip",
-                "prompt", "慢推", "duration", 99, "resolution", "720p")))));
-        assertThat(read(path)).isEqualTo(original);
+        var plan = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("04")))));
+        String image = plan.at("/shots/0/imageNodeId").asText();
+        var error = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var cards = new ArrayList<JsonNode>();
+        String history = "/api/asset-library/generation-history?projectId=" + project;
+        int total = creator.request("GET", history, null).data().get("total").intValue();
+        try {
+            duringGeneration = () -> {
+                try {
+                    var armed = read(path);
+                    var blank = armed.deepCopy();
+                    ((ObjectNode) blank).withArray("nodes").removeAll();
+                    ((ObjectNode) blank).withArray("edges").removeAll();
+                    assertThat(save(path, blank).status()).isEqualTo(200);
+                    assertThat(save(path, armed).status()).isEqualTo(200);
+                } catch (Throwable failure) { error.set(failure); }
+            };
+            assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("completed");
+        } finally {
+            duringGeneration = null;
+        }
+        assertThat(error.get()).isNull();
+        assertThat(node(read(path), image).at("/data").has("outputs")).isFalse();
+        assertThat(creator.request("GET", history, null).data().get("total").intValue()).isEqualTo(total + 1);
+        String fileId = bean(WorkspaceFileService.class).stat(project, path, owner).id();
+        var shared = creator.request("GET", "/api/ai/media/tasks/shared-result?projectId=" + project
+                + "&path=" + path + "&fileId=" + fileId + "&nodeId=" + image, null);
+        assertThat(shared.status()).as(shared.raw()).isEqualTo(404);
     }
 
     private JsonNode node(JsonNode doc, String id) {

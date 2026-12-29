@@ -200,7 +200,7 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
     }
 
     @Test
-    void multiOutputComfyUiTaskCapturesEveryOutputAndRetryDoesNotDuplicate() throws Exception {
+    void multiOutputComfyUiTaskFailsWithoutPublishingOrResubmitting() throws Exception {
         outputCount = 2;
         try {
             Project project = newProject("comfy-capture-multi");
@@ -212,37 +212,11 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
             assertThat(first.status()).as(first.raw()).isEqualTo(200);
             String taskId = first.dataText("id");
             JsonNode terminal = awaitTerminal(taskId);
-            assertThat(terminal.path("status").asText()).as(terminal.toString()).isEqualTo("completed");
+            assertThat(terminal.path("status").asText()).as(terminal.toString()).isEqualTo("failed");
             assertThat(promptSubmits.get() - submitsBefore).isEqualTo(1);
 
-            JsonNode resultFiles = terminal.path("resultFiles");
-            assertThat(resultFiles.size()).as(resultFiles.toString()).isEqualTo(2);
-            String firstPath = resultFiles.get(0).asText();
-            String secondPath = resultFiles.get(1).asText();
-            assertThat(firstPath).startsWith("assets/comfyMulti/image-").endsWith(".png");
-            assertThat(secondPath).startsWith("assets/comfyMulti/image-").endsWith(".png");
-            assertThat(firstPath).isNotEqualTo(secondPath);
-
-            JsonNode artifacts = listAssets(project.id(), "artifacts");
-            List<JsonNode> forTask = itemsForTask(artifacts, taskId);
-            assertThat(forTask).as(artifacts.toString()).hasSize(2);
-            List<String> assetIds = forTask.stream().map(n -> n.path("id").asText()).toList();
-            assertThat(assetIds).doesNotHaveDuplicates().doesNotContainNull();
-            assertThat(forTask).allSatisfy(n -> {
-                assertThat(n.path("origin").asText()).isEqualTo("generated");
-                assertThat(n.path("mediaType").asText()).isEqualTo("image");
-                assertThat(n.has("curated")).isFalse();
-                assertThat(n.path("generationMeta").path("workflow").path("versionId").asText())
-                        .isEqualTo(workflowVersionId);
-            });
-
-            WorkspaceFileService files = bean(WorkspaceFileService.class);
-            for (String path : List.of(firstPath, secondPath)) {
-                WorkspaceFileService.OpenedFile opened = files.open(project.id(), path, creatorId);
-                try (var stream = opened.stream()) {
-                    assertThat(stream.readAllBytes()).isEqualTo(PNG_1X1);
-                }
-            }
+            assertThat(terminal.path("resultFiles").isEmpty()).isTrue();
+            assertThat(itemsForTask(listAssets(project.id(), "artifacts"), taskId)).isEmpty();
 
             // 同幂等键再次提交：返回同一任务，不新增提交、不重复收录
             int submitsBeforeRetry = promptSubmits.get();
@@ -250,9 +224,9 @@ class GeneratedAssetCaptureComfyUiIntegrationTest extends AbstractServerIntegrat
             assertThat(retry.status()).as(retry.raw()).isEqualTo(200);
             assertThat(retry.dataText("id")).isEqualTo(taskId);
             JsonNode retryTerminal = awaitTerminal(taskId);
-            assertThat(retryTerminal.path("status").asText()).isEqualTo("completed");
+            assertThat(retryTerminal.path("status").asText()).isEqualTo("failed");
             assertThat(promptSubmits.get()).isEqualTo(submitsBeforeRetry);
-            assertThat(itemsForTask(listAssets(project.id(), "artifacts"), taskId)).hasSize(2);
+            assertThat(itemsForTask(listAssets(project.id(), "artifacts"), taskId)).isEmpty();
 
             awaitTempCleanup(tempBefore);
         } finally {

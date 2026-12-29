@@ -50,6 +50,29 @@ public class CanvasTextService {
         throw TextSource.conflict();
     }
 
+    /** 未挂接正文时只读校验空槽。已有正文必须给出完整绑定，不能以“起稿”绕过版本检查。 */
+    public WritingInput writingInput(TextSource.Suggest request, long user) throws IOException {
+        if (!(request.source() instanceof Node ref) || ref.canvas().revision() == null) throw TextSource.invalid();
+        var canvas = ref.canvas();
+        var document = files.canvasDocument(files.lockCanvas(canvas, user));
+        var node = CanvasMentions.validate(document).get(ref.nodeId());
+        if (node == null || !"textNode".equals(node.path("type").textValue())) throw TextSource.conflict();
+        String prompt = request.prompt();
+        if (!node.at("/data/mentions").isEmpty()) {
+            if (!prompt.equals(node.at("/data/prompt").textValue())) throw TextSource.conflict();
+            prompt = CanvasInput.expand(files, user, canvas.projectId(), canvas.fileId(), canvas.revision(),
+                    document, ref.nodeId(), "text").prompt();
+        }
+        if (ref.fileId() != null || ref.revision() != null || ref.range() != null) {
+            ref.requireVersion();
+            return new WritingInput(ref, prompt, read(ref, user).text());
+        }
+        if (node.path("data").has("textPath")) throw TextSource.conflict();
+        return new WritingInput(ref, prompt, "");
+    }
+
+    public record WritingInput(Node source, String prompt, String text) {}
+
     public Node save(Save request, long user) throws IOException {
         return save(request, user, () -> {});
     }

@@ -5,19 +5,34 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.StringJoiner;
 
-/** 在指定画布版本上展开全部绑定。sources 保留完整副本供快照使用，各媒体列表只含实际提交项。 */
+/** 预览和提交均只从授权画布展开。保留全部提及，按首次出现顺序对直接参考去重。 */
 public record CanvasInput(String fileId, long revision, JsonNode data, List<JsonNode> sources, String prompt,
-                          List<Reference> images, List<Reference> videos, List<Reference> audios) {
-    public static final String VOICE = "专属音色";
+                          List<Reference> images, List<Reference> videos, List<Reference> audios,
+                          Map<String, TextSnapshotView> texts) {
     public record Reference(String sourceId, String name, String role, File file) {}
-    public record File(String url, String mimeType) {}
+    public record File(String resultId, long version, String url, String mimeType, Long durationMs) {
+        public File(String url, String mimeType) { this(null, 0, url, mimeType, null); }
+    }
+
+    public static void validateRequest(JsonNode request) {
+        for (String key : List.of("n", "batch", "batchSize", "batch_size", "candidates", "selectedCandidateIndex",
+                "subjects", "subjectReferences", "speakers", "confirmedFrames", "editorId", "draft", "fileInputs")) {
+            if (request.has(key)) throw CanvasFormat.unsupported(key);
+            if (request.path("other").has(key)) throw CanvasFormat.unsupported("other." + key);
+        }
+        if (!request.has("canvasInput")) return;
+        for (var key : request.properties().stream().map(Map.Entry::getKey).toList()) {
+            if (!CanvasFormat.PARAMETERS.contains(key) && !Set.of("projectId", "providerId", "modelId", "mediaType",
+                    "canvasInput", "idempotencyKey", "revision", "prompt", "mode", "images", "videos", "audios",
+                    "firstFrame", "lastFrame").contains(key)) throw CanvasFormat.unsupported(key);
+        }
+        CanvasFormat.fields(request.path("canvasInput"), "canvasInput", Set.of("fileId", "path", "nodeId", "revision"));
+    }
 
     public static CanvasInput resolve(WorkspaceFileService files, ObjectMapper mapper, long userId, long projectId,
                                       String type, JsonNode request) {
@@ -26,167 +41,92 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
         String revision = ref.path("revision").textValue();
         String id = ref.path("nodeId").textValue();
         String fileId = ref.path("fileId").textValue();
-        if (!Set.of("image", "video", "audio").contains(type) || path == null || !path.endsWith(".json") || revision == null
-                || id == null || id.isBlank() || ref.size() != 4 || fileId == null || fileId.isBlank()) throw invalid();
-        try {
-            var snapshot = files.readSnapshot(projectId, path, null, userId, fileId, revision);
-            JsonNode document = mapper.readTree(snapshot.text());
-            if (document == null || !document.path("toonflowCanvas").isBoolean()
-                    || !document.path("toonflowCanvas").booleanValue()) throw invalid();
-            var nodes = CanvasMentions.validate(document);
-            var target = nodes.get(id);
-            if (target == null || !(type + "GenerationNode").equals(target.path("type").textValue())) throw invalid();
-            var missing = CanvasConnections.waiting(document, nodes, id);
-            if (!missing.isEmpty()) {
-                throw new BusinessException(400, String.join("。", missing), Map.of("code", "WAITING_FOR_INPUT", "nodeId", id));
-            }
-            var data = target.path("data");
-            if (!mapper.createArrayNode().add(request.path("providerId")).add(request.path("modelId"))
-                    .equals(mapper.readTree(data.path("model").asText("")))) throw invalid();
-            if (!data.has("mentions")) {
-                for (var edge : document.path("edges")) if (id.equals(edge.path("target").textValue())) throw invalid();
-            }
-            for (String key : List.of("n", "size", "ratio", "resolution", "duration", "generateAudio", "voice", "sampleRate",
-                    "language", "format", "speed", "volume", "pitch", "negativePrompt", "seed", "steps")) {
-                var value = data.get(key);
-                if (value == null || value.equals(request.get(key))) continue;
-                if (!value.isNumber() || !request.path(key).isNumber()
-                        || value.decimalValue().compareTo(request.get(key).decimalValue()) != 0) throw invalid();
-            }
-            if (request.has("speakers") || request.has("referenceAudioTranscript")) throw invalid();
-            CanvasInput input = expand(snapshot.fileId(), Long.parseLong(snapshot.revision()), data, nodes,
-                    "video".equals(type) && request.path("generateAudio").isBoolean()
-                    && request.get("generateAudio").booleanValue(), Map.of());
-            files.verifyCanvasSources(input);
-            for (var file : java.util.stream.Stream.of(input.images, input.videos, input.audios)
-                    .flatMap(List::stream).map(Reference::file).distinct().toList()) {
-                if (!file.mimeType().startsWith(files.stat(projectId, file.url(), userId).kind() + "/")) throw invalid();
+        if (!Set.of("image", "video", "audio").contains(type) || path == null || !path.endsWith(".json")
+                || revision == null || id == null || id.isBlank() || fileId == null) throw invalid();
+        var canvas = new TextSource.Canvas(projectId, path, fileId, revision);
+        return files.resolveInput(canvas, userId, doc -> {
+            var input = expand(files, userId, projectId, fileId, revision, doc, id, type);
+            var data = input.data();
+            if (!request.path("providerId").equals(data.path("providerId"))
+                    || !request.path("modelId").equals(data.path("modelId"))) throw TextSource.conflict();
+            for (String key : CanvasFormat.PARAMETERS) {
+                if (!data.path("parameters").path(key).equals(request.path(key))) throw TextSource.conflict();
             }
             return input;
-        } catch (IOException ex) {
-            throw invalid();
-        }
+        });
     }
 
-    /** 已授权画布上的内存草稿，仅用于选模。提交仍须按落盘后的版本 resolve。 */
-    public static CanvasInput draft(TextSnapshotView file, JsonNode document, String nodeId) {
+    public static CanvasInput expand(WorkspaceFileService files, long userId, long projectId, String fileId,
+                                     String revision, JsonNode document, String id, String type) {
         var nodes = CanvasMentions.validate(document);
-        var data = nodes.get(nodeId).path("data");
-        return expand(file.fileId(), Long.parseLong(file.revision()), data, nodes,
-                data.path("generateAudio").booleanValue(), Map.of());
-    }
-
-    /** 以同一份节点和提及顺序重新编号，视频仅在生图模型没有原片输入时替换。 */
-    public CanvasInput withFrames(Map<String, File> frames) {
-        var nodes = new LinkedHashMap<String, JsonNode>();
-        for (var node : sources) nodes.put(node.get("id").textValue(), node);
-        return expand(fileId, revision, data, nodes, false, frames);
-    }
-
-    private static CanvasInput expand(String fileId, long revision, JsonNode data, Map<String, JsonNode> nodes, boolean sound, Map<String, File> frames) {
-        String original = data.path("prompt").textValue();
-        if (original == null || original.isBlank() || original.length() > 100000) throw invalid();
+        var target = nodes.get(id);
+        if (target == null || !type.equals(CanvasMentions.outputOf(target))) throw TextSource.conflict();
+        var data = target.path("data");
+        String original = data.get("prompt").textValue();
         var result = new StringBuilder();
-        var media = new Expansion();
-        if (sound && data.has("speakers")) {
-            if (!data.get("speakers").isArray()) throw invalid();
-            for (var id : data.get("speakers")) {
-                if (!id.isTextual() || !media.speakers.add(id.textValue())) throw invalid();
-            }
-        }
-        Map<String, String> bindings = new LinkedHashMap<>();
-        // 显式文件输入有独立的用途和顺序，不能改变原始文字或造出提及。
-        for (var file : data.path("fileInputs")) {
-            String id = file.get("sourceId").textValue();
-            JsonNode node = nodes.get(id);
-            String kind = CanvasMentions.outputOf(node);
-            var entry = reference(kind, id, CanvasMedia.label(node), file.get("role").textValue(), CanvasConnections.selected(node, kind));
-            switch (kind) {
-                case "image" -> media.images.add(entry);
-                case "video" -> media.videos.add(entry);
-                case "audio" -> media.audios.add(entry);
-                default -> throw invalid();
-            }
-            bindings.put(id, "");
-        }
+        var images = new ArrayList<Reference>();
+        var videos = new ArrayList<Reference>();
+        var audios = new ArrayList<Reference>();
+        var texts = new LinkedHashMap<String, TextSnapshotView>();
+        var names = new LinkedHashMap<String, String>();
         int offset = 0;
         for (var item : data.path("mentions")) {
-            String sourceId = item.get("sourceId").textValue();
-            String text = bindings.computeIfAbsent(sourceId, key -> media.describe(nodes.get(key), frames.get(key)));
-            result.append(original, offset, item.get("start").intValue()).append(text);
-            if (result.length() > 100000) throw new BusinessException(400, "展开主体后的提示词超过 100000 字", null);
+            String key = item.get("sourceId").textValue();
+            var source = nodes.get(key);
+            if (!names.containsKey(key)) {
+                String kind = CanvasMentions.outputOf(source);
+                String label = CanvasMedia.label(source);
+                if ("text".equals(kind)) {
+                    String path = source.at("/data/textPath").textValue();
+                    if (path == null) throw waiting(id, key, label);
+                    try {
+                        var body = files.readSnapshot(projectId, path, null, userId);
+                        if (body.text().isBlank()) throw waiting(id, key, label);
+                        texts.put(key, body);
+                        names.put(key, body.text());
+                    } catch (IOException ex) {
+                        throw TextSource.conflict();
+                    }
+                } else {
+                    var value = CanvasConnections.selected(source, kind);
+                    if (value.isMissingNode()) throw waiting(id, key, label);
+                    if ("text".equals(type) || "image".equals(type) && !"image".equals(kind)
+                            || "audio".equals(type) && "video".equals(kind)) {
+                        throw new BusinessException(400, "当前模型不支持「" + label + "」的媒体类型，请移除该提及或更换模型",
+                                Map.of("code", "MODEL_INPUT_INVALID", "nodeId", id, "sourceId", key, "field", kind + "s"));
+                    }
+                    var file = new File(value.get("resultId").textValue(), value.get("version").longValue(),
+                            value.get("url").textValue(), value.get("mimeType").textValue(),
+                            value.has("durationMs") ? value.get("durationMs").longValue() : null);
+                    if ("image".equals(kind)) {
+                        images.add(new Reference(key, label, "参考图", file));
+                        names.put(key, "图" + images.size());
+                    } else if ("video".equals(kind)) {
+                        videos.add(new Reference(key, label, "参考视频", file));
+                        names.put(key, "视频" + videos.size());
+                    } else {
+                        audios.add(new Reference(key, label, "参考音频", file));
+                        names.put(key, "音频" + audios.size());
+                    }
+                }
+            }
+            result.append(original, offset, item.get("start").intValue()).append(names.get(key));
+            if (result.length() > 100000) throw invalid();
             offset = item.get("end").intValue();
         }
         result.append(original, offset, original.length());
-        if (!media.speakers.isEmpty()) throw new BusinessException(400, "发声角色已变化，请重新选择专属音色", null);
-        return new CanvasInput(fileId, revision, data, bindings.keySet().stream().map(nodes::get).toList(), result.toString(),
-                List.copyOf(media.images), List.copyOf(media.videos), List.copyOf(media.audios));
+        if (result.length() > 100000) throw invalid();
+        return new CanvasInput(fileId, Long.parseLong(revision), data, names.keySet().stream().map(nodes::get).toList(),
+                result.toString(), List.copyOf(images), List.copyOf(videos), List.copyOf(audios), Map.copyOf(texts));
     }
 
-    private static final class Expansion {
-        final List<Reference> images = new ArrayList<>();
-        final List<Reference> videos = new ArrayList<>();
-        final List<Reference> audios = new ArrayList<>();
-        final Set<String> speakers = new HashSet<>();
-
-        String describe(JsonNode source, File frame) {
-            String id = source.get("id").textValue();
-            String name = CanvasMedia.label(source);
-            String type = source.path("type").asText("");
-            var refs = new StringJoiner("、");
-            String description = "";
-            if ("subjectNode".equals(type)) {
-                var subject = source.at("/data/subject");
-                CanvasSubjects.validateDetails(name, subject);
-                description = subject.get("description").textValue();
-                if (frame != null) {
-                    images.add(new Reference(id, name, "视频关键帧", frame));
-                    refs.add("图 " + images.size());
-                } else if (subject.has("video")) {
-                    videos.add(reference("video", id, name, "主体视频", subject.at("/video/file")));
-                    refs.add("视频 " + videos.size());
-                }
-                int i = 0;
-                for (var part : subject.get("images")) {
-                    // 始终使用本副本锁定的文件。整份导入没有上游，已有上游也可能已换下原图。
-                    images.add(reference("image", id, name, i == 0 ? "主图" : "辅助图 " + i, part.path("file")));
-                    refs.add("图 " + images.size());
-                    i++;
-                }
-                if (speakers.remove(id)) {
-                    if (!subject.has("voice")) throw new BusinessException(400, "「" + name + "」缺少专属音色", null);
-                    audios.add(reference("audio", id, name, VOICE, subject.at("/voice/file")));
-                    refs.add("音色 " + audios.size());
-                }
-            } else {
-                switch (type) {
-                    case "imageNode", "imageGenerationNode" -> {
-                        images.add(reference("image", id, name, "参考图", CanvasConnections.selected(source, "image")));
-                        refs.add("图 " + images.size());
-                    }
-                    case "videoNode", "videoGenerationNode" -> {
-                        videos.add(reference("video", id, name, "参考视频", CanvasConnections.selected(source, "video")));
-                        refs.add("视频 " + videos.size());
-                    }
-                    case "audioNode", "audioGenerationNode" -> {
-                        audios.add(reference("audio", id, name, "普通音频（不保证音色一致）", CanvasConnections.selected(source, "audio")));
-                        refs.add("音频 " + audios.size());
-                    }
-                }
-            }
-            if (refs.length() == 0) throw new BusinessException(400, "当前模型尚未适配参考「" + name + "」", null);
-            return name + "（" + refs + (description.isBlank() ? "" : "，" + description) + "）";
-        }
-    }
-
-    private static Reference reference(String kind, String id, String name, String role, JsonNode value) {
-        String url = value.path("url").textValue();
-        String mime = value.path("mimeType").asText("");
-        if (url == null || !mime.startsWith(kind + "/")) throw invalid();
-        return new Reference(id, name, role, new File(url, mime));
+    private static BusinessException waiting(String target, String source, String name) {
+        return new BusinessException(400, "等待输入，请先为「" + name + "」添加内容",
+                Map.of("code", "WAITING_FOR_INPUT", "nodeId", target, "sourceId", source));
     }
 
     public static BusinessException invalid() {
-        return new BusinessException(400, "参考媒体、参数或模型输入与当前画布不符，请检查后再生成", null);
+        return new BusinessException(400, "参考媒体、参数或模型输入与当前画布不符，请检查后再生成",
+                Map.of("code", "MODEL_INPUT_INVALID"));
     }
 }

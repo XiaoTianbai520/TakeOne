@@ -14,7 +14,7 @@ final class CanvasFormat {
     private static final Set<String> MEDIA = Set.of("label", "providerId", "modelId", "prompt", "mentions",
             "parameters", "generation", "outputs", "origin", "exportJobId");
 
-    private static final Set<String> PARAMETERS = Set.of("size", "ratio", "resolution", "duration", "generateAudio",
+    static final Set<String> PARAMETERS = Set.of("size", "ratio", "resolution", "duration", "generateAudio",
             "voice", "speed", "volume", "pitch", "language", "format", "sampleRate", "referenceAudioTranscript",
             "negativePrompt", "seed", "steps", "other");
 
@@ -149,7 +149,7 @@ final class CanvasFormat {
         }
     }
 
-    private static BusinessException unsupported(String field) {
+    static BusinessException unsupported(String field) {
         return new BusinessException(400, "不支持该字段，请移除后重新提交",
                 Map.of("code", "UNSUPPORTED_FIELD", "field", field));
     }

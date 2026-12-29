@@ -85,6 +85,7 @@ public class MediaTaskService {
     private final GeneratedAssetCaptureService generatedAssetCaptureService;
     private final WorkspaceFileService workspaceFileService;
     private final GenerationInputs generationInputs;
+    private final CanvasDelivery delivery;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final ConcurrentHashMap<String, Future<?>> runningTasks = new ConcurrentHashMap<>();
 
@@ -92,7 +93,7 @@ public class MediaTaskService {
             MediaGenerationTaskMapper taskMapper,
             DeclarativeMediaProviderEngine providerEngine,
             ObjectMapper objectMapper) {
-        this(taskMapper, providerEngine, null, null, null, null, null, objectMapper, null, null, null);
+        this(taskMapper, providerEngine, null, null, null, null, null, objectMapper, null, null, null, null);
     }
 
     @Autowired
@@ -106,7 +107,8 @@ public class MediaTaskService {
             UserStreamRegistry userStreamRegistry,
             ObjectMapper objectMapper,
             GeneratedAssetCaptureService generatedAssetCaptureService,
-            WorkspaceFileService workspaceFileService, GenerationInputs generationInputs) {
+            WorkspaceFileService workspaceFileService, GenerationInputs generationInputs, CanvasDelivery delivery) {
+        this.delivery = delivery;
         this.generationInputs = generationInputs;
         this.taskMapper = taskMapper;
         this.providerEngine = providerEngine;
@@ -133,10 +135,26 @@ public class MediaTaskService {
     /** 记录提交时的画布身份，不进入供应商请求。 */
     public record CanvasTarget(String path, String fileId, long revision, String nodeId) {}
 
-    public MediaGenerationTask submitAgent(long userId, long projectId, String mediaType, JsonNode requestPayload,
-                                            String idempotencyKey, CanvasTarget target, Runnable verifyInputs, Runnable beforeDispatch) {
-        return submit(userId, projectId, mediaType, requestPayload, idempotencyKey,
-                Objects.requireNonNull(target), Objects.requireNonNull(verifyInputs), Objects.requireNonNull(beforeDispatch));
+    public record AgentRequest(String type, JsonNode payload, String key, CanvasTarget target) {}
+
+    /** 一次批准的各镜先在同一版本锁内冻结。提交事务成功后才并行派发，首个回执不能使同批其他镜头过期。 */
+    @org.springframework.transaction.annotation.Transactional
+    public List<MediaGenerationTask> submitAgentBatch(long userId, long projectId, List<AgentRequest> requests,
+                                                     Runnable verify, Runnable beforeDispatch) {
+        List<CreatedTask> created = new ArrayList<>();
+        for (var request : requests) {
+            validateTypeAndModel(request.type(), request.payload());
+            created.add(createTaskRow(userId, projectId, request.type(), request.payload(), request.key(),
+                    SOURCE_AGENT, request.target(), verify));
+        }
+        verify.run();
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void afterCommit() {
+                        for (var item : created) dispatch(item, beforeDispatch);
+                    }
+                });
+        return created.stream().map(CreatedTask::task).toList();
     }
 
     private MediaGenerationTask submit(long userId, Long projectId, String mediaType, JsonNode requestPayload,
@@ -158,18 +176,21 @@ public class MediaTaskService {
                 requestPayload,
                 cleanKey,
                 cleanSource, target, verifyInputs);
-        MediaGenerationTask task = created.task();
-        if (!created.newlyInserted()) {
-            return task;
-        }
+        dispatch(created, beforeDispatch);
+        return created.task();
+    }
 
+    private void dispatch(CreatedTask created, Runnable beforeDispatch) {
+        if (!created.newlyInserted()) return;
+        var task = created.task();
         if (isQueuedComfyUiTask(task)) {
             enqueueComfyUiPendingTask(task, beforeDispatch);
         } else {
-            Future<?> future = executor.submit(() -> runHttpTask(created, userId, mediaType, requestPayload, beforeDispatch));
+            Future<?> future = executor.submit(() -> runHttpTask(created, task.getUserId(), task.getMediaType(),
+                    task.getRequestPayload(), beforeDispatch));
             runningTasks.put(task.getId(), future);
+            if (future.isDone()) runningTasks.remove(task.getId(), future);
         }
-        return task;
     }
 
     /** 同步执行接口（默认来源 canvas）。 */
@@ -289,12 +310,13 @@ public class MediaTaskService {
                 finished.getErrorMessage() != null ? finished.getErrorMessage() : "试运行执行失败", null);
     }
 
-    private static MediaGenerationTask replay(MediaGenerationTask task, Long projectId, String type,
+    private MediaGenerationTask replay(MediaGenerationTask task, Long projectId, String type,
             String source, JsonNode payload) {
         if (!Objects.equals(task.getProjectId(), projectId) || !type.equals(task.getMediaType())
                 || !source.equals(task.getTaskSource()) || !payload.equals(task.getRequestPayload())) {
-            throw new BusinessException(409, "该幂等键已用于其他生成请求", null);
+            throw new BusinessException(409, "该幂等键已用于其他生成请求", Map.of("code", "IDEMPOTENCY_CONFLICT"));
         }
+        if ("completed".equals(task.getStatus())) attachResultAssets(List.of(task));
         return task;
     }
 
@@ -303,11 +325,12 @@ public class MediaTaskService {
         if (cleanKey == null) throw new BusinessException(400, "缺少幂等键", null);
         MediaGenerationTask task = findByIdempotencyKey(userId, cleanKey);
         if (task == null || !Objects.equals(projectId, task.getProjectId()) || !Set.of(SOURCE_CANVAS, SOURCE_AGENT).contains(task.getTaskSource())) {
-            throw new BusinessException(404, "媒体生成任务不存在", null);
+            throw new BusinessException(404, "媒体生成任务不存在", Map.of("code", "NOT_FOUND"));
         }
         if ("completed".equals(task.getStatus())) attachResultAssets(List.of(task));
         Map<String, Object> view = toTaskView(task, null);
-        view.keySet().retainAll(Set.of("id", "mediaType", "status", "progress", "errorMessage",
+        view.put("idempotencyKey", task.getIdempotencyKey());
+        view.keySet().retainAll(Set.of("id", "projectId", "providerId", "modelId", "idempotencyKey", "mediaType", "status", "progress", "errorMessage",
                 "resultFiles", "resultAssets", "queueAheadCount", "canCancel", "cancelState", "cancelMessage",
                 "workflowVersionId", "workflowVersionNumber"));
         return view;
@@ -315,42 +338,13 @@ public class MediaTaskService {
 
     // 成员只能按当前画布节点查询公开产物。账号与幂等键取自文件，后端再核对入队时冻结的目标。
     public Map<String, Object> sharedResult(ProjectAccess access, String path, String fileId, String nodeId) throws IOException {
-        if (fileId.isBlank() || nodeId.isBlank() || !path.endsWith(".json")) throw CanvasInput.invalid();
-        var snapshot = workspaceFileService.readSnapshot(access.projectId(), path, null, access.userId(), fileId, null);
-        JsonNode doc = objectMapper.readTree(snapshot.text());
-        if (doc == null || !doc.path("toonflowCanvas").booleanValue()) throw CanvasInput.invalid();
-        var nodes = doc.path("nodes").valueStream().filter(n -> nodeId.equals(n.path("id").textValue())).toList();
-        if (nodes.size() != 1) throw missingTarget();
-        var node = nodes.getFirst();
-        var owner = node.at("/data/generation/owner");
-        String key = node.at("/data/generation/key").textValue();
-        if (!owner.isIntegralNumber() || !owner.canConvertToLong() || key == null || key.isBlank() || key.length() > 128) {
-            throw missingTarget();
-        }
-        var task = findByIdempotencyKey(owner.longValue(), key);
-        if (task == null || !Objects.equals(access.projectId(), task.getProjectId())
-                || !(task.getMediaType() + "GenerationNode").equals(node.path("type").textValue())
-                || task.getGenerationSnapshot() == null) throw missingTarget();
-        var target = task.getGenerationSnapshot().path("canvasTarget");
-        if (!fileId.equals(target.path("fileId").textValue()) || !nodeId.equals(target.path("nodeId").textValue())) {
-            throw missingTarget();
-        }
-        var result = new LinkedHashMap<String, Object>();
-        result.put("mediaType", task.getMediaType());
-        result.put("status", isTerminalStatus(task.getStatus()) ? task.getStatus() : "running");
-        if ("completed".equals(task.getStatus())) {
-            attachResultAssets(List.of(task));
-            result.put("resultFiles", task.getResultFiles());
-            result.put("resultAssets", task.getResultAssets());
-        }
-        return result;
+        return delivery.shared(access, path, fileId, nodeId);
     }
 
-    private static BusinessException missingTarget() {
-        return new BusinessException(404, "未找到该节点的生成结果", null);
+    public boolean canRetry(long user, long project, String path, String fileId, String nodeId) throws IOException {
+        return delivery.retryable(user, project, path, fileId, nodeId);
     }
 
-    /** 仅撤下本地排队的镜头。已出队的在派发前复核授权，供应商已接手的保留轮询。 */
     public void cancelQueuedAgent(long userId, MediaGenerationTask task) {
         if (task.getUserId() == userId && SOURCE_AGENT.equals(task.getTaskSource())
                 && queueManager.tryCancelQueued(task.getServiceKey(), task.getId())) {
@@ -372,7 +366,7 @@ public class MediaTaskService {
                 Thread.sleep(350);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                throw new BusinessException(499, "已停止等待，请在生成节点查看结果", null);
+                throw new BusinessException(499, "已停止等待，请在对应媒体节点查看结果", null);
             }
         }
     }
@@ -381,8 +375,9 @@ public class MediaTaskService {
     public MediaGenerationTask getTask(long userId, String taskId) {
         MediaGenerationTask task = getTaskOrNull(userId, taskId);
         if (task == null) {
-            throw new BusinessException(404, "媒体生成任务不存在", null);
+            throw new BusinessException(404, "媒体生成任务不存在", Map.of("code", "NOT_FOUND"));
         }
+        if (delivery != null) delivery.authorize(task);
         attachResultAssets(List.of(task));
         return task;
     }
@@ -412,6 +407,7 @@ public class MediaTaskService {
         if (projectId != null) {
             query.eq(MediaGenerationTask::getProjectId, projectId);
         }
+        query.apply("project_id IN (SELECT project_id FROM workspace_project_member WHERE user_id={0})", userId);
         if (instanceId != null && !instanceId.isBlank()) {
             query.eq(MediaGenerationTask::getComfyuiInstanceId, instanceId.trim());
         }
@@ -434,6 +430,11 @@ public class MediaTaskService {
         }
         for (MediaGenerationTask task : tasks) {
             if (task == null || task.getId() == null || task.getId().isBlank()) {
+                continue;
+            }
+            if (task.getGenerationSnapshot() != null && task.getGenerationSnapshot().has("delivery")) {
+                task.setResultAssets(List.of(objectMapper.convertValue(task.getGenerationSnapshot().get("delivery"),
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {})));
                 continue;
             }
             List<CapturedAsset> assets = generatedAssetCaptureService.listCapturedByTask(task.getId());
@@ -908,7 +909,7 @@ public class MediaTaskService {
                     execRoot,
                     mediaType,
                     requestPayload,
-                    task, created.frames(),
+                    task,
                     pct -> updateRunningProgress(taskId, userId, pct, null),
                     extId -> updateRunningProgress(taskId, userId, 15, extId),
                     null, beforeDispatch);
@@ -1071,6 +1072,7 @@ public class MediaTaskService {
                     null, null, null, null);
             return files;
         }
+        if (produced.size() != 1) throw new BusinessException(502, "供应商应只返回一份作品，请检查模型设置", null);
         List<GeneratedAssetCaptureService.Output> outputs = new ArrayList<>(produced.size());
         for (String rel : produced) {
             Path resolved = resolveProduced(execRoot, rel);
@@ -1080,6 +1082,23 @@ public class MediaTaskService {
             } catch (IOException ex) {
                 throw new BusinessException(500, "读取生成产物失败", null);
             }
+        }
+        if (task.getGenerationSnapshot() != null && task.getGenerationSnapshot().has("canvasTarget")) {
+            var request = new CaptureRequest(task.getUserId(), task.getProjectId(), task.getId(), mediaType, outputs);
+            generatedAssetCaptureService.captureCanvas(request, row -> {
+                if (Thread.currentThread().isInterrupted()) throw new BusinessException(499, "任务已取消", null);
+                var receipt = delivery.publish(task, row);
+                var patch = buildTerminalPatch("completed", 100, objectMapper.createArrayNode().add(receipt.get("url")),
+                        null, null, null, null, OffsetDateTime.now());
+                var frozen = (ObjectNode) task.getGenerationSnapshot().deepCopy();
+                frozen.set("delivery", receipt);
+                patch.setGenerationSnapshot(frozen);
+                int changed = taskMapper.update(patch, new LambdaQueryWrapper<MediaGenerationTask>()
+                        .eq(MediaGenerationTask::getId, task.getId()).eq(MediaGenerationTask::getUserId, task.getUserId())
+                        .in(MediaGenerationTask::getStatus, ACTIVE_STATUSES));
+                if (changed != 1) throw new BusinessException(409, "任务已结束", null);
+            });
+            return extractResultFileList(getTask(task.getUserId(), task.getId()).getResultFiles());
         }
         List<String> logicalPaths = new ArrayList<>(produced.size());
         generatedAssetCaptureService.capture(new CaptureRequest(
@@ -1161,8 +1180,7 @@ public class MediaTaskService {
 
     // ==================== 辅助方法与视图转换 ====================
 
-    // 帧字节仅随本次 HTTP 调用传递，不进入任务记录和查询视图。
-    private record CreatedTask(MediaGenerationTask task, boolean newlyInserted, List<CanvasPreview.Frame> frames) {
+    private record CreatedTask(MediaGenerationTask task, boolean newlyInserted) {
     }
 
     // 与执行用的 requestPayload 分开保存。只有可复用的已知字段可以随成功产物进入历史。
@@ -1173,7 +1191,7 @@ public class MediaTaskService {
         if (canvas != null && canvas.has("mentions")) snapshot.set("mentions", canvas.get("mentions"));
         if (modelLabel != null) snapshot.put("modelLabel", modelLabel);
         var parameters = snapshot.putObject("parameters");
-        for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio",
+        for (String field : List.of("size", "ratio", "duration", "resolution", "generateAudio",
                 "voice", "speed", "volume", "pitch", "language", "format", "sampleRate", "negativePrompt", "seed", "steps")) {
             JsonNode value = request.get(field);
             if (value != null && (value.isTextual() || value.isNumber() || value.isBoolean())) parameters.set(field, value);
@@ -1200,20 +1218,6 @@ public class MediaTaskService {
         String provider = request.get("providerId").asText().trim();
         if (comfyUiWorkflowService == null || !comfyUiWorkflowService.isComfyUiInstance(provider)) return null;
         return comfyUiWorkflowService.resolveExecutionTarget(userId, provider, request.get("modelId").asText().trim(), type);
-    }
-
-    // 提交前的关键帧仅来自本次解析。入队后通过 GenerationInputs 持有和读取同一份字节。
-    private ComfyUiReferenceAssetUploader.ReferenceResolver frameResolver(long userId, long projectId, CanvasPreview preview) {
-        var files = logicalReferenceResolver(userId, projectId);
-        return (path, limit) -> {
-            for (var frame : preview.frames()) {
-                if (path.equals("keyframe:" + frame.sha256())) {
-                    return new ComfyUiReferenceAssetUploader.ResolvedReference(
-                            java.util.Base64.getDecoder().decode(frame.jpeg()), "frame.jpg");
-                }
-            }
-            return files.read(path, limit);
-        };
     }
 
     private CreatedTask createTaskRow(
@@ -1243,7 +1247,7 @@ public class MediaTaskService {
         if (requestPayload.has("canvasInput")) {
             canvas = CanvasInput.resolve(workspaceFileService, objectMapper, userId, projectId, mediaType, requestPayload);
             if (comfyTarget != null && !comfyTarget.version().getId().equals(requestPayload.path("revision").textValue())) {
-                throw new BusinessException(409, "工作流已更新，请重新核对版本和输入", null);
+                throw new BusinessException(409, "工作流已更新，请重新核对版本和输入", Map.of("code", "FILE_VERSION_CONFLICT"));
             }
             preview = comfyTarget == null ? providerEngine.preview(userId, projectId, mediaType, requestPayload, canvas)
                     : providerEngine.workflowPreview(userId, projectId, mediaType, requestPayload, canvas, comfyTarget);
@@ -1258,8 +1262,7 @@ public class MediaTaskService {
             comfyUiWorkflowService.compileForRequest(comfyTarget.version().getDefinitionJson(), requestPayload);
             comfyUiWorkflowService.validateReferencesBeforeEnqueue(
                     comfyTarget.version().getDefinitionJson(), requestPayload,
-                    preview == null ? logicalReferenceResolver(userId, projectId)
-                            : frameResolver(userId, projectId, preview));
+                    logicalReferenceResolver(userId, projectId));
         } else {
             modelLabel = providerEngine.validateHttpInputs(userId, mediaType, requestPayload);
         }
@@ -1278,13 +1281,6 @@ public class MediaTaskService {
         task.setProgress(0);
         task.setRequestPayload(requestPayload);
         var snapshot = generationSnapshot(requestPayload, modelLabel, canvas == null ? null : canvas.data());
-        if (preview != null && !preview.frames().isEmpty()) snapshot.set("frames", preview.confirmations());
-        if (comfyTarget != null && preview != null && preview.fields().at("/audios/0/transcript").isTextual()) {
-            ((ObjectNode) snapshot.get("parameters")).set("referenceAudioTranscript", preview.fields().at("/audios/0/transcript"));
-        }
-        if (comfyTarget != null && canvas != null && requestPayload.has("other")) {
-            ((ObjectNode) snapshot.get("parameters")).set("other", requestPayload.get("other"));
-        }
         if (canvas != null) {
             var marker = canvas.data().path("generation");
             var ref = requestPayload.path("canvasInput");
@@ -1294,7 +1290,9 @@ public class MediaTaskService {
                         ref.get("nodeId").textValue());
                 if (target != null && !target.equals(resolved)) throw CanvasInput.invalid();
                 target = resolved;
-            } else if (target != null) throw CanvasInput.invalid();
+            } else throw new BusinessException(409, "请先保存当前节点恢复键并重新核对输入", Map.of("code", "FILE_VERSION_CONFLICT"));
+            if (canvas.data().has("outputs")) snapshot.set("previous", canvas.data().get("outputs"));
+            snapshot.set("parameters", canvas.data().get("parameters"));
         }
         if (target != null) snapshot.set("canvasTarget", objectMapper.valueToTree(target));
         task.setGenerationSnapshot(snapshot);
@@ -1313,12 +1311,12 @@ public class MediaTaskService {
         try {
             if (generationInputs == null) taskMapper.insert(task);
             else generationInputs.submit(task, canvas, preview, verifyInputs);
-            return new CreatedTask(task, true, preview == null ? List.of() : preview.frames());
+            return new CreatedTask(task, true);
         } catch (DuplicateKeyException ex) {
             if (idempotencyKey != null) {
                 MediaGenerationTask existing = findByIdempotencyKey(userId, idempotencyKey);
                 if (existing != null) {
-                    return new CreatedTask(replay(existing, projectId, mediaType, taskSource, requestPayload), false, List.of());
+                    return new CreatedTask(replay(existing, projectId, mediaType, taskSource, requestPayload), false);
                 }
             }
             throw new BusinessException(409, "重复提交的媒体生成任务", null);
@@ -1688,6 +1686,7 @@ public class MediaTaskService {
             throw new BusinessException(400, "缺少 providerId 或 modelId", null);
         }
         ModelFields.rejectPricing(requestPayload);
+        CanvasInput.validateRequest(requestPayload);
         if (requestPayload.has("preserveWorkflow")) {
             throw new BusinessException(400, "不支持生成参数 preserveWorkflow", null);
         }

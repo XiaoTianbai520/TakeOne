@@ -83,7 +83,7 @@ public class MediaGenerationController {
     public void generateMedia(HttpServletRequest request, HttpServletResponse response) throws IOException {
         byte[] raw = requests.body(request, MAX_BODY_BYTES);
         JsonNode body = requests.object(raw);
-        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
+        ProjectAccess access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
         String mediaType = body.path("mediaType").asText("");
         if (!MEDIA_TYPES.contains(mediaType)) {
             throw new BusinessException(400, "参数错误", null);
@@ -185,7 +185,7 @@ public class MediaGenerationController {
     @PostMapping("/api/ai/media/preview")
     public ApiResponse<CanvasPreview> preview(HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
-        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
+        ProjectAccess access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
         return ApiResponse.success(taskService.preview(access.userId(), access.projectId(), body.path("mediaType").asText(), body));
     }
 
@@ -193,7 +193,7 @@ public class MediaGenerationController {
     @PostMapping("/api/ai/media/tasks")
     public ApiResponse<MediaGenerationTask> submitTask(HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
-        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
+        ProjectAccess access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
         String mediaType = body.path("mediaType").asText("");
         String idempotencyKey = body.path("idempotencyKey").isTextual()
                 ? body.path("idempotencyKey").textValue() : request.getHeader("Idempotency-Key");
@@ -207,7 +207,7 @@ public class MediaGenerationController {
             @RequestParam("projectId") long projectId,
             @RequestParam("idempotencyKey") String key,
             HttpServletRequest request) {
-        ProjectAccess access = workspaceGuard.requireProject(projectId, request);
+        ProjectAccess access = workspaceGuard.requireCanvas(projectId, request);
         return ApiResponse.success(taskService.recoverCanvasTask(access.userId(), access.projectId(), key));
     }
 
@@ -218,7 +218,7 @@ public class MediaGenerationController {
             @RequestParam("fileId") String fileId,
             @RequestParam("nodeId") String nodeId,
             HttpServletRequest request) throws IOException {
-        ProjectAccess access = workspaceGuard.requireProject(projectId, request);
+        ProjectAccess access = workspaceGuard.requireCanvas(projectId, request);
         return ApiResponse.success(taskService.sharedResult(access, path, fileId, nodeId));
     }
 
@@ -241,7 +241,7 @@ public class MediaGenerationController {
             throw new BusinessException(400, "不支持 directory，请提供 projectId", null);
         }
         if (projectId != null) {
-            ProjectAccess access = workspaceGuard.requireProject(projectId, request);
+            ProjectAccess access = workspaceGuard.requireCanvas(projectId, request);
             return ApiResponse.success(taskService.listTasks(
                     access.userId(), access.projectId(), instanceId, status, limit));
         }
