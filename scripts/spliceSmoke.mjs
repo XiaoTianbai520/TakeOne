@@ -216,6 +216,10 @@ async function run(page, baseUrl, theme) {
     await expect(modal).toBeHidden();
     await expect(page.getByRole("status").filter({hasText:"拼接成功"})).toBeVisible();
     await expect(page.getByRole("heading",{name:"拼接视频",exact:true})).toBeInViewport({ratio:1});
+    const result = page.getByLabel("拼接视频 · 00:16",{exact:true});
+    await expect(result).toHaveJSProperty("videoHeight",320);
+    await expect(result).toBeInViewport({ratio:1});
+    await expect(button(page,"调整节点大小")).toBeInViewport({ratio:1});
     await expect(page.getByRole("textbox",{name:"创作提示词"})).toHaveValue("");
     expect(ctx.submitted).toHaveLength(1);
     const after = JSON.parse(history.reload.response.body.data.text);

@@ -1,6 +1,6 @@
 import { Button } from "@heroui/react";
-import { useRef } from "react";
-import { Handle, Position, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
+import { useEffect, useRef, type RefObject } from "react";
+import { getViewportForBounds, Handle, Position, useStore, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import { useGenerationTask } from "./generationTask";
 import { TextBody } from "./writing";
 import { useEditor, useCanvas } from "./editor";
@@ -48,8 +48,44 @@ function Resize({ node }: { node: CanvasNode }) {
     onLostPointerCapture={() => { drag.current = undefined; }} />;
 }
 
+// 仅定位目标监听媒体，避免把加载占位或视频的默认高度当作成片高度。
+function LocateCard({ id, card }: { id: string; card: RefObject<HTMLElement | null> }) {
+  const { store } = useEditor();
+  const flow = useReactFlow();
+  const width = useStore(s => s.width);
+  const height = useStore(s => s.height);
+  const measured = useStore(s => !!s.nodeLookup.get(id)?.measured?.width);
+  useEffect(() => {
+    const element = card.current;
+    if (!element || !measured || !width || !height || !flow.viewportInitialized) return;
+    function locate() {
+      const { locateId, view } = store.getState();
+      if (locateId !== id || !view || !element) return;
+      // loadedmetadata 先于 React Flow 的尺寸回报。读实际布局，不改文档中的节点尺寸。
+      const bounds = { ...flow.getNodesBounds([id]), width: element.offsetWidth, height: element.offsetHeight };
+      view.select([id]);
+      store.setState({ locateId: undefined });
+      void flow.setViewport(getViewportForBounds(bounds, width, height, 0.05, 1, "80px"));
+    }
+    const media = element.querySelector("video, img");
+    if (media instanceof HTMLVideoElement && !media.readyState && !media.error ||
+        media instanceof HTMLImageElement && !media.complete) {
+      const event = media instanceof HTMLVideoElement ? "loadedmetadata" : "load";
+      media.addEventListener(event, locate);
+      media.addEventListener("error", locate);
+      return () => {
+        media.removeEventListener(event, locate);
+        media.removeEventListener("error", locate);
+      };
+    }
+    locate();
+  }, [card, id, measured, width, height, flow, store]);
+  return null;
+}
 export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
   const editor = useEditor();
+  const card = useRef<HTMLElement>(null);
+  const locating = useCanvas(s => s.locateId === node.id);
   const single = useCanvas(s => s.selected?.size === 1 && s.selected.has(node.id));
   const waiting = useCanvas(s => waitingInputs(s.document, node.id).waiting);
   const { icon: Icon, output } = kind(node)!;
@@ -58,8 +94,9 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
   const url = useNodeUrl(file);
   const task = useGenerationTask(node);
   const status = task.status || (waiting ? "等待输入" : "");
-  return <article className={"ws-node nc nc-card kind-" + output} data-selected={selected || undefined}
+  return <article ref={card} className={"ws-node nc nc-card kind-" + output} data-selected={selected || undefined}
     style={{ width: node.width }}>
+    {locating && (!file || url !== undefined || output === "audio") && <LocateCard key={url} id={node.id} card={card} />}
     <header className="group flex gap-1.5">
       <Icon />
       <h3 className="truncate" title={title}>{title}</h3>

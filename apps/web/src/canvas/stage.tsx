@@ -5,7 +5,7 @@ import { Button } from "@heroui/react";
 import { positionView } from "./layout";
 import { SelectionActions } from "./selectionActions";
 import { CanvasTools } from "./tools";
-import { Background, MiniMap, ReactFlow, useKeyPress, useStore, getViewportForBounds, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
+import { Background, MiniMap, ReactFlow, useKeyPress, useStore, useReactFlow, type Edge, type NodeChange } from "@xyflow/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSettings } from "../settings/store";
 import { ViewControls } from "./tools";
@@ -57,7 +57,6 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   const editor = useEditor();
   const { edit, store } = editor;
   const locateId = useCanvas(state => state.locateId);
-  const ready = useStore(state => !!(locateId && state.nodeLookup.get(locateId)?.measured?.width && state.width && state.height));
   const stage = useStore(state => state.domNode);
   const width = useStore(state => state.width);
   const height = useStore(state => state.height);
@@ -74,7 +73,8 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     if (valid !== selected) select(valid);
     if (store.getState().selected !== valid) store.setState({ selected: valid });
     if (revealId && !live.has(revealId)) store.setState({ revealId: undefined });
-  }, [selected, store, document.nodes, revealId]);
+    if (locateId && !live.has(locateId)) store.setState({ locateId: undefined });
+  }, [selected, store, document.nodes, revealId, locateId]);
   useLayoutEffect(() => {
     if (chosen && !document.edges.some(edge => edge.id === chosen)) choose(undefined);
   }, [chosen, document.edges]);
@@ -95,13 +95,6 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     } });
     return () => store.setState({ view: undefined });
   }, [editor, store, flow, width, height]);
-  useEffect(() => {
-    if (!ready || !locateId || !flow.viewportInitialized) return;
-    store.setState({ locateId: undefined });
-    choose(undefined);
-    select(new Set([locateId]));
-    void flow.setViewport(getViewportForBounds(flow.getNodesBounds([locateId]), width, height, 0.05, 1, "80px"));
-  }, [ready, locateId, flow, store, width, height]);
   const edge = document.edges.find(item => item.id === chosen);
   function unlink(id: string) {
     edit(current => disconnect(current, id), true);
