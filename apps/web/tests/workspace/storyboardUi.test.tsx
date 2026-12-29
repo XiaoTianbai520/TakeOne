@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createEditor, EditorContext } from "@/canvas/editor";
 import type { CanvasDocument, ProjectFiles } from "@/canvas/files";
 import { AssetActions } from "@/canvas/assetActions";
+import { api } from "@/session";
 import history from "../../../../docs/api/122/history.json";
 
 describe("复制当前作品", () => {
@@ -28,7 +29,16 @@ describe("复制当前作品", () => {
     cleanup();
   });
   it("复制画布 textNode 时剥离 originalPath 与 originalName，避免 409 冲突（111-text.md）", async () => {
-    const written: Array<{ path: string; text: string }> = [];
+    const canvas = {projectId:1,path:"episode.json",fileId:"file-1",revision:"1"};
+    const input = {kind:"canvasText",canvas,nodeId:"text-1"};
+    const source = {...input,fileId:"body-1",revision:"1"};
+    const receipt = {...source,canvas:{...canvas,revision:"2"},nodeId:"text-2",fileId:"body-2"};
+    const calls:unknown[] = [];
+    const apiRequest = vi.spyOn(api,"request").mockImplementation(async config => {
+      calls.push({method:config.method,url:config.url,data:config.data});
+      const data = config.url === "/api/workspaces/text/read" ? {text:"# 正文",source} : receipt;
+      return {data:{code:200,message:"成功",data}};
+    });
     const doc: CanvasDocument = {
       toonflowCanvas: true,
       viewport: { x: 0, y: 0, zoom: 1 },
@@ -47,13 +57,17 @@ describe("复制当前作品", () => {
       ],
       edges: [],
     };
+    const write = vi.fn();
     const files = {
       projectId: 1,
       isRevisionConflict: () => false,
-      acquireUrl: () => ({ url: Promise.resolve("blob:mock"), release: () => {} }),
-      async readTextSnapshot() { return { text: "# 正文", revision: "1", fileId: "body-1" }; },
-      async write(path: string, text: string) { written.push({ path, text }); },
-      async writeJsonSnapshot() { return "2"; },
+      async readTextSnapshot() {
+        const node = {...doc.nodes[0],id:"text-2",position:{x:374,y:0},data:{
+          label:"导入原稿 1",prompt:"",mentions:[],parameters:{},textPath:"assets/text-2/content.md",
+        }};
+        return {text:JSON.stringify({...doc,nodes:[...doc.nodes,node]}),revision:"2",fileId:"file-1"};
+      },
+      write,writeJsonSnapshot:write,
     } as unknown as ProjectFiles;
     const editor = createEditor(files, "episode.json", {
       document: structuredClone(doc),
@@ -79,6 +93,15 @@ describe("复制当前作品", () => {
     expect(copy.data?.originalPath).toBeUndefined();
     expect(copy.data?.originalName).toBeUndefined();
     expect(await editor.flush()).toBe(true);
-    expect(written).toEqual([{ path: `assets/${copy.id}/content.md`, text: "# 正文" }]);
+    expect(write).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      {method:"POST",url:"/api/workspaces/text/read",data:input},
+      {method:"POST",url:"/api/workspaces/text/copy",data:{source,canvas,label:"导入原稿 1",
+        position:{x:expect.any(Number),y:0}}},
+    ]);
+    expect(editor.revision()).toBe("2");
+    expect(editor.store.getState().revealId).toBe(receipt.nodeId);
+    apiRequest.mockRestore();
+    cleanup();
   });
 });
