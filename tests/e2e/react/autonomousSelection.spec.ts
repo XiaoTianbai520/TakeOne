@@ -1,11 +1,22 @@
 import { placeFixtureReceipt, uploadFixture } from "./placement";
-import { expect, test } from "../browserTest";
+import { expect, type Page, test } from "../browserTest";
 import { autonomousScene, dressScene, recordingProvider } from "./modelInput";
+
+async function originalImage(page: Page, projectId: number, path: string) {
+  const image = await page.request.get("/api/workspaces/files/read", { params: { projectId, path } });
+  await expect(image).toBeOK();
+  return "data:image/png;base64," + (await image.body()).toString("base64");
+}
 
 for (const compatible of [true, false]) test("模型输入自主选材" + (compatible ? "换模型完整提交四图" : "超限时保留草稿且独立镜头继续"), async ({ page }) => {
   const provider = await recordingProvider();
   try {
     const { projectId, path, prompt, mentions, read } = await dressScene(page, "select_114_" + Number(compatible), provider.baseUrl, true, compatible);
+    const { nodes } = await read();
+    const images = await Promise.all([0, 1, 2, 3].map(index =>
+      originalImage(page, projectId, nodes[index].data.outputs.image.value.url)));
+    expect(images[0]).not.toBe(images[1]);
+    expect(images.slice(2)).toEqual([images[1], images[0]]);
     const base = { mediaType: "image", providerId: "atelier", modelId: "sketch", ratio: "4:3" };
     if (!compatible) {
       provider.shots.push({ ...base, prompt, mentions });
@@ -41,11 +52,8 @@ for (const compatible of [true, false]) test("模型输入自主选材" + (compa
       prompt: text + " · 4:3",
       ratio: "4:3",
       n: 1,
-      images: Array(compatible ? 4 : 1).fill(expect.stringMatching(/^data:image\/png;base64,/)),
+      ...(compatible ? { images } : { image: images[0] }),
     }]);
-    const images = provider.requests[0].images as string[];
-    if (compatible) expect(images[0]).not.toBe(images[1]);
-    if (compatible) expect(images.slice(2)).toEqual([images[1], images[0]]);
   } finally { provider.close(); }
 });
 
@@ -90,11 +98,15 @@ test("自主选材并行执行独立镜头，派发后定向替换不改变已�
     const running = autonomousScene(page,projectId,path);
     await expect.poll(()=>provider.requests.length,{timeout:20000}).toBe(2);
     const before = (await read()).nodes[0].data.outputs.image.value;
+    const frozen = await originalImage(page, projectId, before.url);
     const upload = await uploadFixture(page,projectId,"新夏禾.png",Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64"));
     await placeFixtureReceipt(page,projectId,path,[upload],false,ids[0]);
     release();
     await running;
-    expect(provider.requests[1].images).toEqual(provider.requests[0].images);
+    for (const request of provider.requests) {
+      expect(request.image).toBe(frozen);
+      expect(request).not.toHaveProperty("images");
+    }
     const list = "/api/asset-library/generation-history";
     const works = (await (await page.request.get(list,{params:{projectId}})).json()).data.items;
     expect(works).toHaveLength(2);
