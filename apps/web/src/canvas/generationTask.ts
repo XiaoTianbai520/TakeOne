@@ -6,6 +6,7 @@ import type { MediaType } from "../mediaModels";
 import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
 import { useEditor, type CanvasEditor } from "./editor";
 import type { CanvasNode } from "./files";
+import { forget, receiptKey, remember, submission } from "./generationRecovery";
 import { queueProgress, type QueueTask } from "../comfyQueue";
 
 type Task = QueueTask & {
@@ -88,6 +89,7 @@ export function useGenerationTask(node: CanvasNode) {
   useEffect(() => {
     if (!job || !output || !terminal(output)) return;
     packet.current = undefined;
+    if (job.owner === owner) forget(receiptKey(editor,owner,node.id,job.key));
     if (output.status !== "completed") return;
     if (node.type !== output.mediaType + "Node" || output.resultFiles?.length !== 1 ||
         output.resultAssets?.length !== 1 || !output.resultAssets[0].resultId || !output.resultAssets[0].version || output.resultAssets[0].url !== output.resultFiles[0]) {
@@ -126,7 +128,10 @@ export function useGenerationTask(node: CanvasNode) {
     } catch (error) {
       if (axios.isAxiosError(error) && error.response && error.response.status < 500 && currentUser(owner)) {
         packet.current = undefined;
-        mark(job?.key === idempotencyKey ? undefined : job, { owner, key: idempotencyKey });
+        if (job?.key !== idempotencyKey) {
+          forget(receiptKey(editor,owner,node.id,idempotencyKey));
+          mark(job, { owner, key: idempotencyKey });
+        }
         setMessage(errorText(error));
       }
       // 未知结果只按原键查询。只有明确的 404 允许本人主动重放原包。
@@ -152,8 +157,17 @@ export function useGenerationTask(node: CanvasNode) {
       setSending(false);
       return;
     }
-    const canvasInput = { path: editor.path, fileId: editor.fileId, revision: editor.revision(), nodeId: node.id };
-    await send(idempotencyKey, { ...input, canvasInput, projectId, idempotencyKey });
+    const data = submission(editor,node.id,idempotencyKey,input);
+    const receipt = receiptKey(editor,owner,node.id,idempotencyKey);
+    await remember(receipt,data);
+    if (!currentUser(owner) || marked !== editor.store.getState().document) {
+      forget(receipt);
+      mark(job,marker);
+      setMessage("画布已更改，请核对后重新生成");
+      setSending(false);
+      return;
+    }
+    await send(idempotencyKey,data);
   }
 
   async function cancel() {
@@ -169,11 +183,26 @@ export function useGenerationTask(node: CanvasNode) {
     } finally { setCancelling(false); }
   }
 
-  function retry() {
-    const original = packet.current;
-    if (!key || !original || original.idempotencyKey !== key || !currentUser(owner) || !unconfirmed || sending) return;
+  async function retry(data:object, revision?:string) {
+    if (!key || !currentUser(owner) || !unconfirmed || sending) return;
     setSending(true);
-    void send(key, original.data);
+    setMessage("");
+    try {
+      await queryClient.cancelQueries({queryKey});
+      const found = await request<Task>({url:tasks+"/by-key",params:{projectId,idempotencyKey:key}});
+      if (currentUser(owner)) queryClient.setQueryData(queryKey,validate(found));
+    } catch (error) {
+      if (!missing(error)) {
+        setMessage(errorText(error));
+      } else {
+        const state = editor.store.getState();
+        const marker = pending(state.document.nodes.find(n=>n.id===node.id && n.type===node.type));
+        if (currentUser(owner) && marker?.owner===owner && marker.key===key &&
+            (!revision || (state.status==="saved" && editor.revision()===revision))) {
+          await send(key,data);
+        } else setMessage("画布版本已变化，请核对生成历史");
+      }
+    } finally { setSending(false); }
   }
 
   let status = "";
@@ -189,5 +218,7 @@ export function useGenerationTask(node: CanvasNode) {
   else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";
   return { status, message, busy, submit, cancelling,
     cancel: task && !terminal(task) && task.canCancel !== false ? cancel : undefined,
-    retry: unconfirmed && key && packet.current?.idempotencyKey === key ? retry : undefined };
+    recovery: unconfirmed && key && !sending ? {
+      key, original:packet.current?.idempotencyKey===key ? packet.current.data : undefined, send:retry,
+    } : undefined };
 }

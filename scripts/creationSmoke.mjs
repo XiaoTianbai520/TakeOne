@@ -94,7 +94,11 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         expect(req.method()).toBe("POST");
         expect(data).toEqual({...media.preview.request.body, modelId:doc().nodes[3].data.modelId,
           ...doc().nodes[3].data.parameters, canvasInput:{...media.preview.request.body.canvasInput,revision:snapshot.revision}});
-        await replay(data.modelId === "textOnly" ? media.incompatible : media.preview);
+        if(scenario==="retryChanged" && submits.length) {
+          const changed = structuredClone(media.preview);
+          changed.response.body.data.fields.revision = "new-model";
+          await replay(changed);
+        } else await replay(data.modelId === "textOnly" ? media.incompatible : media.preview);
         return true;
       }
       if (pathname === media.submit.request.url) {
@@ -106,7 +110,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         expect(data).toEqual({...media.submit.request.body,idempotencyKey:key,
           canvasInput:{ ...media.submit.request.body.canvasInput,revision:snapshot.revision }});
         submits.push(data);
-        if (submits.length===1 && ["recover","retry"].includes(scenario)) await route.abort();
+        if (submits.length===1 && (scenario==="recover" || scenario.startsWith("retry"))) await route.abort();
         else await ok({...media.submit.response.body.data,idempotencyKey:key});
         return true;
       }
@@ -114,7 +118,8 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         const key = submits.at(-1)?.idempotencyKey;
         if (pathname.endsWith("/by-key")) {
           expect(Object.fromEntries(searchParams)).toEqual({projectId:"8",idempotencyKey:key});
-          if(scenario==="retry" && submits.length===1) {
+          if(scenario.startsWith("retry") && submits.length===1 && outcome==="recover") {
+            lookups.push("404");
             await replay(media.privateTask);
             return true;
           }
@@ -369,12 +374,48 @@ async function generationCheck(page,baseUrl,theme,scenario) {
     await expect(generate).toBeEnabled();
     await generate.click();
     await expect.poll(()=>submits.length).toBe(1);
-    if (scenario==="retry") {
+    if (scenario.startsWith("retry")) {
       const retry = button(page,"按原请求重试");
+      const stored = () => page.evaluate(key => Object.entries(sessionStorage)
+        .filter(([name])=>name.includes(key)).map(([,value])=>JSON.parse(value)), submits[0].idempotencyKey);
+      if (scenario!=="retry") {
+        if(scenario==="retryOwner") await page.evaluate(key => {
+          const item = Object.keys(sessionStorage).find(name=>name.includes(key));
+          sessionStorage.setItem(item.replace("[12,","[13,"),sessionStorage.getItem(item));
+          sessionStorage.removeItem(item);
+        },submits[0].idempotencyKey);
+        await page.reload();
+        await select();
+        if (scenario==="retryRevision") {
+          await page.getByRole("textbox",{name:"创作提示词"}).fill("新提示");
+          await expect.poll(()=>doc().nodes[3].data.prompt).toBe("新提示");
+        }
+        const reason = {retryChanged:"原请求不一致",retryRevision:"画布版本已变化",retryOwner:"本标签页没有原请求"}[scenario];
+        if (reason) {
+          await expect(page.getByRole("alert")).toContainText(reason,{timeout:10000});
+          await expect(retry).toHaveCount(0);
+          await expect(generate).toBeDisabled();
+          expect(submits).toHaveLength(1);
+          expect(doc().nodes[3].data.outputs).toEqual(old);
+          expect(errors).toEqual([]);
+          return;
+        }
+      }
       await expect(retry).toBeEnabled({timeout:10000});
       await expect(generate).toBeDisabled();
       expect(submits).toHaveLength(1);
+      expect(await stored()).toEqual([{revision:submits[0].canvasInput.revision,digest:expect.stringMatching(/^[a-f0-9]{64}$/)}]);
+      const queries = lookups.length;
+      if (scenario==="retryFound") settle("complete");
       await retry.click();
+      await expect.poll(()=>lookups.length).toBeGreaterThan(queries);
+      if (scenario==="retryFound") {
+        await expect(generate).toBeEnabled();
+        expect(submits).toHaveLength(1);
+        expect(await stored()).toEqual([]);
+        expect(errors).toEqual([]);
+        return;
+      }
       await expect.poll(()=>submits.length).toBe(2);
       expect(submits[1]).toEqual(submits[0]);
       await expect(page.getByText(/生成中 60%/)).toBeVisible();
@@ -533,7 +574,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

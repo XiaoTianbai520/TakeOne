@@ -256,9 +256,10 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     if (!before || hashKey([before.data?.generation]) !== hashKey([marker])) return;
     const next = await readCanvasDocument(files,path);
     if (next.fileId !== snapshot.fileId) throw new Error("画布文件已被替换，请重新打开");
-    if (saving || revision !== initial || next.revision === initial) return;
+    if (saving) await saving;
+    if (revision !== initial || next.revision === initial) return;
     const local = store.getState();
-    if (local.status === "conflict" || local.status === "error") return;
+    if (local.status === "error" || local.status === "conflict" && local.document === saved) return;
     let document = next.document;
     if (local.document !== saved) {
       const delivered = next.document.nodes.find(node => node.id === id);
@@ -276,7 +277,12 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     redoHistory.length = 0;
     saved = next.document;
     revision = next.revision;
-    store.setState({document, ...historyState()});
+    // 请求与查询交错时自动保存可能已收到 409。上面逐项核对仅差本次交付后，
+    // 使用刚读回的文件版本条件保存一次，有其他改动时仍由正常冲突流程处理。
+    if (local.status === "conflict") {
+      store.setState({ document, status:"pending", error:"", ...historyState() });
+      await flush();
+    } else store.setState({document, ...historyState()});
   }
 
   async function refreshIfSaved() {

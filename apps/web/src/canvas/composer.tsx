@@ -8,6 +8,7 @@ import type { CanvasNode } from "./files";
 import { available, disconnect, promptOf, setPrompt, splicePrompt } from "./mentions";
 import { kind, label, nodeLabels } from "./nodeTypes";
 import { getNodeOutputMedia, hasNodeOutput } from "./connections";
+import { useGenerationRecovery } from "./generationRecovery";
 import type { useGenerationTask } from "./generationTask";
 import { modelParameters } from "./modelParameters";
 import { ModelInputPreview } from "./modelInputPreview";
@@ -61,7 +62,9 @@ export function Composer({ node: rendered, task, onSubmit }: {
     const next = models[i];
     const { providerId, modelId } = next;
     const defaults = "type" in next ? modelParameters(next.type, next, parameters, () => {}).values : {};
-    patch({ providerId, modelId, parameters: { ...defaults, ...parameters } });
+    // 清空的选项在保存时会省略，切换时也不能用 undefined 覆盖新模型的默认值。
+    const kept = Object.fromEntries(Object.entries(parameters).filter(([,value]) => value !== undefined));
+    patch({ providerId, modelId, parameters: { ...defaults, ...kept } });
   }
   const selected = model && "type" in model ? model : undefined;
   const form = selected ? modelParameters(selected.type, selected, parameters, change =>
@@ -86,9 +89,11 @@ export function Composer({ node: rendered, task, onSubmit }: {
       el.setSelectionRange(cursor, cursor);
     });
   }
-  const submit = selected && task && refs.fields.revision ? () => void task.submit({
+  const inputFields = selected && refs.fields.revision ? {
     mediaType: selected.type, providerId: selected.providerId, modelId: selected.modelId, ...parameters, ...refs.fields,
-  }) : onSubmit;
+  } : undefined;
+  const submit = inputFields && task ? () => void task.submit(inputFields) : onSubmit;
+  const {retry,warning} = useGenerationRecovery(node.id,task?.recovery,problem ? undefined : inputFields);
   const locked = !submit || !!problem || !model || sources.some(n => !hasNodeOutput(n)) || !!task?.busy;
   const button = k === "text" ? "写作" : hasNodeOutput(node) ? "重新生成" : "生成";
   return (
@@ -176,13 +181,13 @@ export function Composer({ node: rendered, task, onSubmit }: {
           <SlidersHorizontal size={16} />
         </Button>
         {task?.cancel && <Button variant="ghost" isDisabled={task.cancelling} onClick={task.cancel}>取消任务</Button>}
-        {task?.retry && <Button variant="ghost" onClick={task.retry}>按原请求重试</Button>}
+        {retry && <Button variant="ghost" onClick={retry}>按原请求重试</Button>}
         <Button variant="ghost" className="nc-primary" isDisabled={locked || !prompt.trim()} onClick={submit}>
           {button}<ArrowUp size={16} />
         </Button>
       </div>
       {form?.required}
-      {(problem || task?.message) && <p role="alert">{problem || task?.message}</p>}
+      {(problem || task?.message || warning) && <p role="alert">{problem || task?.message || warning}</p>}
       {more && <div className="nc-more">
         {form?.fields}
         <details>

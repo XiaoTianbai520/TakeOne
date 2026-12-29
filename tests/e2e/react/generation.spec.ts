@@ -90,7 +90,9 @@ test("画布文生图单件交付、拒绝批量、重放、刷新和主动重�
       await expect(running).toBeOK();
       expect((await running.json()).data).toEqual({ status: "running", mediaType:"image" });
       expect((await peer.request.get(endpoint, { params: { ...params, nodeId:"other" } })).status()).toBe(404);
-      expect((await peer.request.get(endpoint, { params: { ...params, fileId:crypto.randomUUID() } })).status()).toBe(409);
+      const wrongFile = await peer.request.get(endpoint, { params: { ...params, fileId:crypto.randomUUID() } });
+      expect(wrongFile.status()).toBe(404);
+      expect((await wrongFile.json()).data).toEqual({ code:"NOT_FOUND" });
       pending!.end(JSON.stringify({ images: [pixel] }));
       const result = async () => (await (await peer.request.get(endpoint,{params})).json()).data;
       await expect.poll(async () => (await result()).status).toBe("completed");
@@ -202,13 +204,23 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     await page.getByText("模型输入预览").click();
     await expect(button("生成")).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: ".tmp/react/image-generation-light.png", animations: "disabled" });
+    // 第一次未送达，刷新后核对原请求并显式重试。第二次已受理但响应丢失，只能查原任务。
+    const attempts: object[] = [];
     await page.route("**/api/ai/media/tasks", async route => {
-      await route.fetch();
+      attempts.push(route.request().postDataJSON());
+      if (attempts.length === 2) await expect(await route.fetch()).toBeOK();
       await route.abort("connectionreset");
     });
     const submitted = page.waitForRequest(req => req.url().endsWith(url));
     await button("生成").click();
     const data = (await submitted).postDataJSON();
+    await expect(button("按原请求重试")).toBeEnabled();
+    await page.reload();
+    await page.getByRole("heading",{name:"图片",exact:true}).click();
+    await expect(button("按原请求重试")).toBeEnabled();
+    expect(attempts).toEqual([data]);
+    expect(calls).toHaveLength(0);
+    await button("按原请求重试").click();
     const result = page.getByRole("img", {name:"图片",exact:true});
     await expect(result).toBeVisible();
     const lookup = (id: number) => page.request.get(url + "/by-key", {
@@ -218,6 +230,7 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     await expect(recovered).toBeOK();
     const status = (await recovered.json()).data;
     expect(status.status).toBe("completed");
+    expect(attempts).toEqual([data,data]);
     expect(status.requestPayload).toBeUndefined();
     expect(status.workflowDefinitionSnapshot).toBeUndefined();
     expect((await lookup(other)).status()).toBe(404);
