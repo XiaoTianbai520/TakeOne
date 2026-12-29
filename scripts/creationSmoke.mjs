@@ -265,6 +265,9 @@ async function writingCheck(page, baseUrl, theme, scenario) {
       await expect(proposal.getByRole("alert")).toContainText("冲突");
       await expect(button(page,"接受")).toBeDisabled();
       await proposal.getByText("对照原文和最新正文").click();
+      await expect(proposal.getByRole("heading",{name:"原文",exact:true})).toBeVisible();
+      await expect(proposal.getByRole("heading",{name:"最新正文",exact:true})).toBeVisible();
+      await expect(proposal).toContainText("暂无原文");
       await expect(proposal).toContainText("另一份原文");
       await shot(page,theme,"draft-conflict");
       await button(page,"放弃").click();

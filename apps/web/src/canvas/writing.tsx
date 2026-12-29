@@ -217,8 +217,10 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       </> : proposal.text}</p>
       {message && <p role="alert">{message}</p>}
       {conflict && <details><summary>对照原文和最新正文</summary>
-        <p className="nc-proposal">{proposal.before}</p>
-        <p className="nc-proposal">{body.data?.text}</p>
+        <h4 className="mt-3 mb-1 font-semibold">原文</h4>
+        <p className="nc-proposal">{proposal.before || "暂无原文"}</p>
+        <h4 className="mt-3 mb-1 border-t border-border pt-3 font-semibold">最新正文</h4>
+        <p className="nc-proposal">{body.isFetching ? "正在读取…" : body.isError ? "正文读取失败" : body.data?.text || "暂无正文"}</p>
       </details>}
       <footer className="nc-row">
         <small>{part ? "选段修改" : "全文修改"}</small>
