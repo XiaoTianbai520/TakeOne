@@ -22,6 +22,7 @@ import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureReq
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspacefile.CanvasInput;
+import com.toonflow.server.service.workspacefile.TextSource;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayInputStream;
@@ -353,8 +354,29 @@ public class MediaTaskService {
     }
 
     public void withdrawDraftKey(long userId, long projectId, String path, String fileId, String nodeId, String key) {
-        workspaceFileService.withdrawDraftKey(projectId, path, fileId, userId, nodeId, key,
+        workspaceFileService.withdrawDraftKey(new TextSource.Canvas(projectId, path, fileId, null), userId, nodeId, key,
                 () -> findByIdempotencyKey(userId, key) != null);
+    }
+
+    public record Withdrawal(boolean withdrawn, String revision) {}
+
+    public Withdrawal withdrawDraft(ProjectAccess access, JsonNode body) {
+        var fields = Set.of("projectId", "path", "fileId", "revision", "nodeId", "idempotencyKey");
+        for (var item : body.properties()) {
+            if (!fields.contains(item.getKey())) throw new BusinessException(400, "不支持该字段，请移除后重新提交",
+                    Map.of("code", "UNSUPPORTED_FIELD", "field", item.getKey()));
+        }
+        String key = body.path("idempotencyKey").textValue();
+        String revision = body.path("revision").textValue();
+        String nodeId = body.path("nodeId").textValue();
+        if (revision == null || key == null || !key.equals(normalizeIdempotencyKey(key))
+                || nodeId == null || nodeId.isBlank() || nodeId.length() > 255) throw CanvasInput.invalid();
+        var canvas = new TextSource.Canvas(access.projectId(), body.path("path").textValue(),
+                body.path("fileId").textValue(), revision);
+        String next = workspaceFileService.withdrawDraftKey(canvas, access.userId(), nodeId, key,
+                () -> findByIdempotencyKey(access.userId(), key) != null);
+        if (next == null) throw new BusinessException(409, "画布或任务已变化，请重新核对", Map.of("code", "FILE_VERSION_CONFLICT"));
+        return new Withdrawal(true, next);
     }
 
     /** 助手只等待已经幂等入队的任务。对话中断后仍可用原键恢复，不重发生成请求。 */

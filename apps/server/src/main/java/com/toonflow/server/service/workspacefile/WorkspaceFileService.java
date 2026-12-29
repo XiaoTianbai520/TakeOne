@@ -352,14 +352,16 @@ public class WorkspaceFileService {
     }
 
     /** 仅撤回指定画布、节点和本人未入队的恢复键。在与任务提交相同的画布锁内重读最新人工改动。 */
-    public void withdrawDraftKey(long pid, String path, String fileId, long userId, String nodeId, String key,
-                                 java.util.function.BooleanSupplier submitted) {
-        projects.authorizeCanvas(pid, userId);
-        tx.executeWithoutResult(status -> {
-            lockWriter(pid, userId);
-            media.lockFile(fileId, pid, path, null);
-            if (submitted.getAsBoolean()) return;
-            var source = requireReadVersion(pid, path, fileId, null);
+    public String withdrawDraftKey(TextSource.Canvas canvas, long userId, String nodeId, String key,
+                                   java.util.function.BooleanSupplier submitted) {
+        return tx.execute(status -> {
+            long project = projects.authorizeCanvas(canvas.projectId(), userId).projectId();
+            lockWriter(project, userId);
+            // 版本不符只返回冲突码，不附带当前文件摘要、修改人等详情。
+            media.lockFile(canvas.fileId(), project, canvas.path(),
+                    canvas.revision() == null ? null : Long.valueOf(canvas.revision()));
+            if (submitted.getAsBoolean()) return null;
+            var source = requireReadVersion(project, canvas.path(), canvas.fileId(), canvas.revision());
             var doc = canvasDocument(source);
             for (var node : doc.path("nodes")) {
                 if (!nodeId.equals(node.path("id").textValue())
@@ -369,9 +371,10 @@ public class WorkspaceFileService {
                         || userId != data.at("/generation/owner").longValue()) continue;
                 data.remove("generation");
                 byte[] bytes = doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                writeBytes(pid, path, userId, bytes, false, Long.toString(source.revision()), fileId, source.sha256(), "utf-8");
-                return;
+                return writeBytes(canvas.projectId(), canvas.path(), userId, bytes, false,
+                        Long.toString(source.revision()), canvas.fileId(), source.sha256(), "utf-8").revision();
             }
+            return null;
         });
     }
 

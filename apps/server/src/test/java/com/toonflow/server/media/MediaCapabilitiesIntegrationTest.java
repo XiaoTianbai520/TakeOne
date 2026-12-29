@@ -60,6 +60,42 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void withdrawOnlyMyUnsubmittedDraftOnTheSameCanvasRevision() throws Exception {
+        var user = register("withdraw", "Passw0rd!123");
+        var stranger = register("stranger", "Passw0rd!123");
+        long project = user.request("POST", "/api/workspaces/projects", Map.of("name", "归来")).data().path("id").asLong();
+        var samples = cases();
+        var sample = samples.get("withdraw");
+        var request = (ObjectNode) sample.at("/request/body").deepCopy();
+        String url = sample.at("/request/url").asText();
+        var doc = board();
+        var data = (ObjectNode) doc.at("/nodes/1/data");
+        data.putObject("generation").put("owner", userId(user)).set("key", request.get("idempotencyKey"));
+        var saved = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc));
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        request.put("projectId", project).put("fileId", saved.dataText("id")).put("revision", saved.dataText("revision"));
+        var denied = stranger.request("POST", url, request);
+        assertThat(denied.status()).isEqualTo(samples.at("/withdrawDenied/response/status").intValue());
+        assertThat(denied.data()).isEqualTo(samples.at("/withdrawDenied/response/body/data"));
+        for (String field : List.of("fileId", "nodeId", "idempotencyKey", "revision")) {
+            var conflict = user.request("POST", url, request.deepCopy().put(field, "123456"));
+            assertThat(conflict.status()).as(field).isEqualTo(samples.at("/withdrawConflict/response/status").intValue());
+            assertThat(conflict.data()).isEqualTo(samples.at("/withdrawConflict/response/body/data"));
+        }
+        assertThat(user.request("POST", url, request.deepCopy().put("revision", 1)).status()).isEqualTo(400);
+        assertThat(user.request("POST", url, request.deepCopy().put("owner", 123)).status()).isEqualTo(400);
+        var withdrawn = user.request("POST", url, request);
+        assertThat(withdrawn.status()).as(withdrawn.raw()).isEqualTo(sample.at("/response/status").intValue());
+        var latest = read(user, project);
+        assertThat(withdrawn.data()).isEqualTo(((ObjectNode) sample.at("/response/body/data").deepCopy())
+                .put("revision", latest.dataText("revision")));
+        assertThat(latest.dataText("revision")).isNotEqualTo(saved.dataText("revision"));
+        data.remove("generation");
+        assertThat(json.readTree(latest.dataText("text"))).isEqualTo(doc);
+        assertThat(user.request("GET", "/api/ai/media/tasks?projectId=" + project, null).data()).isEmpty();
+    }
+
+    @Test
     void waitingAndRetiredInputsNeverReachAModel() throws Exception {
         var user = register("waiting", "Passw0rd!123");
         long project = user.request("POST", "/api/workspaces/projects", Map.of("name", "归来")).data().path("id").asLong();
@@ -194,6 +230,13 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(pending.status()).as(pending.raw()).isEqualTo(200);
             assertThat(pending.data().get("resultAssets")).isEmpty();
             assertThat(received.await(10, TimeUnit.SECONDS)).as(pending.raw()).isTrue();
+            var withdraw = ((ObjectNode) samples.at("/withdraw/request/body").deepCopy())
+                    .put("projectId", project).put("fileId", fileId).put("revision", saved.dataText("revision"));
+            for (TestHttp caller : List.of(user, peer)) {
+                var blockedWithdraw = caller.request("POST", samples.at("/withdraw/request/url").asText(), withdraw);
+                assertThat(blockedWithdraw.status()).isEqualTo(409);
+                assertThat(blockedWithdraw.data()).isEqualTo(samples.at("/withdrawConflict/response/body/data"));
+            }
             String id = pending.dataText("id");
             String recover = samples.at("/recover/request/url").asText().replace("projectId=8", "projectId=" + project);
             String shared = samples.at("/shared/request/url").asText().replace("projectId=8", "projectId=" + project)

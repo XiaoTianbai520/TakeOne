@@ -201,6 +201,13 @@ public class MediaGenerationController {
                 access.userId(), access.projectId(), mediaType, body, idempotencyKey));
     }
 
+    @PostMapping("/api/ai/media/tasks/withdraw-draft")
+    public ApiResponse<MediaTaskService.Withdrawal> withdrawDraft(HttpServletRequest request) throws IOException {
+        JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
+        ProjectAccess access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
+        return ApiResponse.success(taskService.withdrawDraft(access, body));
+    }
+
     /** 页面重载可能丢失提交响应。只查询同一项目内本人已提交的任务，绝不触发入队。 */
     @GetMapping("/api/ai/media/tasks/by-key")
     public ApiResponse<Map<String, Object>> recoverTask(
