@@ -24,3 +24,14 @@ export function newContentNode(type: NodeType, position: CanvasNode["position"],
   const { width, height } = kinds[type];
   return { id, type, position, width, height, data: { label, prompt: "", mentions: [], parameters: {} } };
 }
+
+export function assetNames(nodes: CanvasNode[], except?: string) {
+  return new Set(nodes.filter(n => n.type !== "canvasGroup" && n.id !== except).map(n => label(n).trim()));
+}
+
+export function nextAssetName(nodes: CanvasNode[], base: string) {
+  const names = assetNames(nodes);
+  let name = base.trim();
+  for (let i = 1; names.has(name); i++) name = base.trim() + " " + i;
+  return name;
+}

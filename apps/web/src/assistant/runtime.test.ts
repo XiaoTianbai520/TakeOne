@@ -156,6 +156,40 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     expect(writes).toHaveLength(1);
   });
 
+  it("助手保存期间人工新建同名节点，保留人工名称并更新批内提及及其位置", async () => {
+    const saved = canvas.reload.response.body.data;
+    const files = projectFiles(8,user.id);
+    const editor = createEditor(files,"book.json",{...saved,document:JSON.parse(saved.text)});
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<string>();
+    let writes = 0;
+    files.writeJsonSnapshot = async () => {
+      started.resolve();
+      return ++writes === 1 ? pending.promise : String(9+writes);
+    };
+    vi.spyOn(api,"request").mockImplementation(async () => ok(true));
+    const shot = {count:1,providerId:"studio",modelId:"clip"};
+    const result = canvasCall(editor,user.id,{type:"canvasCall",callId:"prepare",name:"prepareGeneration",
+      args:{shots:[
+        {...shot,nodeId:"photo",mediaType:"image",prompt:"岸",parameters:{}},
+        {...shot,nodeId:"movie",mediaType:"video",prompt:"@图片@海",parameters:{mentions:[
+          {sourceId:"photo",start:0,end:3},{sourceId:"img",start:3,end:5},
+        ]}},
+      ]}},new AbortController().signal);
+    await started.promise;
+    editor.edit(doc => ({...doc,nodes:[...doc.nodes,{id:"manual",type:"imageNode",width:304,height:178,
+      position:{x:0,y:0},data:{label:"图片",prompt:"",parameters:{},mentions:[]}}]}),true);
+    pending.resolve("10");
+    await result;
+    const {nodes} = editor.store.getState().document;
+    expect(nodes.find(node => node.id==="manual")?.data?.label).toBe("图片");
+    expect(nodes.find(node => node.id==="photo")?.data?.label).toBe("图片 1");
+    expect(nodes.at(-1)?.data).toMatchObject({prompt:"@图片 1@海",mentions:[
+      {sourceId:"photo",start:0,end:5},{sourceId:"img",start:5,end:7},
+    ]});
+    expect(writes).toBe(2);
+  });
+
   it("新对话默认需审批；切换已有对话的审批模式调用 PATCH 且不触发生成或消费确认卡", async () => {
     const requestSpy = vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/get") {

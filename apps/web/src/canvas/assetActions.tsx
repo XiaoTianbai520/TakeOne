@@ -8,18 +8,9 @@ import { useCanvas, useEditor } from "./editor";
 import type { CanvasDocument, CanvasNode } from "./files";
 import { disconnect, rewriteReferences } from "./mentions";
 import { adjacentPosition } from "./attachMedia";
-import { label } from "./nodeTypes";
+import { assetNames, label, nextAssetName } from "./nodeTypes";
 
-export function assetNames(nodes: CanvasNode[], except?: string) {
-  return new Set(nodes.filter(n => n.type !== "canvasGroup" && n.id !== except).map(n => label(n).trim()));
-}
-
-export function nextAssetName(nodes: CanvasNode[], base: string) {
-  const names = assetNames(nodes);
-  let name = base.trim();
-  for (let i = 1; names.has(name); i++) name = base.trim() + " " + i;
-  return name;
-}
+export { assetNames, nextAssetName };
 
 export function removeAsset(current: CanvasDocument, id: string) {
   for (const edge of current.edges) {

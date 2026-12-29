@@ -6,7 +6,7 @@ import { saveCanvasText, type CanvasTextRef } from "@/lib/canvasText";
 import { errorText } from "../session";
 import { getNodeOutputMedia } from "./connections";
 import { rewriteReferences } from "./mentions";
-import { label } from "./nodeTypes";
+import { label, nextAssetName, nodeLabels } from "./nodeTypes";
 import { readCanvasDocument, writeCanvasDocument, type CanvasDocument, type ProjectFiles } from "./files";
 
 type State = {
@@ -50,10 +50,18 @@ function mergeCommittedData(before: CanvasDocument, committed: CanvasDocument, l
   if (!added.length) return applied ? { ...latest, nodes } : latest;
   const targets = new Set(added.map(node => node.id));
   const incoming = committed.edges.filter(edge => targets.has(edge.target));
-  let merged = { ...latest, nodes:[...nodes,...added], edges:[...latest.edges,...incoming] };
+  for (const node of added) {
+    const name = label(node);
+    const base = nodeLabels[node.type as keyof typeof nodeLabels] ?? name;
+    const next = nodes.some(item => label(item) === name) ? nextAssetName(nodes,base) : name;
+    const appended = next === name ? node : { ...node,data:{...node.data,label:next} };
+    nodes.push(appended);
+    current.set(node.id,appended);
+    previous.set(node.id,node.data);
+  }
+  let merged = { ...latest, nodes, edges:[...latest.edges,...incoming] };
   // 只重建新节点的引用。写入期间删除或改名的上游按人工操作处理。
   for (const edge of incoming) {
-    if (targets.has(edge.source)) continue;
     const source = current.get(edge.source);
     if (source && previous.get(source.id)?.label === source.data?.label) continue;
     merged = rewriteReferences(merged, edge.source, source && label(source), edge.target);
