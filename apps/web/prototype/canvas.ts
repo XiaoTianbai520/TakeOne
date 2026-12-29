@@ -32,7 +32,7 @@ const sample: Record<string, any>[] = [
   pic("b", "夏禾 · 角色参考", 1, 398, 285),
   {
     id: "v",
-    type: "videoGenerationNode",
+    type: "videoNode",
     position: { x: 822, y: 48 },
     data: {
       label: "镜头 01 · 站台",
@@ -47,7 +47,7 @@ const sample: Record<string, any>[] = [
   },
   ...[5, 4].map((n, i) => ({
     id: "shot" + n,
-    type: "videoGenerationNode",
+    type: "videoNode",
     position: { x: 822, y: 300 + i * 252 },
     data: {
       label: i ? "镜头 03 · 灯塔" : "镜头 02 · 月台",
@@ -68,7 +68,7 @@ export const focusKind = scene === "image-inline" ? "image" : scene === "audio-i
 if (focusKind)
   sample[3] = {
     id: "v",
-    type: focusKind + "GenerationNode",
+    type: focusKind + "Node",
     position: { x: 822, y: 48 },
     data: {
       label: focusKind === "image" ? "镜头 02 · 月台" : "旁白",
@@ -210,4 +210,14 @@ export function previewPrompt(projectId: number, input: { path: string; fileId: 
   const file = projectStore(projectId).find(input.path);
   if (file.id !== input.fileId) throw Error("样例画布已变更");
   return file.doc.nodes.find((n: { id: string }) => n.id === input.nodeId)?.data.prompt || "";
+}
+
+// 演示媒体包含本地地址和模拟剪辑，不能交给正式画布读写接口。
+export async function readDemo(files: ReturnType<typeof createStore>["files"], path: string) {
+  const { text, fileId, revision } = await files.readTextSnapshot(path);
+  return { document: JSON.parse(text), fileId, revision };
+}
+
+export async function writeDemo(files: ReturnType<typeof createStore>["files"], path: string, doc: unknown) {
+  return files.writeJsonSnapshot(path, doc);
 }

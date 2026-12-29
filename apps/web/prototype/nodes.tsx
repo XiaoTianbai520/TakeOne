@@ -31,7 +31,7 @@ import { Overlay, Sequence, Splice, source, clock, type Cut } from "./splice";
 import { availableMedia, recordResult } from "./library";
 import "./nodes.css";
 
-const types = { text: "textNode", image: "imageGenerationNode", video: "videoGenerationNode", audio: "audioGenerationNode" } as const;
+const types = { text: "textNode", image: "imageNode", video: "videoNode", audio: "audioNode" } as const;
 type Kind = keyof typeof types;
 const names = { text: "文本", image: "图片", video: "视频", audio: "音频" };
 const samples = {
