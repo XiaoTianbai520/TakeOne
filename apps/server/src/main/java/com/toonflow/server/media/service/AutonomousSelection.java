@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -32,8 +33,9 @@ public final class AutonomousSelection {
     }
 
     public record Choice(String label, ObjectNode request, String problem) {
-        public void requireReady() {
-            if (!problem.isEmpty()) throw new BusinessException(400, problem, null);
+        /** 未获准写入时不向画布传递任何原始请求或素材标识。 */
+        public static Choice rejected(String reason) {
+            return new Choice("", null, reason);
         }
     }
 
@@ -55,7 +57,7 @@ public final class AutonomousSelection {
                 doc.withArray("edges").addObject().put("id", UUID.randomUUID().toString())
                         .put("source", id).put("target", nodeId);
             }
-            if (!sources.isEmpty()) throw new BusinessException(409, "请先确认分享并放入当前画布", null);
+            if (!sources.isEmpty()) return Choice.rejected("请先确认分享并放入当前画布");
             var node = com.toonflow.server.service.workspacefile.CanvasMedia.addNode(doc, nodeId, type, nodeId, 0, 0);
             var target = node.withObjectProperty("data");
             for (String key : List.of("providerId", "modelId", "prompt", "mentions")) target.set(key, data.get(key));
@@ -64,7 +66,14 @@ public final class AutonomousSelection {
             target.set("parameters", parameters);
             request.remove("mentions");
             request.putObject("canvasInput").put("path", path).put("nodeId", nodeId);
-            var selected = choose(user, project, type, CanvasInput.expand(files, user, project, file.fileId(), file.revision(), doc, nodeId, type), request);
+            CanvasInput input;
+            try {
+                input = CanvasInput.expand(files, user, project, file.fileId(), file.revision(), doc, nodeId, type);
+            } catch (BusinessException ex) {
+                if (!(ex.getData() instanceof Map<?, ?> details) || !"WAITING_FOR_INPUT".equals(details.get("code"))) throw ex;
+                return waiting(user, type, data, ex.getMessage());
+            }
+            var selected = choose(user, project, type, input, request);
             selected.request().remove("canvasInput");
             selected.request().set("mentions", data.get("mentions"));
             return selected;
@@ -73,12 +82,28 @@ public final class AutonomousSelection {
         }
     }
 
+    private Choice waiting(long user, String type, ObjectNode request, String reason) {
+        var model = media.listModels(user).stream().filter(item -> type.equals(item.get("type")))
+                .map(item -> mapper.<JsonNode>valueToTree(item)).filter(item -> sameModel(request, item))
+                .findFirst().orElseThrow(CanvasInput::invalid);
+        adjust(type, model, request);
+        DeclarativeMediaProviderEngine.validateDraftParameters(model, request);
+        if ("comfyui".equals(model.path("protocol").asText())) {
+            var target = workflows.resolveExecutionTarget(user, model.get("providerId").textValue(),
+                    model.get("modelId").textValue(), type);
+            if (target == null) throw CanvasInput.invalid();
+            new ComfyUiCanvas(target.version().getDefinitionJson(), workflows).validateDraft(request);
+        }
+        return new Choice("", request, reason);
+    }
+
     private Choice choose(long user, long project, String type, CanvasInput input, ObjectNode request) {
         var candidates = media.listModels(user).stream()
                 .filter(model -> type.equals(model.get("type")))
                 .map(model -> mapper.<JsonNode>valueToTree(model))
                 .sorted(Comparator.comparing(model -> !sameModel(request, model))).toList();
         String reason = "";
+        Choice draft = null;
         for (var model : candidates) {
             boolean workflow = "comfyui".equals(model.path("protocol").asText());
             // 自定义参数只对原工作流有意义，不可跨模型发送。
@@ -88,6 +113,7 @@ public final class AutonomousSelection {
             proposal.set("modelId", model.get("modelId"));
             adjust(type, model, proposal);
             try {
+                DeclarativeMediaProviderEngine.validateDraftParameters(model, proposal);
                 if (workflow) {
                     var target = workflows.resolveExecutionTarget(user, model.get("providerId").textValue(),
                             model.get("modelId").textValue(), type);
@@ -105,9 +131,14 @@ public final class AutonomousSelection {
             } catch (BusinessException ex) {
                 if (ex.getStatus() != 400) throw ex;
                 if (reason.isEmpty() || sameModel(request, model)) reason = ex.getMessage();
+                if (sameModel(request, model) && ex.getData() instanceof Map<?, ?> details
+                        && "MODEL_INPUT_INVALID".equals(details.get("code")) && details.containsKey("sourceId")) {
+                    draft = new Choice("", proposal, "没有可兼容的已配置模型。" + ex.getMessage());
+                }
             }
         }
-        return new Choice("", request, "没有可兼容的已配置模型。" + reason);
+        if (draft != null) return draft;
+        throw new BusinessException(400, "没有可兼容的已配置模型。" + reason, null);
     }
 
     private static boolean sameModel(JsonNode request, JsonNode model) {

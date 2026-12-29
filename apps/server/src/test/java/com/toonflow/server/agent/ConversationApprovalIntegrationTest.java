@@ -49,6 +49,8 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     private long userId;
     private long project;
     private JsonNode mediaProvider;
+    private volatile String toolReply;
+    private volatile String privateId;
     private volatile List<String> arrangedIds = List.of();
     private volatile CountDownLatch received;
     private volatile CountDownLatch release;
@@ -96,6 +98,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
 
     @BeforeEach
     void reset() {
+        toolReply = "";
         submitted.clear();
         received = new CountDownLatch(1);
         release = new CountDownLatch(0);
@@ -414,6 +417,78 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
+    void autonomousBatchKeepsOverLimitReferencesButOnlyArmsAndReportsTheReadyNode() throws Exception {
+        try (var run = new Conversation("自主生成图片，三图超限和独立镜头", Map.of("approvalMode", "autonomous"))) {
+            run.next("done");
+            run.reload();
+            assertThat(run.canvas.path("nodes")).hasSize(5);
+            var draft = run.canvas.at("/nodes/3");
+            var ready = run.canvas.at("/nodes/4");
+            assertThat(draft.at("/data/prompt").asText()).isEqualTo("@甲@乙@丙");
+            assertThat(draft.at("/data/mentions")).hasSize(3);
+            assertThat(draft.path("data").has("generation")).isFalse();
+            assertThat(draft.path("data").has("outputs")).isFalse();
+            assertThat(submitted).singleElement().satisfies(body -> assertThat(body.path("prompt").asText()).isEqualTo("图1 回眸"));
+            assertThat(ready.at("/data/outputs/image/value/resultId").asText()).isNotBlank();
+            var results = JSON.readTree(toolReply);
+            if (results.isTextual()) results = JSON.readTree(results.asText());
+            assertThat(results.at("/0/nodeId")).as(toolReply).isEqualTo(draft.get("id"));
+            assertThat(results.at("/0/reasons/0").asText()).contains("最多支持 2 张");
+            assertThat(results.at("/1/nodeId")).isEqualTo(ready.get("id"));
+            assertThat(results.at("/1/status").asText()).isEqualTo("completed");
+        }
+    }
+
+    @Test
+    void autonomousBatchExcludesUnsharedUploadsAndAdjustsTheApprovedCanvasShot() throws Exception {
+        privateId = TimelineMedia.upload(user, project, "private.png", "image/png",
+                java.util.Base64.getDecoder().decode(PIXEL)).path("id").asText();
+        try (var run = new Conversation("请生成图片，使用普通参考图，混合选材", Map.of("approvalMode", "autonomous",
+                "searchGrant", Map.of("canvas", "allow", "uploads", "project")))) {
+            run.next("done");
+            run.reload();
+            assertThat(run.canvas.path("nodes")).hasSize(2);
+            assertThat(run.canvas.toString()).doesNotContain(privateId, "私人原件");
+            var ready = run.canvas.at("/nodes/1");
+            assertThat(ready.at("/data/parameters").toString()).isEqualTo("{\"ratio\":\"16:9\"}");
+            assertThat(ready.at("/data/outputs/image/value/resultId").asText()).isNotBlank();
+            assertThat(submitted).singleElement().satisfies(body -> assertThat(body.path("prompt").asText()).isEqualTo("图1 远景"));
+            assertThat(toolReply).contains("确认分享", ready.path("id").asText(), "completed").doesNotContain(privateId, "私人原件");
+        }
+    }
+
+    @Test
+    void autonomousBatchSkipsDeniedSourcesAndOnlyKeepsWaitingInputsWithAnExplicitGrant() throws Exception {
+        var original = user.request("GET", "/api/settings/get", null).data();
+        ObjectNode restricted = original.deepCopy();
+        restricted.putObject("personalization").putObject("assetSearch")
+                .put("canvas", "ask").put("history", "ask").put("uploads", "ask").put("saved", "ask");
+        assertThat(user.request("PUT", "/api/settings/save", Map.of("settings", restricted)).status()).isEqualTo(200);
+        try {
+            for (boolean allowed : List.of(false, true)) {
+                submitted.clear();
+                try (var run = new Conversation("请生成图片，空参考和独立镜头", Map.of("approvalMode", "autonomous",
+                        "searchGrant", Map.of("canvas", allowed ? "allow" : "ask")))) {
+                    run.next("done");
+                    run.reload();
+                    assertThat(run.canvas.path("nodes")).hasSize(allowed ? 3 : 2);
+                    assertThat(submitted).singleElement().satisfies(body -> assertThat(body.path("prompt").asText()).isEqualTo("站台"));
+                    if (allowed) {
+                        assertThat(run.canvas.at("/nodes/1/data/prompt").asText()).isEqualTo("@空 远景");
+                        assertThat(run.canvas.at("/nodes/1/data").has("generation")).isFalse();
+                        assertThat(toolReply).contains("等待输入", "completed");
+                    } else {
+                        assertThat(run.canvas.toString()).doesNotContain("@空 远景");
+                        assertThat(toolReply).contains("选材范围", "completed").doesNotContain("@空 远景");
+                    }
+                }
+            }
+        } finally {
+            assertThat(user.request("PUT", "/api/settings/save", Map.of("settings", original)).status()).isEqualTo(200);
+        }
+    }
+
+    @Test
     void autonomousSelectionUsesASupportedRatioForOneResult() throws Exception {
         try (var run = new Conversation("自动选材并生成一张图", Map.of("approvalMode", "autonomous"))) {
             run.next("done");
@@ -667,6 +742,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             }
             var messages = body.get("messages");
             var last = messages.get(messages.size() - 1);
+            if ("tool".equals(last.path("role").asText())) toolReply = last.path("content").asText();
             boolean invoke = "user".equals(last.path("role").textValue());
             if (messages.toString().contains("擅自重试")
                     && messages.valueStream().filter(item -> item.has("tool_calls")).count() == 1) invoke = true;
@@ -697,6 +773,33 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                     shots.addObject().put("providerId", "sketch").put("modelId", "v1")
                             .put("mediaType", "image").put("prompt", prompt).put("ratio", "16:9");
                 }
+            }
+            if (last.path("content").toString().contains("空参考和独立镜头")) {
+                toolName = "generateMediaBatch";
+                var ready = input.deepCopy().put("mediaType", "image").put("prompt", "站台");
+                var shots = input.removeAll().putArray("shots");
+                var blocked = ready.deepCopy().put("prompt", "@空 远景");
+                blocked.putArray("mentions").addObject().put("sourceId", "empty").put("start", 0).put("end", 2);
+                shots.add(blocked).add(ready);
+            }
+            if (last.path("content").toString().contains("混合选材")) {
+                toolName = "generateMediaBatch";
+                var ready = input.deepCopy().put("mediaType", "image").put("ratio", "1:1").put("size", "4k");
+                var shots = input.removeAll().putArray("shots");
+                var blocked = ready.deepCopy().put("prompt", "@私人原件");
+                blocked.putArray("mentions").addObject().put("sourceId", privateId).put("start", 0).put("end", 5);
+                shots.add(blocked).add(ready);
+            }
+            if (last.path("content").toString().contains("三图超限和独立镜头")) {
+                toolName = "generateMediaBatch";
+                var shots = input.removeAll().putArray("shots");
+                var first = shots.addObject().put("providerId", "sketch").put("modelId", "v1").put("mediaType", "image");
+                first.put("prompt", "@甲@乙@丙");
+                var mentions = first.putArray("mentions");
+                for (int i = 0; i < 3; i++) {
+                    mentions.addObject().put("sourceId", "ref" + i).put("start", 2 * i).put("end", 2 * i + 2);
+                }
+                shots.add(first.deepCopy().put("prompt", "@甲 回眸").set("mentions", JSON.createArrayNode().add(mentions.get(0))));
             }
             if (last.path("content").toString().contains("只编排 01、02 两镜图片")) {
                 toolName = "arrangeStoryboard";
@@ -767,7 +870,11 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                 waiting.put("prompt", "@空").withArray("mentions").addObject().put("sourceId", "empty").put("start", 0).put("end", 2);
                 canvas.withArray("edges").addObject().put("id", "line").put("source", "empty").put("target", "waiting");
             }
+            if (instruction.contains("空参考和独立镜头")) CanvasMedia.addNode(canvas, "empty", "image", "空", 0, 0);
             if (instruction.contains("使用普通参考图")) CanvasMedia.addNode(canvas, "ref", "image", "图", 0, 0);
+            if (instruction.contains("三图超限和独立镜头")) {
+                for (int i = 0; i < 3; i++) CanvasMedia.addNode(canvas, "ref" + i, "image", "甲乙丙".substring(i, i+1), 0, 0);
+            }
             if (prior == null) save();
             else {
                 fileId = prior.fileId;
@@ -776,6 +883,13 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             if (instruction.contains("使用普通参考图")) {
                 var asset = TimelineMedia.upload(user, project, "reference.png", "image/png", java.util.Base64.getDecoder().decode(PIXEL));
                 CanvasFiles.place(user, project, path, "ref", asset);
+                reload();
+            }
+            if (instruction.contains("三图超限和独立镜头")) {
+                for (int i = 0; i < 3; i++) {
+                    var asset = TimelineMedia.upload(user, project, "ref" + i + ".png", "image/png", java.util.Base64.getDecoder().decode(PIXEL));
+                    CanvasFiles.place(user, project, path, "ref" + i, asset);
+                }
                 reload();
             }
             ObjectNode body = JSON.valueToTree(fields);
@@ -824,7 +938,10 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                         var parameters = (ObjectNode) shot.path("parameters").deepCopy();
                         if (parameters.has("mentions")) {
                             data.set("mentions", parameters.remove("mentions"));
-                            canvas.withArray("edges").addObject().put("id", "ref-edge").put("source", "ref").set("target", shot.get("nodeId"));
+                            for (String source : data.path("mentions").findValuesAsText("sourceId").stream().distinct().toList()) {
+                                canvas.withArray("edges").addObject().put("id", UUID.randomUUID().toString())
+                                        .put("source", source).set("target", shot.get("nodeId"));
+                            }
                         }
                         data.set("parameters", parameters);
                     }
