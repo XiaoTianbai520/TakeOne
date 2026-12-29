@@ -84,12 +84,20 @@ describe("Markdown 章节目录、百万字搜索与偏移换算", () => {
       const doc = fakeDoc(text);
       const lastStart = text.indexOf("# 终章");
       const lastEnd = text.length;
-      const pmFrom = offsetToPmPos(doc, lastStart, newline);
-      const pmTo = offsetToPmPos(doc, lastEnd, newline);
-      expect(pmPosToOffset(doc, pmFrom, newline)).toBe(lastStart);
-      expect(pmPosToOffset(doc, pmTo, newline)).toBe(lastEnd);
-      expect(text.slice(pmPosToOffset(doc, pmFrom, newline), pmPosToOffset(doc, pmTo, newline))).toBe("# 终章" + newline + "归来🌙" + newline);
+      const pmFrom = offsetToPmPos(doc, lastStart, text);
+      const pmTo = offsetToPmPos(doc, lastEnd, text);
+      expect(pmPosToOffset(doc, pmFrom, text)).toBe(lastStart);
+      expect(pmPosToOffset(doc, pmTo, text)).toBe(lastEnd);
+      expect(text.slice(pmPosToOffset(doc, pmFrom, text), pmPosToOffset(doc, pmTo, text))).toBe("# 终章" + newline + "归来🌙" + newline);
     }
+  });
+
+  it("混用 CRLF 和 LF 时反查真实正文位置，不沿用首行换行宽度", () => {
+    const text = "甲\r\n乙\n丙丁";
+    const doc = fakeDoc(text);
+    expect(pmPosToOffset(doc, 7, text)).toBe(5);
+    expect(pmPosToOffset(doc, 8, text)).toBe(6);
+    expect(offsetToPmPos(doc, 5, text)).toBe(7);
   });
 
   it("adjustRangeToSurrogates 自动规避代理对切分，stripMarkdownPreview 清理标题井号", () => {

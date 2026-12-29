@@ -690,10 +690,10 @@ async function textMediaCheck(page,baseUrl,theme) {
 }
 
 async function longWritingCheck(page,baseUrl,theme) {
-  const prefix = "岸".repeat(4100) + "\n海";
-  let text = prefix+"🌙夜";
+  const prefix = "岸".repeat(4100) + "\r\n甲\n海";
+  let text = prefix+"夜🌙";
   let source = writing.readBody.response.body.data.source;
-  const range = {start:4102,end:4105};
+  const range = {start:4105,end:4108};
   const {errors} = await openFourNodes(page,baseUrl,theme,true,{
     async route({req,pathname,ok}) {
       if (!pathname.startsWith("/api/workspaces/text/")) return false;
@@ -724,7 +724,7 @@ async function longWritingCheck(page,baseUrl,theme) {
     await shot(page,theme,"long-selection");
     await button(page,"选段写作").press("Enter");
     await expect(clear).toBeVisible();
-    await expect(page.getByRole("region",{name:/提示词面板/})).toContainText("🌙夜");
+    await expect(page.getByRole("region",{name:/提示词面板/})).toContainText("夜🌙");
   };
   await select();
   await clear.click();

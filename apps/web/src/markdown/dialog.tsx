@@ -202,8 +202,8 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
     },
     onSelectionUpdate: ({ editor: instance }) => {
       const { from, to } = instance.state.selection;
-      const start = pmPosToOffset(instance.state.doc, from, newline);
-      const end = pmPosToOffset(instance.state.doc, to, newline);
+      const start = pmPosToOffset(instance.state.doc, from, textRef.current);
+      const end = pmPosToOffset(instance.state.doc, to, textRef.current);
       setCursorOffset(start);
       setSelection(adjustRangeToSurrogates(textRef.current, start, end));
     },
@@ -242,8 +242,8 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
   function jumpToRange(start: number, end = start) {
     if (!editor) return;
     if (preview) setPreview(false);
-    const from = offsetToPmPos(editor.state.doc, start, newline);
-    const to = offsetToPmPos(editor.state.doc, end, newline);
+    const from = offsetToPmPos(editor.state.doc, start, textRef.current);
+    const to = offsetToPmPos(editor.state.doc, end, textRef.current);
     editor.chain().setTextSelection({ from, to }).focus().run();
     try {
       editor.commands.scrollIntoView();
