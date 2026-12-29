@@ -15,24 +15,38 @@ function inspect(bytes: Buffer, muted: boolean) {
     expect(Math.abs(+video.duration-16)).toBeLessThanOrEqual(1/30);
     const sound = streams.find((s:{codec_type:string})=>s.codec_type==="audio");
     expect(!!sound).toBe(!muted);
-    const frame = (time:number, y=Math.floor(video.height/2)) => {
-      const [r,g,b] = execFileSync("ffmpeg",["-v","error","-ss",String(time),"-i",file,"-frames:v","1",
-        "-vf","crop=4:4:540:"+y,"-pix_fmt","rgb24","-f","rawvideo","pipe:1"]);
+    // 解码每一帧的中央竖条，逐帧检查拼接点与上下补黑。
+    const pixels = execFileSync("ffmpeg",["-v","error","-i",file,"-vf","crop=4:ih:540:0",
+      "-pix_fmt","rgb24","-f","rawvideo","pipe:1"],{maxBuffer:16*1024*1024});
+    const stride = 4*3*video.height;
+    expect(pixels.length).toBe(480*stride);
+    const frame = (index:number, y=video.height/2) => {
+      const offset = index*stride + y*4*3;
+      const [r,g,b] = pixels.subarray(offset,offset+3);
       if (r>200 && g<40 && b<40) return "red";
       if (g>200 && r<40 && b<40) return "green";
       if (b>200 && r<40 && g<40) return "blue";
       return Math.max(r,g,b)<20 ? "black" : "other";
     };
-    const colors = [0.1,5.96,6.04,9.96,10.04,15.9].map(t=>frame(t));
+    const colors = [3,179,180,299,300,477].map(i=>frame(i));
     expect(colors).toEqual(["green","green","red","red","blue","blue"]);
-    expect(frame(8,24)).toBe("black");
-    expect(frame(8,video.height-24)).toBe("black");
+    for (let i=0;i<480;i++) {
+      const center = i<180?"green":i<300?"red":"blue";
+      const bars = center==="red" || (center==="blue" && video.height===1920);
+      const edge = bars ? "black" : center;
+      expect([frame(i,24),frame(i),frame(i,video.height-24)],"第 "+i+" 帧").toEqual([edge,center,edge]);
+    }
     const soundHz: number[] = [];
     if (!muted) {
       const bytes = execFileSync("ffmpeg",["-v","error","-i",file,"-map","0:a:0","-ac","1","-ar","8000","-f","s16le","pipe:1"]);
       const pcm = new Int16Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/2);
       expect(Math.abs(pcm.length/8000-16)).toBeLessThanOrEqual(1/30);
       expect(pcm.slice(0,Math.floor(5.966*8000)).every(sample=>Math.abs(sample)<12)).toBe(true);
+      // 起音和收尾都要落在对应画面的第一帧或最后一帧内。
+      for (const index of [180,299,300,479]) {
+        const samples = pcm.slice(Math.floor(index*8000/30),Math.floor((index+1)*8000/30));
+        expect(samples.some(value=>Math.abs(value)>500),"第 "+index+" 帧无声").toBe(true);
+      }
       for (const [at,freq] of [[6.04,440],[9.75,440],[10.04,880],[15.75,880]]) {
         const slice = pcm.slice(Math.round(at*8000),Math.round((at+0.2)*8000));
         const crossings = slice.filter((sample,i)=>i>0 && slice[i-1]<0 && sample>=0).length;
@@ -163,7 +177,7 @@ async function openHistory(page:Page, movie:Awaited<ReturnType<typeof delivered>
 test("拼接真实三段视频，裁头后交付 16 秒，移除原片后从历史下载并独立放回",async ({page})=>{
   test.setTimeout(180_000);
   await configuredMember(page,"export_first_128");
-  const canvas = await prepare(page);
+  const canvas = await prepare(page,true);
   const {projectId,payload} = canvas;
   const actions:string[] = [];
   page.on("request",req=>{

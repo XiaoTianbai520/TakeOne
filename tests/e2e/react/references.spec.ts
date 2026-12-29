@@ -251,13 +251,21 @@ test("选中直接导出与历史重新添加的合成视频均显示提示词�
         await field.focus();
         await expect(field).toHaveValue("续写 "+titles[0]);
         await heading.click({ modifiers: ["Control"], position: { x: 10, y: 8 } });
-        await expect(page.getByRole("button", { name: "拼接视频", exact:true })).toBeVisible();
+        const splice = page.getByRole("button", { name: "拼接视频", exact:true });
+        const video = (name:string) => page.getByRole("group", { name, exact:true }).locator("video");
+        await expect(splice).toBeVisible();
         await expect(page.getByLabel("创作提示词")).toHaveCount(0);
-        for (const name of titles) {
-          await expect(page.getByRole("group", { name, exact:true }).locator("video")).toHaveJSProperty("paused", true);
-        }
+        for (const name of titles) await expect(video(name)).toHaveJSProperty("paused", true);
+        // 已选标题保留整组，点视频内容才切回单选。
+        await heading.click({ position: { x: 10, y: 8 } });
+        await expect(splice).toBeVisible();
+        await expect(page.getByLabel("创作提示词")).toHaveCount(0);
+        await video(title).click({ position:{ x:80, y:32 } });
+        await expect(splice).toBeHidden();
+        for (const name of titles) await expect(video(name)).toHaveJSProperty("paused", true);
+      } else {
+        await heading.click(reopened ? {} : { position: { x: 10, y: 8 } });
       }
-      await heading.click(reopened ? {} : { position: { x: 10, y: 8 } });
       const panel = page.getByRole("region", { name: `${title} 视频提示词面板`, exact: true });
       await expect(panel).toBeVisible();
       await expect(panel.getByRole("button",{name:"重新生成",exact:true})).toBeDisabled();

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page } from "../browserTest";
@@ -40,20 +40,28 @@ export function withMovie<T>(run:(file:string)=>T) {
 const samples = [
   ["红","red","320x180","24","440"], ["绿","lime","180x320","30",""], ["蓝","blue","240x240","25","880"],
 ];
+// 48 kHz 的 280 个完整 AAC 输入块。为编码器预留延迟，避免分片 MP4 被探测为 6.037 秒。
 function video([,color,size,rate,tone]:string[]) {
   return execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","color=c="+color+":size="+size+":rate="+rate,
-      ...(tone ? ["-f","lavfi","-i","sine=frequency="+tone+":sample_rate=48000:duration=5.96","-c:a","aac"] : []),
+      ...(tone ? ["-f","lavfi","-i","sine=frequency="+tone+":sample_rate=48000","-af","atrim=end_sample="+280*1024,"-c:a","aac"] : []),
       ...(color === "red" ? ["-vf","drawbox=color=yellow:t=fill:enable='lt(t,2)'"] : []),
       "-t","6","-c:v","libx264","-pix_fmt","yuv420p","-bf","0","-movflags","+frag_keyframe+delay_moov","-f","mp4","pipe:1"]);
 }
 
-export async function prepare(page:Page) {
+export async function prepare(page:Page, archiveSources = false) {
   const created = await page.request.post("/api/workspaces/projects",{data:{name:"视频拼接"}});
   await expect(created).toBeOK();
   const projectId:number = (await created.json()).data.id;
   const canvas = { page,projectId };
   const uploads = [];
-  for(const sample of samples) uploads.push(await uploadFixture(page,projectId,sample[0]+".mp4",video(sample),"video/mp4"));
+  for (const sample of samples) {
+    const bytes = video(sample);
+    if (archiveSources && process.env.PAIRED_WITNESS) {
+      mkdirSync(process.env.PAIRED_WITNESS, { recursive: true });
+      writeFileSync(join(process.env.PAIRED_WITNESS, "source-" + (sample[1]==="lime"?"green":sample[1]) + ".mp4"), bytes);
+    }
+    uploads.push(await uploadFixture(page,projectId,sample[0]+".mp4",bytes,"video/mp4"));
+  }
   const ids = await placeFixtures(page,projectId,path,uploads,true);
   const snap = await read(canvas);
   const doc = JSON.parse(snap.text);
