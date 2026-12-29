@@ -220,6 +220,11 @@ test("#122 只编排无审批事件，授权按会话和原卡片一次确认独
   }
   assert.equal(arrange.request.body.operation, "arrange");
   assert.equal(arrange.response.events.some(event => event.type === "question"), false);
+  const calls = arrange.response.events.filter(event => event.type === "canvasCall");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].callId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+  assert.equal(calls[0].name, "canvasCommitted");
+  assert.deepEqual(calls[0].args, { expected: "9", committed: "10" });
   assert.equal(execute.request.body.operation, "execute");
   const [session, question] = execute.response.events;
   assert.equal(session.approvalMode, "required");
@@ -337,6 +342,76 @@ test("#122 完成和重放后仅一条合成历史、一张独立卡片，原片
   assert.deepEqual(restored.nodes[1].data.outputs.video, output.data.outputs.video);
   exchange(h.denied, "GET", history + "/" + result.assetId, 403, "ACCESS_DENIED");
   exchange(h.revoked, "POST", library + "placements", 403, "ACCESS_DENIED");
+});
+
+test("#122 上传完成后确认分享，把一份同类型素材放入原节点，重读保留设置和连线", () => {
+  const h = samples("history");
+  const { reload } = samples("canvas");
+  const before = dataOf(reload);
+  const url = "/api/asset-library/placements";
+  const asset = exchange(h.uploadComplete, "POST", "/api/asset-library/uploads/00000000-0000-4000-8000-000000000005/complete");
+  assert.deepEqual(h.uploadComplete.request.body, {});
+  assert.deepEqual([asset.mediaType, asset.mimeType, asset.durationMs, asset.version], ["video", "video/mp4", 4200, 1]);
+  const plan = exchange(h.targetPrepare, "POST", url + "/prepare");
+  assert.deepEqual(h.targetPrepare.request.body, {
+    projectId: 8, path: "book.json", create: false, expectedFileId: before.fileId, expectedRevision: before.revision,
+    idempotencyKey: "fill-v1-01", targetNodeId: "v1", sources: [{ id: asset.id, version: asset.version }],
+  });
+  assert.equal(plan.sharing, true);
+  assert.equal(plan.memberCount, plan.members.length);
+  assert.deepEqual(plan.members, ["director", "editor"]);
+  assert.deepEqual(h.targetConfirm.request.body, { token: plan.token, confirm: true });
+  const receipt = exchange(h.targetConfirm, "POST", url);
+  assert.deepEqual(receipt, { projectId: 8, path: "book.json", revision: "10", nodeIds: ["v1"] });
+  const snapshot = exchange(h.targetReload, "GET", reload.request.url);
+  assert.deepEqual([snapshot.fileId, snapshot.revision], [before.fileId, receipt.revision]);
+  const expected = JSON.parse(before.text);
+  expected.nodes.find(node => node.id === "v1").data.outputs = {
+    video: { dataType: "VIDEO", value: { resultId: "tide", version: 1, url: "assets/canvas-media/tide",
+      mimeType: asset.mimeType, durationMs: asset.durationMs } },
+  };
+  assert.deepEqual(JSON.parse(snapshot.text), expected);
+});
+
+test("#122 素材类型不符时拒绝预检，确认前目标已删除返回画布版本冲突", () => {
+  const h = samples("history");
+  const url = "/api/asset-library/placements";
+  assert.deepEqual(h.invalidTarget.request.body, { ...h.targetPrepare.request.body, targetNodeId: "img" });
+  exchange(h.invalidTarget, "POST", url + "/prepare", 400, "INVALID_TARGET");
+  assert.deepEqual(h.targetMissing.request, h.targetConfirm.request);
+  exchange(h.targetMissing, "POST", url, 409, "FILE_VERSION_CONFLICT");
+});
+
+test("#122 画布当前结果按文件和结果双版本保存到个人根目录，返回单份独立素材", () => {
+  const { targetReload, saveFromCanvas } = samples("history");
+  const { fileId, revision, text } = dataOf(targetReload);
+  const current = JSON.parse(text).nodes.find(node => node.id === "v1").data.outputs.video.value;
+  const item = exchange(saveFromCanvas, "POST", "/api/asset-library/saved/from-canvas");
+  assert.deepEqual(saveFromCanvas.request.body, {
+    canvas: { projectId: 8, path: "book.json", fileId, revision }, nodeId: "v1",
+    resultId: current.resultId, version: current.version, idempotencyKey: "save-v1-01",
+  });
+  assert.ok(item.id && item.id !== current.resultId);
+  assert.deepEqual([item.version, item.folderId, item.folderName], [1, null, null]);
+  assert.deepEqual([item.mediaType, item.mimeType, item.durationMs], ["video", current.mimeType, current.durationMs]);
+});
+
+test("#122 同画布复制成片只追加新节点，独立持有当前输出且不继承作业身份", () => {
+  const { reload, copyMedia } = samples("history");
+  const source = dataOf(reload);
+  const write = "/api/workspaces/files/write?projectId=8&path=book.json&expectedFileId=canvas-id&expectedRevision=11";
+  const receipt = exchange(copyMedia, "PUT", write);
+  assert.equal(copyMedia.request.headers["Content-Type"], "application/octet-stream");
+  assert.deepEqual([receipt.id, receipt.revision, receipt.sizeBytes], [source.fileId, "12", Buffer.byteLength(copyMedia.request.body)]);
+  const canvas = JSON.parse(copyMedia.request.body);
+  const copy = canvas.nodes.pop();
+  assert.deepEqual(canvas, JSON.parse(source.text));
+  const original = canvas.nodes.find(node => node.id === "out");
+  assert.ok(copy.id && !canvas.nodes.some(node => node.id === copy.id));
+  assert.equal(copy.type, original.type);
+  assert.deepEqual(copy.data.outputs, original.data.outputs);
+  assert.equal(Object.hasOwn(copy.data, "generation"), false);
+  assert.equal(Object.hasOwn(copy.data, "exportJobId"), false);
 });
 
 test("#122 退役输入定位到具体字段，裁剪小数和不足两段拒绝，静音使用独立作业", () => {

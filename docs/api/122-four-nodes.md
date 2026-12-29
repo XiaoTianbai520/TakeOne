@@ -1,14 +1,14 @@
 # #122 四类节点与视频拼接配对契约
 
-[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.1**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
+[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.2**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
 
 ## 基线与使用
 
-已只读比对本地集成基线 `main@eebbd0d73a1fbbf7c90568481cfa8e34284a2008` 与上一轮 `codex/110-integration@356ccd115578e5dc045668ce936b78b8bac1b2f3` 的 `docs/api/`，无差异。核对时无单独的 #122 集成分支。每批开工及最终评审前在集成检出执行以下命令，记录集成 SHA 和契约目录树 ID。若另建配对分支，将 main 换成双方约定的本地分支。
+122.2 在本地集成基线 `codex/122-integration@4487c9dad89909d4c65726f7625df239d593b123` 上补充定向放入、个人保存、同画布复制和编排提交事件。补充前该基线与 #123 的 `db3e7f2d` 共用 122.1 样例树 `e95be36b120e81bb3d2252755cfb71308e800d1f`。合入后两端从同一集成提交开工，每批开发及最终评审前记录集成 SHA 和契约目录树 ID。
 
 ```sh
-git rev-parse main main:docs/api/122 HEAD:docs/api/122
-git diff --exit-code main -- docs/api/ tests/ci/apiContracts.test.mjs
+git rev-parse codex/122-integration codex/122-integration:docs/api/122 HEAD:docs/api/122
+git diff --exit-code codex/122-integration -- docs/api/ tests/ci/apiContracts.test.mjs
 node --test tests/ci/apiContracts.test.mjs
 bun run test:gate
 ```
@@ -25,6 +25,20 @@ bun run test:gate
 - 文本路径沿用 [#111](111-text.md)。媒体无结果时省略 outputs，有且仅有一个同类型槽位。value 的 resultId 是服务端签发的稳定媒体标识，version 为正整数，两者与项目、文件、节点及实际持有逐项核验。url 只是授权逻辑路径，不能据此声明归属。音视频 durationMs 为正整数毫秒。上传、选材、历史放回和生成复用该结构。结果替换必须改变身份或版本。禁止客户端自造来源或成片标记。
 - 直接参考按 mentions 的 sourceId 绑定本画布上游，start/end 是含 @ 的 UTF-16 半开区间，须有序、不重叠、不切开代理对。保留多次提及，按首次出现顺序去重取材。每对来源和目标恰好一条有向边，不需端口。拖线补提及，最后一次删除才断线，断线只移除该目标对应提及。改名不按名字重绑。自引、重复边、悬空或绑定不一致拒绝为 400 INVALID_REFERENCE。空来源可预连，未就绪不等于身份不存在。
 - 复用项目成员与个人副本、分享和删除确认规则。只从有效授权读取，保护已持有副本、任务输入和历史。退役主体节点、主体引用、独立生成节点、candidates、selectedCandidateIndex、剪辑器、时间轴与草稿输入。未知或退役字段、枚举按 400 UNSUPPORTED_FIELD 返回具体 field 路径，见 subject 和 candidate。不得忽略、推断旧别名或接收临时外链。
+
+### 上传、选材和定向放入
+
+[放入样例](122/history.json) 从 canvas.reload 的版本 "9" 独立开始。上传按 [素材库接口](../apiContract.md) 调用 POST /api/asset-library/my-uploads，完成对象上传后向 POST /api/asset-library/uploads/{uploadId}/complete 提交单段空对象或分片清单。uploadComplete 从单段传输完成处开始。取返回素材的 `{id,version}`，选材则直接取已授权素材的同一对字段。两条路径都经过下列预检和确认。
+
+1. POST /api/asset-library/placements/prepare 的请求体可带顶层 targetNodeId。省略时按 prepare 新建节点。指定时必须 create=false，带上当前画布身份和版本，sources 仅一份与目标图片、视频或音频节点同类型的素材，且不得同时传 reference。targetPrepare 将私人视频放入 v1，确认前展示目标项目、分享范围及成员，不写画布。类型不符见 invalidTarget，该场景及其他非法目标组合均返回 400 INVALID_TARGET。
+2. 本人确认后按 targetConfirm 向 POST /api/asset-library/placements 提交令牌。复核成员范围、权限、来源版本、目标文件和节点后才可写入。目标丢失或文件身份、版本改变返回 409 FILE_VERSION_CONFLICT。targetMissing 是预检后删除 v1 的独立分支，不能改为新建或按名称匹配。
+3. 回执 nodeIds 仅含 targetNodeId。按回执 revision 重读画布，targetReload 在版本 "10" 取得服务端签发的 outputs。空节点可直接填入，有结果时替换原结果。保留原节点身份、位置、尺寸、名称、提示词、模型、参数、提及和连线，不自动触发生成。一次放入绑定一个幂等键、来源及目标。重试复用原键和令牌，主动再次放入换键。替换后旧任务的结果和恢复键不再匹配，迟到结果只留历史，不能覆盖新素材。
+
+### 保存和复制
+
+- saveFromCanvas 从 targetReload 的 v1 保存当前结果。POST /api/asset-library/saved/from-canvas 仅传 `{canvas:{projectId,path,fileId,revision},nodeId,resultId,version,idempotencyKey}`。服务端核对当前成员授权、文件与结果的身份和版本及节点实际持有，存入本人「我保存的」根目录。返回单个 PersonalMediaService.Item，folderId 为 null。同一请求重试复用原键，不重复保存。
+- 整画布复制沿用 [#111](111-text.md) 的 POST /api/workspaces/text/duplicate，为副本重新绑定画布、节点和内容身份。普通文本节点复制沿用原正文流程，不复制导入原件路径。
+- 媒体节点复制用同画布条件 PUT。仅允许追加新节点，原文件当前版本必须仍持有完全相同的输出。副本不带 generation 和 exportJobId。服务端复核后为新节点独立绑定素材，不能借复制覆盖已有节点、跨文件引用或继承任务与交付身份。copyMedia 从 history.reload 的版本 "11" 复制 out，写入版本 "12"。此分支与下文删除原素材再放回的版本 "12" 分开执行。
 
 ## 正文 · #126 / #127
 
@@ -45,7 +59,8 @@ bun run test:gate
 
 [助手样例](122/agent.json) 沿用 [#113](113-approval.md)。response.events 为按序解码的 NDJSON 关键帧，模拟时逐项 JSON 编码并追加换行。question 后等待 answer 或停止，再结束流。流内失败发 error 后 done。stop 是独立分支。
 
-- arrangeStoryboard 在已绑定画布上按 shots 中字符串 shotNumber 和各自的 image / video 设置准备普通节点，可独立准备单种媒体。返回 revision 和 shots，每项含 shotNumber、实际创建的 imageNodeId 或 videoNodeId 及 status。续编按节点 ID 校验，不按名称查找，不收 editorId。只编排不发审批卡、媒体任务或合成。
+- arrangeStoryboard 在已绑定画布上准备普通节点。shots 每项传 `{shotNumber,imageNodeId?,videoNodeId?,image?,video?}`，shotNumber 为字符串。image 和 video 可分别提供，结构均为 `{providerId,modelId,prompt,parameters?,mentions?}`。续编按节点 ID 校验，不按名称查找，不收 editorId。返回 `{shots,revision}`，每项含 shotNumber、实际的 imageNodeId 或 videoNodeId 及 status。
+- 服务端条件写入成功后通过 canvasCall 通知 canvasCommitted，取代 subjectCommitted。args 的 expected 与 committed 分别是写入前后的画布 revision 字符串。arrange 在独立分支从 "9" 写至 "10"，前端核对原画布后加载该版本，按同一 callId 经 POST /api/agent/canvasResult 回传版本或错误再继续流。只编排不发审批卡、媒体任务或合成。generationFailed 不写入画布。
 - execute 仍须明确授权。generateStoryboard 传 nodeIds，逐个预检。required 按主会话 callId 一次确认整批，每节点展示 count=1，只有 approve 有效。autonomous 仅跳过获准范围的生成卡。独立就绪节点可并行，每项单独恢复，替代逐镜等待。未就绪不补交。审批后内容改变需重新核对。停止按 sessionFile 和 runId 约束主子助手，未派发项停止，已派发项仍可查。私人分享及永久删除另行确认。
 
 ## 拼接 · #128 / #129

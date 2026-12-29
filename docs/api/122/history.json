@@ -281,5 +281,238 @@
         "message": "不支持该字段，请移除后重新提交"
       }
     }
+  },
+  "uploadComplete": {
+    "request": {
+      "method": "POST",
+      "url": "/api/asset-library/uploads/00000000-0000-4000-8000-000000000005/complete",
+      "body": {}
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000006",
+          "version": 1,
+          "mediaType": "video",
+          "mimeType": "video/mp4",
+          "durationMs": 4200
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "targetPrepare": {
+    "request": {
+      "method": "POST",
+      "url": "/api/asset-library/placements/prepare",
+      "body": {
+        "projectId": 8,
+        "path": "book.json",
+        "create": false,
+        "expectedFileId": "canvas-id",
+        "expectedRevision": "9",
+        "idempotencyKey": "fill-v1-01",
+        "sources": [
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "version": 1
+          }
+        ],
+        "targetNodeId": "v1"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "token": "00000000-0000-4000-8000-000000000007",
+          "projectName": "归来",
+          "path": "book.json",
+          "memberCount": 2,
+          "sharing": true,
+          "names": [
+            "潮汐.mp4"
+          ],
+          "references": [],
+          "members": [
+            "director",
+            "editor"
+          ]
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "targetConfirm": {
+    "request": {
+      "method": "POST",
+      "url": "/api/asset-library/placements",
+      "body": {
+        "token": "00000000-0000-4000-8000-000000000007",
+        "confirm": true
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "projectId": 8,
+          "path": "book.json",
+          "revision": "10",
+          "nodeIds": [
+            "v1"
+          ]
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "targetReload": {
+    "request": {
+      "method": "GET",
+      "url": "/api/workspaces/files/read?projectId=8&path=book.json&snapshot=true"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "fileId": "canvas-id",
+          "text": "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"story\",\"type\":\"textNode\",\"position\":{\"x\":0,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"剧本\",\"prompt\":\"写得更简洁\",\"mentions\":[],\"parameters\":{},\"textPath\":\"assets/story/content.md\",\"providerId\":\"studio\",\"modelId\":\"write\"}},{\"id\":\"img\",\"type\":\"imageNode\",\"position\":{\"x\":350,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"海\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"image\":{\"dataType\":\"IMAGE\",\"value\":{\"resultId\":\"sea\",\"version\":2,\"url\":\"assets/canvas-media/sea\",\"mimeType\":\"image/png\"}}}}},{\"id\":\"song\",\"type\":\"audioNode\",\"position\":{\"x\":700,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"旁白\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"audio\":{\"dataType\":\"AUDIO\",\"value\":{\"resultId\":\"voice\",\"version\":1,\"url\":\"assets/canvas-media/voice\",\"mimeType\":\"audio/mpeg\",\"durationMs\":6000}}}}},{\"id\":\"v1\",\"type\":\"videoNode\",\"position\":{\"x\":1050,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头1\",\"prompt\":\"  @海 回望\\n@海 \",\"mentions\":[{\"sourceId\":\"img\",\"start\":2,\"end\":4},{\"sourceId\":\"img\",\"start\":8,\"end\":10}],\"parameters\":{\"ratio\":\"16:9\",\"duration\":6},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"tide\",\"version\":1,\"url\":\"assets/canvas-media/tide\",\"mimeType\":\"video/mp4\",\"durationMs\":4200}}},\"providerId\":\"studio\",\"modelId\":\"clip\"}},{\"id\":\"v2\",\"type\":\"videoNode\",\"position\":{\"x\":1400,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头2\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film2\",\"version\":2,\"url\":\"assets/canvas-media/film2\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}}}},{\"id\":\"v3\",\"type\":\"videoNode\",\"position\":{\"x\":1750,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头3\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film3\",\"version\":3,\"url\":\"assets/canvas-media/film3\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}}}}],\"edges\":[{\"id\":\"e1\",\"source\":\"img\",\"target\":\"v1\"}],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}",
+          "encoding": "utf-8",
+          "revision": "10",
+          "sha256": "d97ca35e7b2d6434f41fdef2480d4eaa15447d0c87f418f2034e87b0db6a378c"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "invalidTarget": {
+    "request": {
+      "method": "POST",
+      "url": "/api/asset-library/placements/prepare",
+      "body": {
+        "projectId": 8,
+        "path": "book.json",
+        "create": false,
+        "expectedFileId": "canvas-id",
+        "expectedRevision": "9",
+        "idempotencyKey": "fill-v1-01",
+        "sources": [
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "version": 1
+          }
+        ],
+        "targetNodeId": "img"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "INVALID_TARGET"
+        },
+        "message": "请选择与素材类型一致的节点"
+      }
+    }
+  },
+  "targetMissing": {
+    "request": {
+      "method": "POST",
+      "url": "/api/asset-library/placements",
+      "body": {
+        "token": "00000000-0000-4000-8000-000000000007",
+        "confirm": true
+      }
+    },
+    "response": {
+      "status": 409,
+      "body": {
+        "code": 409,
+        "data": {
+          "code": "FILE_VERSION_CONFLICT"
+        },
+        "message": "目标节点已删除，请重新选择"
+      }
+    }
+  },
+  "saveFromCanvas": {
+    "request": {
+      "method": "POST",
+      "url": "/api/asset-library/saved/from-canvas",
+      "body": {
+        "canvas": {
+          "projectId": 8,
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "10"
+        },
+        "nodeId": "v1",
+        "resultId": "tide",
+        "version": 1,
+        "idempotencyKey": "save-v1-01"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000008",
+          "version": 1,
+          "displayName": "镜头1",
+          "folderId": null,
+          "folderName": null,
+          "savedAt": "2026-12-28T10:31:00Z",
+          "fileName": "潮汐.mp4",
+          "mediaType": "video",
+          "mimeType": "video/mp4",
+          "sizeBytes": 132000,
+          "width": 1920,
+          "height": 1080,
+          "durationMs": 4200,
+          "sampleRateHz": null,
+          "hasThumbnail": true,
+          "origin": null,
+          "fps": null,
+          "format": null,
+          "exportedAt": null
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "copyMedia": {
+    "request": {
+      "method": "PUT",
+      "url": "/api/workspaces/files/write?projectId=8&path=book.json&expectedFileId=canvas-id&expectedRevision=11",
+      "headers": {
+        "Content-Type": "application/octet-stream"
+      },
+      "body": "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"story\",\"type\":\"textNode\",\"position\":{\"x\":20,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"剧本\",\"prompt\":\"写得更简洁\",\"mentions\":[],\"parameters\":{},\"textPath\":\"assets/story/content.md\",\"providerId\":\"studio\",\"modelId\":\"write\"}},{\"id\":\"img\",\"type\":\"imageNode\",\"position\":{\"x\":350,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"海\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"image\":{\"dataType\":\"IMAGE\",\"value\":{\"resultId\":\"sea\",\"version\":2,\"url\":\"assets/canvas-media/sea\",\"mimeType\":\"image/png\"}}}}},{\"id\":\"song\",\"type\":\"audioNode\",\"position\":{\"x\":700,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"旁白\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"audio\":{\"dataType\":\"AUDIO\",\"value\":{\"resultId\":\"voice\",\"version\":1,\"url\":\"assets/canvas-media/voice\",\"mimeType\":\"audio/mpeg\",\"durationMs\":6000}}}}},{\"id\":\"v1\",\"type\":\"videoNode\",\"position\":{\"x\":1050,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头1\",\"prompt\":\"  @海 回望\\n@海 \",\"mentions\":[{\"sourceId\":\"img\",\"start\":2,\"end\":4},{\"sourceId\":\"img\",\"start\":8,\"end\":10}],\"parameters\":{\"ratio\":\"16:9\",\"duration\":6},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film1\",\"version\":1,\"url\":\"assets/canvas-media/film1\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}},\"providerId\":\"studio\",\"modelId\":\"clip\"}},{\"id\":\"v2\",\"type\":\"videoNode\",\"position\":{\"x\":1400,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头2\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film2\",\"version\":2,\"url\":\"assets/canvas-media/film2\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}}}},{\"id\":\"v3\",\"type\":\"videoNode\",\"position\":{\"x\":1750,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头3\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film3\",\"version\":3,\"url\":\"assets/canvas-media/film3\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}}}},{\"id\":\"out\",\"type\":\"videoNode\",\"position\":{\"x\":2100,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"拼接视频\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"origin\":\"composed\",\"exportJobId\":\"00000000-0000-4000-8000-000000000001\",\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"joined\",\"version\":1,\"url\":\"assets/canvas-media/joined\",\"mimeType\":\"video/mp4\",\"durationMs\":16000}}}}},{\"id\":\"out-copy\",\"type\":\"videoNode\",\"position\":{\"x\":2450,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"拼接视频 2\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"origin\":\"composed\",\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"joined\",\"version\":1,\"url\":\"assets/canvas-media/joined\",\"mimeType\":\"video/mp4\",\"durationMs\":16000}}}}}],\"edges\":[{\"id\":\"e1\",\"source\":\"img\",\"target\":\"v1\"}],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "canvas-id",
+          "path": "book.json",
+          "name": "book.json",
+          "kind": "canvas",
+          "mimeType": "application/json",
+          "sizeBytes": 2801,
+          "revision": "12",
+          "sha256": "2ca27b2020e9ef1a5408c3763c8ea3dd77ee7617a32726c07185a4efa0f27999"
+        },
+        "message": "成功"
+      }
+    }
   }
 }
