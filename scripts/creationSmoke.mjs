@@ -193,12 +193,21 @@ export async function openCreation(page, baseUrl, theme, scenario) {
   return {...await openFourNodes(page,baseUrl,theme,true,fixture), writes, suggestions, submits, lookups, settle:value=>{outcome=value;}};
 }
 
+const selectedText = page => page.evaluate(() => window.getSelection().toString());
+
 async function selectNight(page) {
-  await page.getByText("海🌙夜归",{exact:true}).evaluate(el => {
-    const node = el.firstChild;
-    window.getSelection().setBaseAndExtent(node, 1, node, 4);
-    el.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));
+  const {left,right,y} = await page.getByText("海🌙夜归",{exact:true}).evaluate(el => {
+    const range = document.createRange();
+    range.setStart(el.firstChild,1);
+    range.setEnd(el.firstChild,4);
+    const box = range.getBoundingClientRect();
+    return {left:box.left,right:box.right,y:box.top+box.height/2};
   });
+  await page.mouse.move(left+1,y);
+  await page.mouse.down();
+  await page.mouse.move(right-1,y,{steps:8});
+  await page.mouse.up();
+  expect(await selectedText(page)).toBe("🌙夜");
 }
 
 async function writingCheck(page, baseUrl, theme, scenario) {
@@ -224,6 +233,9 @@ async function writingCheck(page, baseUrl, theme, scenario) {
     await shot(page,theme,"proposal");
     await button(page,"放弃").click();
     expect(writes).toHaveLength(0);
+    await expect(proposal).toHaveCount(0);
+    expect(await selectedText(page)).toBe("");
+    await shot(page,theme,"dismissed");
     if (scenario==="full") {
       await write.click();
       await expect(proposal).toContainText("月夜归海");
@@ -234,21 +246,49 @@ async function writingCheck(page, baseUrl, theme, scenario) {
       expect(errors).toEqual([]);
       return;
     }
+    for (const close of ["关闭窗口","Escape"]) {
+      await selectNight(page);
+      await write.click();
+      await expect(proposal).toContainText("海月夜归");
+      if (close === "Escape") await page.keyboard.press(close);
+      else await button(page,close).click();
+      await expect(proposal).toHaveCount(0);
+      expect(await selectedText(page)).toBe("");
+      await write.click();
+      await expect(proposal).toContainText("月夜归海");
+      await button(page,"放弃").click();
+      expect(writes).toHaveLength(0);
+    }
     await selectNight(page);
     await page.getByText("海🌙夜归",{exact:true}).click();
+    // 另一张卡上的原生选区不属于正文，处理写作时不能清掉。
+    const otherCard = heading(page,"海");
+    const selectionInCard = () => otherCard.evaluate(el => {
+      const selection = window.getSelection();
+      return el.contains(selection.anchorNode) && selection.getRangeAt(0).toString();
+    });
+    await otherCard.evaluate(el => window.getSelection().selectAllChildren(el));
+    expect(await selectionInCard()).toBe("海");
     await write.click();
     await expect(proposal).toContainText("月夜归海");
     await button(page,"放弃").click();
+    expect(await selectionInCard()).toBe("海");
     await selectNight(page);
     await heading(page,"海").click();
     await heading(page,"剧本").click();
+    expect(await selectedText(page)).toBe("");
     await write.click();
     await expect(proposal).toContainText("月夜归海");
     await button(page,"放弃").click();
     await selectNight(page);
     await write.click();
     await button(page,"接受").click();
-    expect(suggestions).toHaveLength(4);
+    expect(suggestions.map(item => item.source.range)).toEqual([
+      writing.suggest.request.body.source.range,
+      writing.suggest.request.body.source.range, undefined,
+      writing.suggest.request.body.source.range, undefined,
+      undefined, undefined, writing.suggest.request.body.source.range,
+    ]);
     if (scenario === "stale") {
       await expect(proposal.getByRole("alert")).toContainText("冲突");
       await expect(button(page,"接受")).toBeDisabled();
@@ -258,6 +298,7 @@ async function writingCheck(page, baseUrl, theme, scenario) {
     }
     await expect(proposal).toHaveCount(0);
     await expect(page.getByText("海月夜归",{exact:true})).toBeVisible();
+    expect(await selectedText(page)).toBe("");
     expect(writes).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally {
@@ -439,11 +480,14 @@ async function main() {
   mkdirSync(out,{recursive:true});
   const {server,baseUrl} = await startStaticServer();
   const browser = await launchBrowser();
+  const filter = process.argv[3]?.split(",");
+  const matrix = !filter || process.argv.includes("--matrix");
   try {
     const cases = { full:writingCheck,shared:generationCheck,retry:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
-        if (process.argv[3] && (!process.argv[3].split(",").includes(name) || w !== 1280 || theme !== "dark")) continue;
+        if (filter && !filter.includes(name)) continue;
+        if (!matrix && (w !== 1280 || theme !== "dark")) continue;
         const page = await browser.newPage(pageOptions(w,h,theme));
         try {
           await check(page,baseUrl,theme,name);
