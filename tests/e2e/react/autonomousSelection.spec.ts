@@ -1,7 +1,8 @@
+import { placeFixtureReceipt, uploadFixture } from "./placement";
 import { expect, test } from "../browserTest";
 import { autonomousScene, dressScene, recordingProvider } from "./modelInput";
 
-for (const compatible of [true, false]) test("主体模型输入自主选材" + (compatible ? "换模型完整提交四图" : "超限时保留草稿且独立镜头继续"), async ({ page }) => {
+for (const compatible of [true, false]) test("模型输入自主选材" + (compatible ? "换模型完整提交四图" : "超限时保留草稿且独立镜头继续"), async ({ page }) => {
   const provider = await recordingProvider();
   try {
     const { projectId, path, prompt, mentions, read } = await dressScene(page, "select_114_" + Number(compatible), provider.baseUrl, true, compatible);
@@ -13,7 +14,7 @@ for (const compatible of [true, false]) test("主体模型输入自主选材" + 
       provider.shots.length = 0;
     }
     provider.tools.push({
-      args: { scope: "canvas", mediaType: "subject" },
+      args: { scope: "canvas", mediaType: "image" },
       select(items) {
         const bindings = mentions.map(({ start, end }) => ({
           start,
@@ -26,24 +27,24 @@ for (const compatible of [true, false]) test("主体模型输入自主选材" + 
     });
     await autonomousScene(page, projectId, path);
     expect(provider.searches).toHaveLength(1);
-    expect(provider.searches[0]).toMatch(/xia.*夏禾.*coat.*青衣/);
+    for (const title of ["夏禾","青衣","站台","雨伞"]) expect(provider.searches[0]).toContain(title);
     if (compatible) {
-      expect((await read()).nodes.at(-1).data).toMatchObject({ model: '["atelier","color"]', modelLabel: "水彩", prompt, mentions, ratio: "4:3" });
+      expect((await read()).nodes.at(-1).data).toMatchObject({ providerId:"atelier",modelId:"color", prompt, mentions, parameters:{ratio:"4:3"} });
     } else {
       const nodes = (await read()).nodes as { type: string; data: Record<string, unknown> }[];
-      const draft = nodes.find(node => node.type === "imageGenerationNode" && node.data.prompt === prompt && !node.data.outputs);
-      expect(draft?.data).toMatchObject({ prompt, mentions, model: '["atelier","sketch"]' });
+      const draft = nodes.find(node => node.type === "imageNode" && node.data.prompt === prompt && !node.data.outputs);
+      expect(draft?.data).toMatchObject({ prompt, mentions, providerId:"atelier",modelId:"sketch" });
     }
-    const text = "插画 夏禾（图 1、图 2，短发）" + (compatible ? "穿青衣（图 3、图 4），夏禾（图 1、图 2，短发）回眸" : "");
+    const text = "插画 图1" + (compatible ? "穿图2，图1回眸图3图4" : "");
     expect(provider.requests).toEqual([{
       model: compatible ? "color" : "sketch",
       prompt: text + " · 4:3",
       ratio: "4:3",
       n: 1,
-      images: Array(compatible ? 4 : 2).fill(expect.stringMatching(/^data:image\/png;base64,/)),
+      images: Array(compatible ? 4 : 1).fill(expect.stringMatching(/^data:image\/png;base64,/)),
     }]);
     const images = provider.requests[0].images as string[];
-    expect(images[0]).not.toBe(images[1]);
+    if (compatible) expect(images[0]).not.toBe(images[1]);
     if (compatible) expect(images.slice(2)).toEqual([images[1], images[0]]);
   } finally { provider.close(); }
 });
@@ -73,30 +74,33 @@ test("自主选材执行时核对范围，私人候选须确认分享，授权�
     expect(provider.requests).toMatchObject([{ ratio: "1:1" }]);
     const doc = await read();
     expect(doc.nodes).toHaveLength(original.nodes.length + 1);
-    expect(doc.nodes.at(-1).data).toMatchObject({ ratio: "1:1", prompt, mentions });
-    expect(doc.nodes.at(-1).data.size).toBeUndefined();
+    expect(doc.nodes.at(-1).data).toMatchObject({ parameters:{ratio:"1:1"}, prompt, mentions });
+    expect(doc.nodes.at(-1).data.parameters.size).toBeUndefined();
     expect(JSON.stringify(doc)).not.toContain(privateId);
   } finally { provider.close(); }
 });
 
-test("自主组装已派发镜头固定参考，尚未安排的镜头采用新画布版本", async ({ page }) => {
+test("自主选材并行执行独立镜头，派发后定向替换不改变已冻结输入", async ({page}) => {
   let release!: () => void;
-  const provider = await recordingProvider(new Promise<void>(resolve => { release = resolve; }));
+  const provider = await recordingProvider(new Promise<void>(resolve => { release=resolve; }));
   try {
-    const { projectId, path, read, write, mentions } = await dressScene(page, "subject_lock114", provider.baseUrl, true);
-    const shot = { mediaType: "image", providerId: "atelier", modelId: "sketch", prompt: "@夏禾", mentions: mentions.slice(0, 1) };
-    provider.shots.push(shot, { ...shot, prompt: "@夏禾，侧身" });
-    const running = autonomousScene(page, projectId, path);
-    await expect.poll(() => provider.requests.length, { timeout: 20000 }).toBe(1);
-    const doc = await read();
-    const xia = doc.nodes.find((node: { id: string }) => node.id === "xia");
-    xia.data.subject.images[0].file = doc.nodes[0].data.outputs.image.value;
-    await write(doc);
+    const {projectId,path,read,mentions,ids} = await dressScene(page,"lock_114",provider.baseUrl,true);
+    const shot = {mediaType:"image",providerId:"atelier",modelId:"sketch",prompt:"@夏禾",mentions:mentions.slice(0,1)};
+    provider.shots.push(shot,{...shot,prompt:"@夏禾，侧身"});
+    const running = autonomousScene(page,projectId,path);
+    await expect.poll(()=>provider.requests.length,{timeout:20000}).toBe(2);
+    const before = (await read()).nodes[0].data.outputs.image.value;
+    const upload = await uploadFixture(page,projectId,"新夏禾.png",Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64"));
+    await placeFixtureReceipt(page,projectId,path,[upload],false,ids[0]);
     release();
     await running;
-    const first = provider.requests[0]?.images as string[];
-    expect(first[0]).not.toBe(first[1]);
-    expect(provider.requests[1]?.images).toEqual([first[1], first[1]]);
-    expect(provider.requests[1]?.prompt).toContain("侧身");
-  } finally { release(); provider.close(); }
+    expect(provider.requests[1].images).toEqual(provider.requests[0].images);
+    const list = "/api/asset-library/generation-history";
+    const works = (await (await page.request.get(list,{params:{projectId}})).json()).data.items;
+    expect(works).toHaveLength(2);
+    for (const work of works) {
+      const item = (await (await page.request.get(list+"/"+work.id)).json()).data;
+      expect(item.references[0]).toMatchObject({resultId:before.resultId,version:before.version});
+    }
+  } finally {release();provider.close();}
 });

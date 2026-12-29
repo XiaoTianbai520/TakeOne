@@ -136,16 +136,17 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
     nodes: [
       {
         id: "qwen-node-1",
-        type: "imageGenerationNode",
+        type: "imageNode", width:304, height:178,
         position: { x: 240, y: 180 },
         data: {
           label: "Qwen 生图节点",
-          model: JSON.stringify([instanceId, "qwenImage21Text"]),
+          providerId:instanceId, modelId:"qwenImage21Text", mentions:[],
+          parameters:{
           size: "1K",
           ratio: "21:9",
           negativePrompt: "  模糊、重复  ",
+          },
           prompt: "一辆红色复古玩具汽车停在浅色木桌上",
-          outputs: {},
         },
       },
     ],
@@ -154,7 +155,7 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
   }, null, 2);
 
   const writeCanvasRes = await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "画布1.json" })}`,
+    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "画布1.json", exclusive:"true" })}`,
     {
       headers: { "Content-Type": "application/octet-stream" },
       data: Buffer.from(canvasJson, "utf8"),
@@ -164,11 +165,12 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
 
   // 在浏览器中打开该既有画布 -> 选中节点 -> 无需重新选择模型即可识别并直接点击「生成图片」
   await page.goto("/#/workspace?projectId=" + project.id);
-  const first = await openGenerator(page, "图片", "Qwen 2.1 文生图");
+  const first = await openGenerator(page, "Qwen 生图节点", "Qwen 2.1 文生图");
 
+  await first.getByRole("button",{name:"更多设置"}).click();
   await expect(first.getByLabel("反向提示词")).toHaveValue("  模糊、重复  ");
   const promptsBefore = submittedPrompts.length;
-  await first.getByRole("button", { name: "生成图片", exact: true }).click();
+  await first.getByRole("button", { name: "生成", exact: true }).click();
 
   // 验证模拟 ComfyUI 收到精确的 Qwen 节点图（1K + 21:9 => 1568x672）并且节点渲染生成的 PNG 图片
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBefore);
@@ -182,5 +184,5 @@ test("ComfyUI Qwen 两种工作流预设安装与画布生成", async ({ page })
   expect(submitted?.prompt?.["5"]?.inputs?.height).toBe(672);
   expect(submitted?.prompt?.["9"]?.class_type).toBe("SaveImage");
 
-  await expect(first.getByRole("img", { name: "当前结果" })).toBeVisible({ timeout: 20000 });
+  await expect(page.getByRole("img", { name: "Qwen 生图节点" })).toBeVisible({ timeout: 20000 });
 });

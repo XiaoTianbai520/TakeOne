@@ -293,7 +293,10 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const editor = current?.();
     const searchGrant = thread(active).searchGrant;
     const requestedMode = input.approvalMode ?? normalizeApprovalMode(thread(active).approvalMode);
-    const { prompt, providerId, modelId, thinkingLevel, enclosures, operation } = input;
+    const { prompt, providerId, modelId, thinkingLevel, enclosures } = input;
+    // 和 ConversationPolicy.PLAN_ONLY 同步，只识别本次用户原文，服务端仍须独立核对授权。
+    const planOnly = /(?:只|仅)(?:做|需|要|进行)?(?:编排|排版|改|调整|修改|编辑|写)|arrange only/i.test(prompt);
+    const operation = planOnly ? "arrange" : input.operation;
     const choice = { providerId, modelId, thinkingLevel };
     const draft = { ...choice, draft: prompt, enclosures };
     let { mentions, attachments } = input;

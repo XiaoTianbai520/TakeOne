@@ -1,8 +1,10 @@
+import { hashKey } from "@tanstack/react-query";
 import { createContext, useContext } from "react";
 import { createStore, useStore } from "zustand";
 import type { TextDraft } from "../markdown/draft";
 import { saveCanvasText } from "@/lib/canvasText";
 import { errorText } from "../session";
+import { getNodeOutputMedia } from "./connections";
 import { readCanvasDocument, writeCanvasDocument, type CanvasDocument, type ProjectFiles } from "./files";
 
 type State = {
@@ -245,6 +247,38 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
   }
 
+  // 交付与输入可能交错。仅当服务端差异完全等于本次已核实的作品替换时，
+  // 才能把等待自动保存的输入合并到新版本。其他差异继续走正常的版本冲突。
+  async function refreshGeneration(id: string, marker: {owner:number; key:string}, result: {resultId:string; version:number}) {
+    if (saving) await saving;
+    const initial = revision;
+    const before = saved.nodes.find(node => node.id === id);
+    if (!before || hashKey([before.data?.generation]) !== hashKey([marker])) return;
+    const next = await readCanvasDocument(files,path);
+    if (next.fileId !== snapshot.fileId) throw new Error("画布文件已被替换，请重新打开");
+    if (saving || revision !== initial || next.revision === initial) return;
+    const local = store.getState();
+    if (local.status === "conflict" || local.status === "error") return;
+    let document = next.document;
+    if (local.document !== saved) {
+      const delivered = next.document.nodes.find(node => node.id === id);
+      const after = delivered && getNodeOutputMedia(delivered);
+      if (!after || after.resultId !== result.resultId || after.version !== result.version || delivered?.data?.generation) return;
+      const updated = { outputs:delivered.data?.outputs, generation:undefined, origin:undefined, exportJobId:undefined };
+      const merge = (doc:CanvasDocument) => ({ ...doc, nodes:doc.nodes.map(node => node.id === id
+        ? { ...node, data:{ ...node.data, ...updated } } : node) });
+      const target = local.document.nodes.find(node => node.id === id);
+      if (!target || hashKey([target.data?.generation,target.data?.outputs]) !== hashKey([marker,before.data?.outputs])
+          || hashKey([merge(saved)]) !== hashKey([next.document])) return;
+      document = merge(local.document);
+    }
+    history.length = 0;
+    redoHistory.length = 0;
+    saved = next.document;
+    revision = next.revision;
+    store.setState({document, ...historyState()});
+  }
+
   async function refreshIfSaved() {
     if (saving || saved !== store.getState().document) return;
     const expected = revision;
@@ -277,7 +311,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
   }
 
   return { reveal, createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
-    undo, redo, refreshIfSaved,
+    undo, redo, refreshIfSaved, refreshGeneration,
     revision: () => revision, acceptPlacement };
 }
 

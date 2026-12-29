@@ -18,10 +18,10 @@ function option<T extends number | string>(label: string, choices: T[], selected
   const value = typeof selected === "string" || typeof selected === "number" ? selected : choices[0];
   const invalid = value !== undefined && !choices.some(item => item === value);
   const original = value === undefined ? "" : display(value);
-  const field = value !== undefined && <Select className="min-w-0 flex-1" value={"choice:" + String(value)}
+  const field = value !== undefined && <Select aria-label={label} className="min-w-0 max-w-40" value={"choice:" + String(value)}
     onChange={key => update(choices.find(item => "choice:" + String(item) === key))}>
-    <Label>{label}</Label>
-    <Select.Trigger className="w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+
+    <Select.Trigger className="max-w-40"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
     <Select.Popover><ListBox>
       {invalid && <ListBox.Item isDisabled id={"choice:" + String(value)} textValue={original + " 不可用"}>{original} 不可用</ListBox.Item>}
       {!choices.length && <ListBox.Item id="default" textValue="默认">默认</ListBox.Item>}
@@ -59,10 +59,9 @@ function videoParameters(model: MediaModel | undefined, data: Data, patch: Patch
     values: { duration: duration.value, resolution: resolution.value, ratio: ratio.value, generateAudio },
     problems: [duration.problem, resolution.problem, ratio.problem,
       audioConflict && ("音轨" + (generateAudio ? "开启" : "关闭") + "不可用，可改为" + audioChoice)].filter(Boolean),
+    main: <>{ratio.field}{duration.field}</>,
     fields: <>
-      {(duration.field || resolution.field || ratio.field) && <div className="flex gap-3">
-        {duration.field}{resolution.field}{ratio.field}
-      </div>}
+      {resolution.field && <div className="grid gap-1">分辨率{resolution.field}</div>}
       {generateAudio !== undefined && <Checkbox isSelected={generateAudio} isDisabled={audio !== "optional"}
         onChange={value => patch({ generateAudio: value })}>
         <Checkbox.Content>
@@ -101,12 +100,15 @@ function audioParameters(model: MediaModel | undefined, data: Data, patch: Patch
     values: { voice: voice.value, sampleRate: rate.value, language: language.value, format: format.value },
     problems: [voice.problem, rate.problem, language.problem, format.problem,
       transcript && !workflow?.acceptsAudioTranscript && "此模型不支持参考转写，请清空或更换模型"].filter(Boolean),
-    fields: <>
-      {(voice.field || rate.field) && <div className="flex gap-3">{voice.field}{rate.field}</div>}
+    main: <>{voice.field}
       {custom && <label className="grid gap-1">音色描述
         <TextArea rows={2} value={selected ?? voice.value ?? ""} onChange={e => patch({voice: e.target.value})} />
       </label>}
-      {(language.field || format.field) && <div className="flex gap-3">{language.field}{format.field}</div>}
+    </>,
+    fields: <>
+      {rate.field && <div className="grid gap-1">采样率{rate.field}</div>}
+      {language.field && <div className="grid gap-1">语言{language.field}</div>}
+      {format.field && <div className="grid gap-1">音频格式{format.field}</div>}
       {(workflow?.acceptsAudioTranscript || transcript) && <label className="grid gap-1">参考转写
         <TextArea rows={2} maxLength={2000} value={transcript} onChange={e => patch({referenceAudioTranscript: e.target.value || undefined})} />
       </label>}
@@ -120,20 +122,11 @@ function commonParameters(type: MediaType, model: MediaModel | undefined, data: 
 
   const size = option("分辨率", strings(model?.imageSizes), data.size, value => patch({ size: value }));
   const ratio = option("画面比例", strings(model?.imageRatios), data.ratio, value => patch({ ratio: value }));
-  const n = typeof data.n === "number" ? data.n : 1;
-  const max = model?.batch ? 100 : 1;
   return {
-    values: { n, size: size.value, ratio: ratio.value },
-    problems: [size.problem, ratio.problem, max === 1 && n !== 1 && ("请求 " + n + " 张不可用，此模型每次只能生成 1 张")].filter(Boolean),
-    invalidCount: !Number.isInteger(n) || n < 1 || n > max,
-    fields: <div className="flex gap-3">
-      {size.field}{ratio.field}
-      <label className="grid min-w-0 flex-1 gap-2">请求张数
-        <Input type="number" className="min-w-0 w-full"
-          min={1} max={max} value={n || ""} disabled={max === 1 && n === 1}
-          onChange={event => patch({ n: Number(event.target.value) })} />
-      </label>
-    </div>,
+    values: { size: size.value, ratio: ratio.value },
+    problems: [size.problem, ratio.problem].filter(Boolean),
+    main: <>{ratio.field}{size.field}</>,
+    fields: null,
   };
 }
 
@@ -150,7 +143,7 @@ function restoredParameters(model: MediaModel | undefined, data: Data, patch: Pa
   ] as const;
   const fields = controls.map(([key, title, supported]) => {
     const value = data[key];
-    if (value === undefined && (!supported || key === "seed" || key === "steps")) return null;
+    if (value === undefined && !supported) return null;
     if (!supported) {
       problems.push("当前模型不支持" + title + "（" + String(value) + "）");
       return <Button size="sm" key={key} variant="secondary" onPress={() => patch({[key]:undefined})}>移除{title}</Button>;
@@ -178,8 +171,9 @@ export function modelParameters(type: MediaType, model: MediaModel | undefined, 
   const restored = restoredParameters(model, data, patch);
   const custom = workflowParameters(model, data, patch);
   return {
-    invalidCount: "invalidCount" in common && common.invalidCount === true,
     values: { ...common.values, ...restored.values, ...custom.values },
+    main: common.main,
+    required: custom.required,
     fields: <>{common.fields}{restored.fields}{custom.fields}</>,
     problems: [...common.problems, ...restored.problems, ...custom.problems],
   };

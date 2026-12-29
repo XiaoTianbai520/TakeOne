@@ -2,7 +2,7 @@ import { textCanvas } from "./canvasFixture";
 import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const button = (page: Page, name: string) => (name === "编辑正文" ? page.getByRole("article") : page).getByRole("button", { name, exact: true });
 const body = (page: Page) => page.getByRole("textbox", { name: "编辑文本内容" });
 
 async function project(page: Page, username: string) {

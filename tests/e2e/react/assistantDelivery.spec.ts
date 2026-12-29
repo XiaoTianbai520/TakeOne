@@ -163,7 +163,7 @@ test("助手交付正文与画布共用同一身份，不展示内部工作记�
     await page.keyboard.insertText("门开了。");
     await button("关闭编辑器").click();
     await expect(card).toContainText("门开了。");
-    await button("编辑正文").click();
+    await card.getByRole("button",{name:"编辑正文",exact:true}).click();
     await expect(editor).toHaveText("列车靠站。门开了。");
     await editor.press("Control+End");
     await page.keyboard.insertText("雨停了。");

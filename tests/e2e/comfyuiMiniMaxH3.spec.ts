@@ -1,3 +1,5 @@
+import { editableCanvas } from "./react/canvasFixture";
+import { placeFixtures, uploadFixture } from "./react/placement";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { expect, test } from "./browserTest";
@@ -168,86 +170,41 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
   await expect(createProjRes).toBeOK();
   const project = ((await createProjRes.json()) as { data: { id: number } }).data;
 
-  await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "tail-frame.png" })}`,
-    {
-      headers: { "Content-Type": "application/octet-stream" },
-      data: validPng,
-    },
-  )).toBeOK();
-
-  const canvasJson = JSON.stringify({
-    toonflowCanvas: true,
-    nodes: [
-      {
-        id: "h3-t2v-1",
-        type: "videoGenerationNode",
-        position: { x: 140, y: 80 },
-        data: {
-          label: "H3 文生视频节点",
-          model: JSON.stringify([instanceId, "h3T2v"]),
-          resolution: "480p",
-          duration: 8,
-          ratio: "16:9",
-          generateAudio: true,
-          prompt: "红色复古玩具车在木桌上缓缓前行",
-          outputs: {},
-        },
+  const path = "画布1.json";
+  const ref = await uploadFixture(page,project.id,"tail-frame.png",Buffer.from(validPng),"image/png");
+  const [sourceId] = await placeFixtures(page,project.id,path,[ref],true);
+  const {doc,write} = await editableCanvas(page,project.id,path);
+  doc.nodes[0].data.label = "尾帧素材";
+  doc.nodes[0].position = {x:40,y:140};
+  doc.nodes.push(
+    {id:"h3-t2v-1",type:"videoNode",width:304,height:178,position:{x:380,y:140},data:{
+      label:"H3 文生视频节点",providerId:instanceId,modelId:"h3T2v",prompt:"红色复古玩具车在木桌上缓缓前行",
+      mentions:[],parameters:{
+        resolution: "480p",
+        duration: 8,
+        ratio: "16:9",
+        generateAudio: true,
       },
-      {
-        id: "ref-tail-img",
-        type: "imageNode",
-        position: { x: 460, y: 80 },
-        data: {
-          label: "尾帧素材",
-          outputs: {
-            image: { dataType: "IMAGE", value: { url: "tail-frame.png", mimeType: "image/png" } },
-          },
-        },
+    }},
+    {id:"h3-l2v-1",type:"videoNode",width:304,height:178,position:{x:810,y:140},data:{
+      label:"H3 尾帧视频节点",providerId:instanceId,modelId:"h3L2v",prompt:"@尾帧素材 镜头平稳推进并停在尾帧定格",
+      mentions:[{sourceId,start:0,end:5}],parameters:{
+        resolution: "352p",
+        duration: 5,
+        ratio: "16:9",
+        generateAudio: true,
       },
-      {
-        id: "h3-l2v-1",
-        type: "videoGenerationNode",
-        position: { x: 780, y: 80 },
-        data: {
-          label: "H3 尾帧视频节点",
-          model: JSON.stringify([instanceId, "h3L2v"]),
-          resolution: "352p",
-          duration: 5,
-          ratio: "16:9",
-          generateAudio: true,
-          prompt: "@尾帧素材 镜头平稳推进并停在尾帧定格",
-          mentions: [{ sourceId: "ref-tail-img", start: 0, end: 5 }],
-          outputs: {},
-        },
-      },
-    ],
-    edges: [
-      {
-        id: "e-tail-to-l2v",
-        source: "ref-tail-img",
-        sourceHandle: "image",
-        target: "h3-l2v-1",
-        targetHandle: "in",
-      },
-    ],
-    viewport: { x: 0, y: 0, zoom: 0.78 },
-  }, null, 2);
-
-  await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "画布1.json" })}`,
-    {
-      headers: { "Content-Type": "application/octet-stream" },
-      data: Buffer.from(canvasJson, "utf8"),
-    },
-  )).toBeOK();
-
-  // 在浏览器打开画布 -> 选中H3 T2V 节点 -> 直接生成并核实精确工作流图
+    }}
+  );
+  doc.edges.push({id:"reference",source:sourceId,target:"h3-l2v-1"});
+  doc.viewport.zoom = 0.78;
+  await write(doc);
+  const card = (label:string) => page.getByRole("article").filter({has:page.getByRole("heading",{name:label})});
   await page.goto("/#/workspace?projectId=" + project.id);
-  const first = await openGenerator(page, "视频", "H3 文生视频");
+  const first = await openGenerator(page, "H3 文生视频节点", "H3 文生视频");
 
   const promptsBeforeT2v = submittedPrompts.length;
-  await first.getByRole("button", { name: "生成视频", exact: true }).click();
+  await first.getByRole("button", { name: "生成", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeT2v);
 
   const submittedT2v = submittedPrompts[submittedPrompts.length - 1];
@@ -259,11 +216,11 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
   expect(submittedT2v?.prompt?.["5"]?.inputs?.length).toBe(192);
   expect(submittedT2v?.prompt?.["7"]?.inputs?.steps).toBe(8);
   expect(submittedT2v?.prompt?.["14"]?.class_type).toBe("SaveVideo");
-  await expect(first.locator("video")).toBeAttached({ timeout: 20000 });
-  await first.getByRole("button", { name: "关闭编辑" }).click();
-  const second = await openGenerator(page, "视频", "H3 尾帧生视频", 1);
+  await expect(card("H3 文生视频节点").locator("video")).toBeAttached({ timeout: 20000 });
+  await first.getByLabel("创作提示词").press("Escape");
+  const second = await openGenerator(page, "H3 尾帧视频节点", "H3 尾帧生视频");
   const promptsBeforeL2v = submittedPrompts.length;
-  await second.getByRole("button", { name: "生成视频", exact: true }).click();
+  await second.getByRole("button", { name: "生成", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeL2v);
 
   const submittedL2v = submittedPrompts[submittedPrompts.length - 1];
@@ -272,5 +229,5 @@ test("ComfyUI MiniMax H3 五模式预设安装与视频画布生成", async ({ p
   expect(submittedL2v?.prompt?.["16"]?.class_type).toBe("LoadImage");
   expect(submittedL2v?.prompt?.["5"]?.inputs?.last_frame).toEqual(["16", 0]);
   expect(submittedL2v?.prompt?.["5"]?.inputs?.length).toBe(124);
-  await expect(second.locator("video")).toBeAttached({ timeout: 20000 });
+  await expect(card("H3 尾帧视频节点").locator("video")).toBeAttached({ timeout: 20000 });
 });

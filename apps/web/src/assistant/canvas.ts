@@ -40,6 +40,7 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
 }
 
 async function run(editor: CanvasEditor, owner: number, { name, args }: Call, signal: AbortSignal) {
+  signal.throwIfAborted();
   if (name === "prepareComposition" || name === "generationBatchSettled") {
     await syncGenerationResults(editor, owner, args.nodeIds as string[], signal);
     if (!await editor.flush()) throw new Error("请先处理画布冲突");
@@ -57,14 +58,21 @@ async function run(editor: CanvasEditor, owner: number, { name, args }: Call, si
       throw new Error("画布已更改，请重新确认");
     }
     const jobs = args.jobs as { nodeId: string; key: string }[];
+    signal.throwIfAborted();
+    const keys = new Map(jobs.map(job => [job.nodeId,job.key]));
+    const targets = editor.store.getState().document.nodes.filter(node =>
+      keys.has(node.id) && !!node.type && ["imageNode","videoNode","audioNode"].includes(node.type));
+    if (!jobs.length || targets.length !== jobs.length || new Set(keys.values()).size !== jobs.length ||
+        jobs.some(job => !job.key)) throw new Error("生成目标已更改，请重新确认");
+    // 服务端预检已核对上一份任务终态。重试必须在同一画布版本一起替换各节点的旧标记。
     editor.edit(doc => ({ ...doc, nodes: doc.nodes.map(node => {
-      const job = jobs.find(item => item.nodeId === node.id);
-      if (!job || node.data?.generation) return node;
-      return { ...node, data: { ...node.data, generation: { owner, key: job.key } } };
+      const key = keys.get(node.id);
+      return key ? { ...node, data: { ...node.data, generation: { owner, key } } } : node;
     }) }));
   } else return scriptCall(editor, { name, args }, signal);
   if (!await editor.flush()) throw new Error("画布未保存，请先处理冲突");
-  return editor.identity();
+  const {fileId,revision} = editor.identity();
+  return {fileId,revision};
 }
 
 // 固定发送时的编辑器。只有 Java 端能发起助手生成，浏览器在确认后、入队前持久化恢复标记。

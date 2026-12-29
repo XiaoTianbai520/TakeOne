@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
-import { useEffect, useState } from "react";
-import { isNodeOutput, type NodeMediaValue } from "@/nodes/nodeCore/values";
+import { useEffect, useRef, useState } from "react";
+import type { NodeMediaValue } from "@/nodes/nodeCore/values";
 import type { MediaType } from "../mediaModels";
 import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
 import { useEditor, type CanvasEditor } from "./editor";
@@ -9,11 +9,14 @@ import type { CanvasNode } from "./files";
 import { queueProgress, type QueueTask } from "../comfyQueue";
 
 type Task = QueueTask & {
+  projectId: number;
+  idempotencyKey: string;
   mediaType: MediaType;
   resultFiles: string[];
-  resultAssets?: (NodeMediaValue & { assetId: string })[];
+  resultAssets?: (NodeMediaValue & { assetId: string; resultId:string; version:number })[];
   errorMessage?: string;
 };
+type Output = Pick<Task, "mediaType" | "status" | "resultFiles" | "resultAssets">;
 
 function pending(node?: CanvasNode) {
   const job = node?.data?.generation;
@@ -22,134 +25,169 @@ function pending(node?: CanvasNode) {
   return { owner: job.owner, key: job.key };
 }
 
-type Output = Pick<Task, "mediaType" | "status" | "resultFiles" | "resultAssets">;
-
 function missing(error: unknown) {
   return axios.isAxiosError(error) && error.response?.status === 404;
 }
 
-function finished(task: Output) {
-  if (task.status === "completed" && task.resultFiles.length === 1 && task.resultAssets?.length === 1) {
-    const { assetId: _, ...value } = task.resultAssets[0];
-    const result = { dataType: task.mediaType.toUpperCase(), value };
-    if (value.resultId && value.version && value.url === task.resultFiles[0] && isNodeOutput(result)) {
-      return { generation: undefined, outputs: { [task.mediaType]: result }, exportJobId: undefined, origin: undefined };
-    }
-  }
-  if (["failed", "cancelled"].includes(task.status)) return { generation: undefined };
+function terminal(output?: Output) {
+  return !!output && ["completed", "failed", "cancelled"].includes(output.status);
 }
 
-// 工具拿到任务终态可能早于下一轮页面轮询。只查一次本人待处理的键，切换画布后仍写入原编辑器。
+function currentUser(owner: number) {
+  return queryClient.getQueryData<AuthUser>(["session"])?.id === owner;
+}
+
+// 助手只读服务端已经交付的版本，不根据公开任务回执拼造画布作品。
 export async function syncGenerationResults(editor: CanvasEditor, owner: number, ids: string[], signal: AbortSignal) {
-  const { projectId } = editor.files;
-  await Promise.all(ids.map(async id => {
-    const job = pending(editor.store.getState().document.nodes.find(item => item.id === id));
-    if (job?.owner !== owner) return;
-    const task = await request<Task>({ url: "/api/ai/media/tasks/by-key", signal,
-      params: { projectId, idempotencyKey: job.key } });
-    signal.throwIfAborted();
-    editor.edit(current => {
-      const target = current.nodes.find(item => item.id === id && item.type === task.mediaType + "Node");
-      if (!target || pending(target)?.key !== job.key || pending(target)?.owner !== owner) return current;
-      const changes = finished(task);
-      if (!changes) return current;
-      return { ...current, nodes: current.nodes.map(item => item === target
-        ? { ...target, data: { ...target.data, ...changes } } : item) };
-    });
-  }));
+  signal.throwIfAborted();
+  if (!currentUser(owner)) throw new Error("登录账号已变更");
+  if (!await editor.flush()) throw new Error("请先处理画布冲突");
+  if (ids.length) await editor.refreshIfSaved();
+  signal.throwIfAborted();
 }
 
-export function useGenerationTask(node: CanvasNode, type: MediaType) {
+const tasks = "/api/ai/media/tasks";
+
+export function useGenerationTask(node: CanvasNode) {
   const { id: owner } = useUser();
   const editor = useEditor();
   const { projectId } = editor.files;
   const job = pending(node);
   const key = job?.owner === owner ? job.key : undefined;
   const [sending, setSending] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [message, setMessage] = useState("");
+  const packet = useRef<{ idempotencyKey: string; data: object }>(undefined);
+  const queryKey = [key ? "canvasTask" : "sharedResult", owner, projectId, editor.fileId, editor.path,
+    node.id, job?.owner, job?.key] as const;
 
-  // 持久化发起人和幂等键，重开、断网重连均只查询，不信任画布里记录的任何提交指令。
-  const query = useQuery({
-    queryKey: ["canvasTask", owner, projectId, key],
-    queryFn: ({ signal }) => request<Task>({ url: "/api/ai/media/tasks/by-key", signal,
-      params: { projectId, idempotencyKey: key } }),
-    enabled: !!key && !sending,
-    retry: failures => failures < 3,
+  function validate(task: Task) {
+    if (task.idempotencyKey !== key || task.projectId !== projectId || node.type !== task.mediaType + "Node") {
+      throw new Error("任务回执与当前节点不匹配");
+    }
+    return task;
+  }
+
+  const lookup = useQuery<Output>({
+    queryKey,
+    queryFn: async ({ signal }) => key
+      ? validate(await request<Task>({ url: tasks + "/by-key", signal, params: { projectId, idempotencyKey: key } }))
+      : request<Output>({ url: tasks + "/shared-result", signal,
+        params: { projectId, fileId: editor.fileId, path: editor.path, nodeId: node.id } }),
+    enabled: !!job && !!editor.fileId && !sending,
+    retry: (count, error) => missing(error) && count < 2,
     retryDelay: 1000,
-    refetchInterval: 1500,
+    refetchInterval: query => terminal(query.state.data) ? false : 1500,
+    refetchOnWindowFocus: query => !terminal(query.state.data),
   });
+  const output = lookup.data;
+  const task = key ? output as Task | undefined : undefined;
+  const unconfirmed = !!job && lookup.isError && missing(lookup.error);
+  const busy = sending || (!!job && !["failed", "cancelled"].includes(output?.status ?? ""));
 
-  // 其他成员只能取回仍绑定于此文件、此节点的公开终态，不向取消控件提供任何任务信息。
-  const shared = useQuery({
-    queryKey: ["sharedResult", owner, projectId, editor.fileId, editor.path, node.id, job?.owner, job?.key],
-    queryFn: ({ signal }) => request<Output>({ url: "/api/ai/media/tasks/shared-result", signal,
-      params: { projectId, fileId: editor.fileId, path: editor.path, nodeId: node.id } }),
-    enabled: !!job && !key && !!editor.fileId && !sending,
-    retry: 3,
-    retryDelay: 1000,
-    refetchInterval: 1500,
-  });
+  useEffect(() => {
+    if (!job || !output || !terminal(output)) return;
+    packet.current = undefined;
+    if (output.status !== "completed") return;
+    if (node.type !== output.mediaType + "Node" || output.resultFiles?.length !== 1 ||
+        output.resultAssets?.length !== 1 || !output.resultAssets[0].resultId || !output.resultAssets[0].version || output.resultAssets[0].url !== output.resultFiles[0]) {
+      setMessage("生成回执异常，请核对历史作品");
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: ["generationHistory", owner] });
+    // 仅刷新绑定文件。服务端在完成事务中核验旧结果和恢复标记，已被替换的作品只进历史。
+    const result = output.resultAssets[0];
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh() {
+      try { await editor.refreshGeneration(node.id, job!, result); }
+      catch (error) {
+        if (!closed) setMessage(errorText(error));
+      }
+      if (!closed && currentUser(owner) && editor.store.getState().status === "saved") timer = setTimeout(refresh, 2500);
+    }
+    void refresh();
+    return () => { closed = true; clearTimeout(timer); };
+  }, [editor, owner, job?.owner, job?.key, output, node.type, node.id]);
 
-  function patch(changes: Record<string, unknown>, expectedKey?: string) {
+  function mark(value: { owner: number; key: string } | undefined, expected = job) {
     editor.edit(current => {
       const target = current.nodes.find(item => item.id === node.id && item.type === node.type);
-      if (!target || (expectedKey && (pending(target)?.key !== expectedKey || pending(target)?.owner !== job?.owner))) return current;
+      if (!target || pending(target)?.key !== expected?.key || pending(target)?.owner !== expected?.owner) return current;
       return { ...current, nodes: current.nodes.map(item => item === target
-        ? { ...target, data: { ...target.data, ...changes } } : item) };
+        ? { ...target, data: { ...target.data, generation: value } } : item) };
     });
   }
 
-  const task = key ? query.data : undefined;
-  const lookup = key ? query : shared;
-  const output = lookup.data;
-  useEffect(() => {
-    if (!output || !job || output.mediaType !== type) return;
-    const changes = finished(output);
-    if (!changes) return;
-    if (output.status !== "completed") setMessage(output.status === "cancelled" ? "生成已取消" : task?.errorMessage || "未获得产物");
-    patch(changes, job.key);
-  }, [job?.owner, job?.key, output, type]);
-
-  const unconfirmed = !!job && lookup.isError && missing(lookup.error);
-  const busy = sending || (!!job && !unconfirmed);
-
-  async function submit(input: Record<string, unknown>) {
-    const current = editor.store.getState().document.nodes.find(item => item.id === node.id);
-    if (!current || busy || pending(current)?.key !== job?.key || pending(current)?.owner !== job?.owner) return;
-    const idempotencyKey = key ?? crypto.randomUUID();
-    setSending(true);
-    setMessage("");
-    patch({ generation: { owner, key: idempotencyKey } });
+  async function send(idempotencyKey: string, data: object) {
+    packet.current = { idempotencyKey, data };
     try {
-      // 先保存恢复标记。保存失败、节点已删除、会话已切换均不得调用生成。
-      if (!await editor.flush() || queryClient.getQueryData<AuthUser>(["session"])?.id !== owner ||
-          pending(editor.store.getState().document.nodes.find(item => item.id === node.id))?.key !== idempotencyKey) {
-        patch({ generation: undefined }, idempotencyKey);
-        setMessage("请先保存画布再生成");
-        return;
-      }
-      const canvasInput = input.revision && editor.fileId
-        ? { path: editor.path, fileId: editor.fileId, revision: editor.revision(), nodeId: node.id }
-        : undefined;
-      await request({ method: "POST", url: "/api/ai/media/tasks", timeout: 30000,
-        data: { ...input, canvasInput, mediaType: type, projectId, idempotencyKey } });
+      await request({ method: "POST", url: tasks, timeout: 30000, data });
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response && error.response.status < 500) {
-        patch({ generation: undefined }, idempotencyKey);
+      if (axios.isAxiosError(error) && error.response && error.response.status < 500 && currentUser(owner)) {
+        packet.current = undefined;
+        mark(job?.key === idempotencyKey ? undefined : job, { owner, key: idempotencyKey });
         setMessage(errorText(error));
       }
-      // 提交结果不确定时保留标记，按原键向服务端核对。
+      // 未知结果只按原键查询。只有明确的 404 允许本人主动重放原包。
     } finally {
       setSending(false);
     }
   }
 
+  async function submit(input: Record<string, unknown>) {
+    const current = editor.store.getState();
+    const target = current.document.nodes.find(item => item.id === node.id);
+    if (!target || busy || current.status !== "saved" || !input.revision || !editor.fileId ||
+        pending(target)?.key !== job?.key || pending(target)?.owner !== job?.owner) return;
+    const idempotencyKey = crypto.randomUUID();
+    const marker = { owner, key: idempotencyKey };
+    setSending(true);
+    setMessage("");
+    mark(marker);
+    const marked = editor.store.getState().document;
+    if (!await editor.flush() || !currentUser(owner) || marked !== editor.store.getState().document) {
+      mark(job, marker);
+      setMessage("画布已更改，请核对后重新生成");
+      setSending(false);
+      return;
+    }
+    const canvasInput = { path: editor.path, fileId: editor.fileId, revision: editor.revision(), nodeId: node.id };
+    await send(idempotencyKey, { ...input, canvasInput, projectId, idempotencyKey });
+  }
+
+  async function cancel() {
+    if (!task || cancelling || !currentUser(owner) || terminal(task)) return;
+    setCancelling(true);
+    try {
+      const result = validate(await request<Task>({ method:"POST", url:tasks + "/" + encodeURIComponent(task.id) + "/cancel" }));
+      if (!currentUser(owner)) return;
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, result);
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally { setCancelling(false); }
+  }
+
+  function retry() {
+    const original = packet.current;
+    if (!key || !original || original.idempotencyKey !== key || !currentUser(owner) || !unconfirmed || sending) return;
+    setSending(true);
+    void send(key, original.data);
+  }
+
   let status = "";
   if (sending) status = "正在提交…";
-  else if (unconfirmed) status = key ? "未查到任务，可按原请求重试" : "未查到共享任务，可自行生成";
+  else if (output?.status === "failed") status = task?.errorMessage || "生成失败";
+  else if (output?.status === "cancelled") status = "生成已取消";
+  else if (output?.status === "completed") status = "正在读取作品…";
+  else if (unconfirmed) status = "未查到任务，正在核对";
   else if (job && (lookup.isError || lookup.isPaused)) status = "暂时无法获取进度，正在重连…";
   else if (job && !key) status = "其他成员正在生成";
+  else if (job && !task) status = "正在查询任务…";
   else if (job && task?.workflowVersionNumber) status = "v" + task.workflowVersionNumber + " · " + queueProgress(task);
   else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";
-  return { status, message, patch, busy, submit, task, retry: unconfirmed };
+  return { status, message, busy, submit, cancelling,
+    cancel: task && !terminal(task) && task.canCancel !== false ? cancel : undefined,
+    retry: unconfirmed && key && packet.current?.idempotencyKey === key ? retry : undefined };
 }
