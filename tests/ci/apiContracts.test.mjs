@@ -52,6 +52,7 @@ test("#122 画布条件写与快照重读保留四类节点、结果身份、原
   }
   const target = canvas.nodes.find(node => node.id === "v1").data;
   assert.equal(target.prompt, "  @海 回望\n@海 ");
+  assert.deepEqual(target.mentions, [{ sourceId: "img", start: 2, end: 4 }, { sourceId: "img", start: 8, end: 10 }]);
   assert.deepEqual(target.mentions.map(m => [m.sourceId, target.prompt.slice(m.start, m.end)]), [["img", "@海"], ["img", "@海"]]);
   assert.deepEqual(canvas.edges, [{ id: "e1", source: "img", target: "v1" }]);
   assert.deepEqual(target.parameters, { ratio: "16:9", duration: 6 });
@@ -63,6 +64,9 @@ test("#122 建议不改稿，接受沿用原正文版本和 UTF-16 选区，过�
   const { readBody, suggest, accept, after, stale, split, full, draft, firstSave } = samples("writing");
   const base = "/api/workspaces/text/";
   const before = exchange(readBody, "POST", base + "read");
+  assert.deepEqual(before.source, { kind: "canvasText", nodeId: "story", fileId: "body-id", revision: "3",
+    canvas: { projectId: 8, path: "book.json", fileId: "canvas-id", revision: "9" } });
+  assert.deepEqual(readBody.request.body, before.source);
   const proposal = exchange(suggest, "POST", base + "suggest");
   keysOf(suggest.request.body, "source providerId modelId prompt");
   keysOf(proposal, "source text");
@@ -75,12 +79,14 @@ test("#122 建议不改稿，接受沿用原正文版本和 UTF-16 选区，过�
   assert.deepEqual(accept.request.body, { ...binding, text: "月夜" });
   assert.equal(proposal.text, accept.request.body.text);
   const saved = exchange(accept, "POST", base + "save");
-  assert.equal(saved.revision, "4");
+  assert.deepEqual(saved, { ...before.source, revision: "4" });
+  assert.deepEqual(after.request.body, saved);
   assert.deepEqual(exchange(after, "POST", base + "read"), { source: saved, text: "海月夜归" });
   assert.deepEqual(stale.request, accept.request);
   exchange(stale, "POST", base + "save", 409, "FILE_VERSION_CONFLICT");
   assert.equal(split.request.body.source.range.start, 2);
   exchange(split, "POST", base + "suggest", 400, "INVALID_RANGE");
+  assert.deepEqual(full.request.body.source, before.source);
   assert.deepEqual(exchange(full, "POST", base + "suggest").source, before.source);
   const first = exchange(draft, "POST", base + "suggest");
   assert.deepEqual(firstSave.request.body, { canvas: before.source.canvas, nodeId: "empty", text: first.text });
@@ -94,15 +100,20 @@ test("#122 预连等待，正式提交冻结原文和参考，恢复与重放只
   const target = canvas.nodes.find(node => node.id === "v1").data;
   const bound = { path: "book.json", fileId: "canvas-id", revision: "9", nodeId: "v1" };
   const ready = exchange(m.preview, "POST", preview);
-  assert.deepEqual(m.preview.request.body.canvasInput, bound);
+  assert.deepEqual(m.preview.request.body, { projectId: 8, mediaType: "video", providerId: "studio", modelId: "clip",
+    ...target.parameters, canvasInput: bound });
+  assert.deepEqual(ready.fields, { prompt: "  图1 回望\n图1 ", mode: "singleImage",
+    images: [{ path: "assets/canvas-media/sea" }], revision: "model-5" });
   assert.equal(ready.images.length, 1);
   assert.deepEqual(ready.images[0].file, canvas.nodes.find(node => node.id === "img").data.outputs.image.value);
   const waiting = exchange(m.waiting, "POST", preview, 400, "WAITING_FOR_INPUT");
+  assert.deepEqual(m.waiting.request, m.preview.request);
+  assert.deepEqual(m.blocked.request, m.submit.request);
   assert.equal(waiting.sourceId, "img");
   exchange(m.blocked, "POST", tasks, 400, "WAITING_FOR_INPUT");
   exchange(m.incompatible, "POST", tasks, 400, "MODEL_INPUT_INVALID");
   exchange(m.batch, "POST", tasks, 400, "UNSUPPORTED_FIELD");
-  assert.equal(m.batch.request.body.n, 2);
+  assert.deepEqual(m.batch.request.body, { ...m.submit.request.body, n: 2 });
   const pending = exchange(m.submit, "POST", tasks);
   assert.deepEqual(m.submit.request.body, { ...m.preview.request.body, ...ready.fields,
     canvasInput: { ...bound, revision: "10" }, idempotencyKey: "make-1" });
@@ -112,6 +123,9 @@ test("#122 预连等待，正式提交冻结原文和参考，恢复与重放只
   const done = exchange(m.complete, "GET", tasks + "/t1");
   assert.equal(done.status, "completed");
   assert.deepEqual([pending.id, recovered.id, done.id], ["t1", "t1", "t1"]);
+  for (const task of [pending, recovered, done, dataOf(m.cancel), dataOf(m.fail)]) {
+    assert.deepEqual([task.id, task.projectId, task.mediaType, task.idempotencyKey], ["t1", 8, "video", "make-1"]);
+  }
   assert.deepEqual(m.replay.request, m.submit.request);
   assert.deepEqual(exchange(m.replay, "POST", tasks), done);
   assert.equal(done.resultAssets.length, 1);
@@ -126,6 +140,7 @@ test("#122 预连等待，正式提交冻结原文和参考，恢复与重放只
   assert.deepEqual(shared, { mediaType: "video", status: "completed", resultFiles: done.resultFiles, resultAssets: done.resultAssets });
   exchange(m.privateTask, "GET", tasks + "/t1", 404, "NOT_FOUND");
   exchange(m.changed, "POST", tasks, 409, "IDEMPOTENCY_CONFLICT");
+  assert.deepEqual(m.changed.request.body, { ...m.submit.request.body, duration: 5 });
   for (const [result, status] of [[exchange(m.cancel, "POST", tasks + "/t1/cancel"), "cancelled"],
     [exchange(m.fail, "GET", tasks + "/t1"), "failed"]]) {
     assert.equal(result.status, status);
@@ -178,6 +193,8 @@ test("#122 拼接按结果版本和整数毫秒提交，首段决定画幅，同
   const job = url + "/00000000-0000-4000-8000-000000000001";
   const running = exchange(s.poll, "GET", job);
   const done = exchange(s.complete, "GET", job);
+  assert.equal(job, url + "/" + done.id);
+  assert.equal(done.replayed, false);
   assert.deepEqual([queued.status, running.status, done.status], ["queued", "running", "succeeded"]);
   assert.deepEqual(done.result, { assetId: "00000000-0000-4000-8000-000000000002", exportedNodeId: "out", canvasRevision: "11",
     canvasPath: "book.json", canvasFileId: "canvas-id", durationMs: 16000, width: 1080, height: 1920, fps: 30, format: "mp4" });
@@ -199,6 +216,8 @@ test("#122 拼接按结果版本和整数毫秒提交，首段决定画幅，同
   assert.deepEqual(s.changed.request.headers, headers);
   exchange(s.changed, "POST", url, 409, "IDEMPOTENCY_CONFLICT");
   exchange(s.stale, "POST", url, 409, "RESULT_VERSION_CONFLICT");
+  assert.deepEqual(s.stale.request.body, { ...body, clips: [{ ...body.clips[0], version: 1 }, ...body.clips.slice(1)] });
+  assert.deepEqual(s.revoked.request, s.submit.request);
   exchange(s.revoked, "POST", url, 403, "ACCESS_DENIED");
   exchange(s.badRange, "POST", url, 400, "INVALID_TRIM");
   assert.equal(s.badRange.request.body.clips[0].endMs, 6001);
@@ -226,21 +245,34 @@ test("#122 完成和重放后仅一条合成历史、一张独立卡片，原片
   assert.equal(snapshot.revision, result.canvasRevision);
   const after = JSON.parse(snapshot.text);
   assert.deepEqual(after.edges, before.edges);
+  const deliveries = after.nodes.filter(node => node.data.exportJobId === id);
+  assert.deepEqual(deliveries.map(node => node.id), [result.exportedNodeId]);
+  const [output] = deliveries;
+  before.nodes.find(node => node.id === "story").position.x = 20;
+  assert.deepEqual(after.nodes.filter(node => node.id !== result.exportedNodeId), before.nodes);
   assert.equal(after.nodes.length, before.nodes.length + 1);
-  const [output] = after.nodes.filter(node => node.id === result.exportedNodeId);
   assert.equal(output.type, "videoNode");
   assert.equal(output.data.exportJobId, id);
   assert.equal(output.data.origin, "composed");
   assert.equal(output.data.outputs.video.value.durationMs, 16000);
   const plan = exchange(h.prepare, "POST", library + "placements/prepare");
-  assert.deepEqual(h.prepare.request.body.sources, [{ id: result.assetId, version: detail.version }]);
+  assert.deepEqual(h.prepare.request.body, { projectId: 8, path: "book.json", create: false,
+    expectedFileId: result.canvasFileId, expectedRevision: "12", idempotencyKey: "place-01",
+    sources: [{ id: result.assetId, version: detail.version }] });
   assert.deepEqual(h.confirm.request.body, { token: plan.token, confirm: true });
   const receipt = exchange(h.confirm, "POST", library + "placements");
-  assert.deepEqual(receipt.nodeIds, ["copy"]);
+  assert.deepEqual(receipt, { projectId: 8, path: "book.json", revision: "13", nodeIds: ["copy"] });
+  assert.deepEqual(h.replay.request, h.confirm.request);
+  assert.deepEqual(h.revoked.request, h.confirm.request);
   assert.deepEqual(exchange(h.replay, "POST", library + "placements"), receipt);
-  const restored = JSON.parse(exchange(h.restored, "GET", reload.request.url).text);
+  const restoredSnapshot = exchange(h.restored, "GET", reload.request.url);
+  assert.equal(restoredSnapshot.revision, receipt.revision);
+  const restored = JSON.parse(restoredSnapshot.text);
   assert.deepEqual(restored.nodes.map(node => node.id), ["out", "copy"]);
   assert.deepEqual(restored.edges, []);
+  assert.deepEqual(restored.nodes[0], output);
+  assert.equal(restored.nodes[1].type, "videoNode");
+  assert.equal(Object.hasOwn(restored.nodes[1].data, "exportJobId"), false);
   assert.deepEqual(restored.nodes[1].data.outputs.video, output.data.outputs.video);
   exchange(h.denied, "GET", history + "/" + result.assetId, 403, "ACCESS_DENIED");
   exchange(h.revoked, "POST", library + "placements", 403, "ACCESS_DENIED");
@@ -248,6 +280,10 @@ test("#122 完成和重放后仅一条合成历史、一张独立卡片，原片
 
 test("#122 退役输入定位到具体字段，裁剪小数和不足两段拒绝，静音使用独立作业", () => {
   const c = samples("canvas"), s = samples("splice"), h = samples("history");
+  assert.deepEqual(JSON.parse(c.candidate.request.body).nodes[0].data.candidates, []);
+  assert.equal(JSON.parse(c.subject.request.body).nodes[0].type, "subjectNode");
+  assert.deepEqual(s.tracks.request.body, { ...s.submit.request.body, audio: [] });
+  assert.deepEqual(h.draft.request.body, { ...h.prepare.request.body, sources: [], draft: h.prepare.request.body.sources[0] });
   for (const [sample, field, method, url] of [
     [c.candidate, "nodes[0].data.candidates", "PUT", c.save.request.url],
     [c.subject, "nodes[0].type", "PUT", c.save.request.url],
