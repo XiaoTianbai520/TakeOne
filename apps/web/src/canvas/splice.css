@@ -13,6 +13,8 @@
   }
   & button:not(.nc-shot) { height: 31px; }
   & .nc-shot > span { height: 24px; }
+  /* 关闭按钮空闲时的 translateZ(0) 会让下方视频另起合成层，改变帧的栅格化。保留按压缩放。 */
+  & header button:not(:active, [data-pressed="true"]) { transform: none; }
   & header button svg { width: 18px; height: 18px; }
   & .nc-sequence button svg { width: 16px; height: 16px; }
   & .nc-strip button svg { width: 14px; height: 14px; }
