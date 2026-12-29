@@ -7,8 +7,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetLibraryService;
+import com.toonflow.server.service.asset.AssetMediaProbe;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
-import com.toonflow.server.service.workspacefile.CanvasTimeline.Source;
 import com.toonflow.server.service.composition.CompositionMediaTools.CommandOutcome;
 import com.toonflow.server.service.composition.CompositionMediaTools.MediaInfo;
 import com.toonflow.server.service.composition.CompositionModels.CanvasVersion;
@@ -38,7 +38,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,7 +65,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>核心约束：</p>
  * <ul>
- *   <li>输入授权在提交时逐项校验并快照 object_key；其他项目素材、私有他人素材、非成员一律拒绝，不可见返回 404。</li>
+ *   <li>先验证项目成员，再逐项核对当前画布结果，作业只持有已授权的对象快照。</li>
  *   <li>FFmpeg 只在临时工作目录内读写；成片、缩略图、预览全部写入私有对象存储，失败/取消/回滚删除已写对象。</li>
  *   <li>作业终态与成片素材登记在同一数据库事务中条件切换（status='running'），不会覆盖既有成果。</li>
  * </ul>
@@ -78,12 +77,12 @@ public class CompositionService {
     private static final String STAGING_ROOT = "compositions/attempts/";
     private static final Pattern UUID_PATTERN = Pattern.compile(
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-    private static final long DURATION_TOLERANCE_MS = 50L;
 
     private final CompositionProperties properties;
     private final CompositionRepository repository;
     private final CompositionMediaTools mediaTools;
     private final FfmpegExecuteService ffmpegExecuteService;
+    private final AssetMediaProbe probe;
     private final AssetLibraryService assetLibraryService;
     private final ProjectAccessService projectAccessService;
     private final ObjectStorage storage;
@@ -100,7 +99,8 @@ public class CompositionService {
             AssetLibraryService assetLibraryService,
             ProjectAccessService projectAccessService, ObjectStorage storage, ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager, CompositionInputGuard inputGuard, AssistantAssetSearch search,
-            CompositionCanvas canvas) {
+            CompositionCanvas canvas, AssetMediaProbe probe) {
+        this.probe = probe;
         this.canvas = canvas;
         this.search = search;
         this.properties = properties;
@@ -136,8 +136,8 @@ public class CompositionService {
 
     private JobView submit(long userId, JsonNode body, String headerKey, AssistantAssetSearch.Task task,
             Function<List<String>, CanvasVersion> prepare, Runnable requireExport) {
-        var parsed = CompositionRequestParser.parse(body, headerKey, task != null, objectMapper);
-        var target = parsed.target();
+        var parsed = CompositionRequestParser.parse(body, headerKey, properties, objectMapper);
+        var target = parsed.spec().target();
         long project = target.projectId();
         authorizeProject(project, userId);
         CanvasVersion prepared;
@@ -149,41 +149,53 @@ public class CompositionService {
             // 命中原请求时不再等待浏览器或要求原画布版本仍是最新。等待期间不持有成员和幂等锁。
             var replay = transactionTemplate.execute(status -> lockAndFindRequest(userId, parsed, task, requireExport));
             if (replay != null) return buildView(replay, userId, true);
-            prepared = prepare.apply(List.of(target.editorNodeId()));
+            prepared = prepare.apply(parsed.spec().clips().stream().map(CompositionModels.Clip::nodeId).toList());
         } else prepared = null;
+        // 画幅由原始媒体的显示矩阵决定。预检期间释放事务锁，入队时重验授权、原键和全部结果版本。
+        if ("first".equals(parsed.spec().aspectRatio())) {
+            var first = transactionTemplate.execute(status -> {
+                if (lockAndFindRequest(userId, parsed, task, requireExport) != null) return null;
+                return canvas.lockAndRead(userId, parsed.spec()).getFirst();
+            });
+            if (first != null) {
+                var info = probe.inspect("video", () -> storage.open(first.objectKey()));
+                if (info == null) throw CompositionRequestParser.bad("无法读取首段画面，请检查源视频", "INVALID_MEDIA");
+                if (info.output("first", properties.getMaxFirstLongEdge()) == null) {
+                    throw CompositionRequestParser.bad("首段推算的成片长边超过 " + properties.getMaxFirstLongEdge()
+                            + " 像素，请选择固定画幅", "INVALID_ASPECT_RATIO");
+                }
+            }
+        }
         String jobId = UUID.randomUUID().toString();
         JobRow job = transactionTemplate.execute(status -> {
             var existing = lockAndFindRequest(userId, parsed, task, requireExport);
             if (existing != null) return existing;
             if (task != null && (prepared == null || !target.canvasFileId().equals(prepared.id())
                     || !target.canvasRevision().equals(prepared.revision()))) {
-                throw new BusinessException(409, "画布已变更，请重读草稿", Map.of("code", "FILE_VERSION_CONFLICT"));
+                throw new BusinessException(409, "画布已变更，请重新读取画布", Map.of("code", "FILE_VERSION_CONFLICT"));
             }
-            var snapshot = canvas.lockAndRead(userId, target, task != null, properties.limits());
-            if (!parsed.matches(snapshot.spec(), objectMapper)) {
-                throw CompositionRequestParser.bad("片段或导出设置与已保存的草稿不一致", "DRAFT_MISMATCH");
-            }
+            var snapshot = canvas.lockAndRead(userId, parsed.spec());
             if (task != null) {
                 requireExport.run();
                 search.requireCanvas(task);
             }
             var now = now();
             var created = new JobRow(jobId, project, userId, parsed.key(), parsed.hash(), "queued", null, null,
-                    null, writeJson(snapshot.spec()), null, now, null, null, now);
+                    null, writeJson(new Snapshot(parsed.spec(), task != null)), null, now, null, null, now);
             if (repository.insertJob(created) != 1) {
                 throw new BusinessException(409, "请检查导出请求", Map.of("code", "IDEMPOTENCY_CONFLICT"));
             }
             var rows = new ArrayList<InputRow>();
-            var timeline = snapshot.timeline();
-            for (int i = 0; i < timeline.videos().size(); i++) {
-                var clip = timeline.videos().get(i);
-                rows.add(input(created, "video", i, clip.source(), clip.startMs(), clip.durationMs(),
-                        clip.muted() ? 0 : clip.volume() / 100, target.canvasFileId()));
-            }
-            for (int i = 0; i < timeline.audios().size(); i++) {
-                var audio = timeline.audios().get(i);
-                rows.add(input(created, "audio", i, audio.source(), audio.startMs(), audio.durationMs(),
-                        audio.muted() ? 0 : audio.volume() / 100, target.canvasFileId()));
+            long offset = 0;
+            for (int i = 0; i < snapshot.size(); i++) {
+                var source = snapshot.get(i);
+                var clip = parsed.spec().clips().get(i);
+                var history = repository.lockHistory(target.canvasFileId(), source.resultId(), project);
+                rows.add(new InputRow(jobId, "video", i, history == null ? source.resultId() : history.id(),
+                        "project", null, project, history == null ? "canvas" : history.origin(),
+                        source.version(), source.objectKey(), offset, clip.durationMs(), null, clip.nodeId(),
+                        target.canvasFileId(), now));
+                offset += clip.durationMs();
             }
             repository.insertInputs(rows);
             return created;
@@ -197,13 +209,16 @@ public class CompositionService {
                 inputGuard.cleanupEligibleObjects();
             }
         }
-        JobRow current = repository.findJobById(jobId);
-        return buildView(current == null ? job : current, userId, false);
+        return buildView(job, userId, false);
     }
 
     private JobRow lockAndFindRequest(long user, CompositionRequestParser.Parsed parsed,
                                       AssistantAssetSearch.Task task, Runnable requireExport) {
-        long project = parsed.target().projectId();
+        long project = parsed.spec().target().projectId();
+        projectAccessService.authorizeCanvas(project, user);
+        if (!repository.lockProject(project)) {
+            throw new BusinessException(403, "无项目访问权限", Map.of("code", "ACCESS_DENIED"));
+        }
         projectAccessService.lockMembership(project, user);
         repository.lockRequest(user, parsed.key());
         if (task != null) {
@@ -212,16 +227,8 @@ public class CompositionService {
         }
         var existing = repository.findJobByUserAndKey(user, parsed.key());
         if (existing == null) return null;
-        if (existing.projectId() != project) {
-            throw new BusinessException(409, "幂等键已被不同的合成请求使用", Map.of("code", "IDEMPOTENCY_CONFLICT"));
-        }
-        if (existing.requestHash().equals(parsed.hash())
-                && parsed.matches(readSpec(existing.requestJson()), objectMapper)) return existing;
-        var details = new LinkedHashMap<String, Object>();
-        details.put("code", "IDEMPOTENCY_CONFLICT");
-        details.put("jobId", existing.id());
-        if (existing.outputAssetId() != null) details.put("outputAssetId", existing.outputAssetId());
-        throw new BusinessException(409, "幂等键已被不同的合成请求使用", details);
+        if (existing.projectId() == project && existing.requestHash().equals(parsed.hash())) return existing;
+        throw new BusinessException(409, "原键已用于不同请求，请核对后使用新键", Map.of("code", "IDEMPOTENCY_CONFLICT"));
     }
 
     /** 读取作业：仅项目成员可见；不可见/非成员统一 403，防跨作用域读取。 */
@@ -279,26 +286,14 @@ public class CompositionService {
         executor.shutdownNow();
     }
 
-    // ------------------------------------------------------------------ 提交阶段
-
-    private InputRow input(JobRow job, String role, int position, Source source, long startMs, long durationMs,
-                           double gain, String fileId) {
-        return new InputRow(job.id(), role, position, source.id(), "project", null, job.projectId(), source.origin(),
-                source.version(), source.objectKey(), startMs, durationMs, gain, source.nodeId(), fileId, job.createdAt());
-    }
-
     private void authorizeProject(long projectId, long userId) {
-        try {
-            projectAccessService.access(projectId, userId);
-        } catch (IOException exception) {
-            throw new BusinessException(500, "项目权限校验失败", Map.of("code", "PROJECT_ACCESS_FAILED"));
-        }
+        projectAccessService.authorizeCanvas(projectId, userId);
     }
 
     // ------------------------------------------------------------------ 执行阶段
 
     private void execute(String jobId) {
-        ActiveJob active = new ActiveJob();
+        ActiveJob active = new ActiveJob(properties.getTimeoutMs());
         activeJobs.put(jobId, active);
         Path workDir = properties.workDirPath().resolve(jobId);
         try {
@@ -309,9 +304,10 @@ public class CompositionService {
             if (job == null) {
                 return;
             }
-            Spec spec = readSpec(job.requestJson());
+            var snapshot = readSpec(job.requestJson());
+            Spec spec = snapshot.spec();
             List<InputRow> inputs = repository.findInputs(jobId);
-            if (spec.tracks().clips().isEmpty() || inputs.size() != spec.tracks().clips().size() + spec.tracks().audio().size()) {
+            if (spec.clips().size() < 2 || inputs.size() != spec.clips().size()) {
                 throw new CompositionFailure("INVALID_MEDIA", "缺少已提交的片段");
             }
             FfmpegToolLocator.Tools tools;
@@ -322,40 +318,35 @@ public class CompositionService {
             }
             Files.createDirectories(workDir);
 
-            // 每个不可变输入只下载、探测一次，重复使用的片段分别裁剪和调音。
+            // 每个不可变对象只下载和探测一次，同源片段按提交区间各自裁剪。
             Map<String, Path> downloaded = new HashMap<>();
             Map<String, MediaInfo> probed = new HashMap<>();
-            long probeTimeout = Math.min(properties.getTimeoutMs(), 20_000L);
             for (InputRow row : inputs) {
                 if (cancelledOrNotRunning(jobId, active)) return;
                 String key = row.objectKey();
                 materialize(row, workDir, "in_" + row.role() + "_" + row.position(), downloaded);
                 var info = probed.computeIfAbsent(key,
-                        ignored -> mediaTools.probe(tools.ffprobe(), downloaded.get(key), probeTimeout));
-                boolean video = "video".equals(row.role());
-                if (info == null || info.durationMs() == null || (video ? !info.hasVideo() : !info.hasAudio())) {
-                    throw new CompositionFailure("INVALID_MEDIA", "无法解析所选片段");
+                        ignored -> mediaTools.probe(tools.ffprobe(), downloaded.get(key), active.remaining(20_000L), active::attach));
+                if (info == null || !info.hasVideo() || info.durationMs() == null) {
+                    throw new CompositionFailure("INVALID_MEDIA", "无法解码片段，请更换源视频");
                 }
-                long trim = video ? spec.tracks().clips().get(row.position()).trimStartMs() : 0;
-                long available = info.streamLength(video);
-                if (trim >= available || trim + row.durationMs() > available + DURATION_TOLERANCE_MS) {
-                    throw new CompositionFailure("INVALID_TIME_RANGE", "裁剪范围超出素材时长");
+                if (spec.clips().get(row.position()).endMs() > info.playableDurationMs()) {
+                    throw new CompositionFailure("INVALID_TRIM", "裁剪范围超出画面时长");
                 }
             }
-            Output output = spec.tracks().output();
+            Output output = probed.get(inputs.getFirst().objectKey()).output(spec.aspectRatio(), properties.getMaxFirstLongEdge());
+            if (output == null) throw new CompositionFailure("INVALID_MEDIA", "首段画幅超出编码范围，请指定固定画幅");
             String format = output.format();
             int fps = output.fps();
-            long totalMs = spec.tracks().durationMs();
+            long totalMs = spec.durationMs();
             Path outputFile = workDir.resolve("out.mp4");
-            var ffmpegArgs = new CompositionEncoding(spec.tracks()).command(inputs, downloaded, probed, outputFile);
-            CommandOutcome encode = mediaTools.run(tools.ffmpeg(), ffmpegArgs, workDir, properties.getTimeoutMs(),
+            var ffmpegArgs = new CompositionEncoding(spec, output).command(inputs, downloaded, probed, outputFile);
+            CommandOutcome encode = mediaTools.run(tools.ffmpeg(), ffmpegArgs, workDir, active.remaining(Long.MAX_VALUE),
                     active::attach);
             if (active.isAborted()) {
                 return;
             }
-            if (encode.timedOut()) {
-                throw new CompositionFailure("TIMEOUT", "合成超时，请缩短时间线或降低输出分辨率");
-            }
+            if (encode.timedOut()) throw timeout();
             if (encode.exitCode() != 0 || !Files.isRegularFile(outputFile) || Files.size(outputFile) <= 0) {
                 if (encode.outputTail().contains("Permission denied")) {
                     throw new CompositionFailure("FFMPEG_UNAVAILABLE", "FFmpeg 无法访问合成文件，请联系管理员检查环境权限");
@@ -376,8 +367,8 @@ public class CompositionService {
             }
 
             // 6) 校验成片并写入私有对象存储。
-            MediaInfo outputProbe = mediaTools.probe(tools.ffprobe(), outputFile, probeTimeout);
-            if (outputProbe == null || !outputProbe.matches(output, totalMs, probed.values().stream().anyMatch(MediaInfo::hasAudio))) {
+            MediaInfo outputProbe = mediaTools.probe(tools.ffprobe(), outputFile, active.remaining(20_000L), active::attach);
+            if (outputProbe == null || !outputProbe.matches(output, totalMs, spec.keepOriginalAudio())) {
                 throw new CompositionFailure("FFMPEG_FAILED", "成片校验失败");
             }
             int actualWidth = outputProbe.width();
@@ -402,17 +393,15 @@ public class CompositionService {
             storage.putBytes(previewKey, Files.readAllBytes(previewFile), "image/jpeg");
 
             // 7) 成功：作业终态切换与成片素材登记在同一事务内完成；被取消/中断则不登记并清理已写对象。
-            String displayName = CompositionRequestParser.displayName(spec);
+            String displayName = "拼接视频";
             String videoId = UUID.randomUUID().toString();
             OffsetDateTime now = now();
-            var metadata = objectMapper.createObjectNode().put("taskSource", spec.assistant() ? "agent" : "web")
+            var metadata = objectMapper.createObjectNode().put("taskSource", snapshot.assistant() ? "agent" : "web")
                     .put("format", format).put("fps", fps).put("exportedAt", text(now))
-                    .put("canvasFileId", spec.target().canvasFileId()).put("sourceEditorNodeId", spec.target().editorNodeId())
+                    .put("canvasFileId", spec.target().canvasFileId())
                     .put("exportedNodeId", videoId).put("jobId", jobId);
-            var result = new Result(assetId, format, actualWidth, actualHeight, fps, actualDurationMs, sizeBytes,
-                    sha256, true, true);
+            var result = new Result(assetId, videoId, format, actualWidth, actualHeight, fps, actualDurationMs);
             ObjectNode delivery = objectMapper.valueToTree(result);
-            delivery.put("exportedNodeId", videoId);
             ComposedAssetRow assetRow = new ComposedAssetRow(assetId, "project", null, job.projectId(), "composed",
                     "video", displayName, mimeType, sizeBytes, originalKey, thumbnailKey, previewKey, sha256,
                     actualWidth, actualHeight, actualDurationMs, null, "[]", false, "ready", 1L, job.createdBy(),
@@ -422,23 +411,29 @@ public class CompositionService {
                     throw new CompositionFailure("FORBIDDEN_ROLE", "项目已不存在，未写入成片");
                 }
                 try {
+                    projectAccessService.authorizeCanvas(job.projectId(), job.createdBy());
                     projectAccessService.lockMembership(job.projectId(), job.createdBy());
                 } catch (BusinessException denied) {
                     throw new CompositionFailure("FORBIDDEN_ROLE", "已失去项目权限，未写入成片");
                 }
                 if (!repository.lockRunning(jobId)) return;
+                active.remaining(Long.MAX_VALUE);
+                if (repository.insertComposedAsset(assetRow) != 1) {
+                    throw new CompositionFailure("WRITE_FAILED", "无法登记成片");
+                }
                 try {
                     canvas.publish(spec, assetRow, delivery);
                 } catch (IOException | BusinessException failure) {
                     throw new CompositionFailure("WRITE_FAILED", "成片交付失败，请检查原画布与项目权限");
                 }
-                if (repository.insertComposedAsset(assetRow) != 1
-                        || repository.markSucceeded(jobId, assetId, writeJson(delivery), now) != 1) {
+                if (repository.markSucceeded(jobId, assetId, writeJson(delivery), now) != 1) {
                     throw new CompositionFailure("WRITE_FAILED", "无法登记成片");
                 }
                 repository.releaseInputs(jobId, now);
                 repository.publishOutputs(jobId);
             });
+        } catch (CompositionMediaTools.ProbeTimeout failure) {
+            if (!active.isAborted()) markFailedAndRelease(jobId, "TIMEOUT", "检测视频超时，请检查视频后重试");
         } catch (CompositionFailure failure) {
             if (!active.isAborted()) markFailedAndRelease(jobId, failure.code(), failure.getMessage());
         } catch (Exception exception) {
@@ -505,12 +500,13 @@ public class CompositionService {
     private void runPoster(Path ffmpeg, Path source, Path target, int width, Path workDir, ActiveJob active) {
         List<String> args = List.of("-y", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", source.toString(),
                 "-frames:v", "1", "-vf", "scale=" + width + ":-2", "-q:v", "3", "-update", "1", target.toString());
-        CommandOutcome outcome = mediaTools.run(ffmpeg, args, workDir, Math.min(properties.getTimeoutMs(), 30_000L),
+        CommandOutcome outcome = mediaTools.run(ffmpeg, args, workDir, active.remaining(30_000L),
                 active::attach);
         if (active.isAborted()) {
             throw new CompositionFailure("CANCELLED", "作业已取消");
         }
-        if (outcome.timedOut() || outcome.exitCode() != 0 || !Files.isRegularFile(target)) {
+        if (outcome.timedOut()) throw timeout();
+        if (outcome.exitCode() != 0 || !Files.isRegularFile(target)) {
             throw new CompositionFailure("INTERNAL_ERROR", "成片缩略图/预览生成失败");
         }
     }
@@ -549,9 +545,11 @@ public class CompositionService {
                 replayed);
     }
 
-    private Spec readSpec(String json) {
+    private record Snapshot(Spec spec, boolean assistant) {}
+
+    private Snapshot readSpec(String json) {
         try {
-            return objectMapper.readValue(json, Spec.class);
+            return objectMapper.readValue(json, Snapshot.class);
         } catch (JsonProcessingException exception) {
             throw new CompositionFailure("INVALID_REQUEST", "合成请求数据不可解析");
         }
@@ -644,10 +642,26 @@ public class CompositionService {
         }
     }
 
+    private static CompositionFailure timeout() {
+        return new CompositionFailure("TIMEOUT", "拼接超时，请缩短片段后重试");
+    }
+
     private static final class ActiveJob {
+        private final long started = System.nanoTime();
+        private final long timeoutMs;
         private final CountDownLatch done = new CountDownLatch(1);
         private volatile Process process;
         private volatile boolean aborted;
+
+        ActiveJob(long timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
+
+        long remaining(long limit) {
+            long remaining = timeoutMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            if (remaining <= 0) throw timeout();
+            return Math.min(limit, remaining);
+        }
 
         void attach(Process started) {
             this.process = started;

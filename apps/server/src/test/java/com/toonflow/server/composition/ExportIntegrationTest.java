@@ -1,6 +1,7 @@
 package com.toonflow.server.composition;
 
 import static com.toonflow.server.composition.ExportCanvas.ok;
+import static com.toonflow.server.composition.ExportCanvas.example;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -8,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.asset.CanvasPlacementService;
 import com.toonflow.server.service.composition.CompositionInputGuard;
+import com.toonflow.server.service.composition.CompositionProperties;
 import com.toonflow.server.service.composition.ExportFaults;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
@@ -20,7 +22,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -53,45 +54,258 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void everySavedSourceIdIsAcceptedByTheExportSnapshot() throws Exception {
-        for (int length : List.of(128, 129)) {
-            var canvas = ExportCanvas.create(creator, project, red);
-            String id = "s".repeat(length);
-            ((ObjectNode) canvas.document().at("/nodes/1")).put("id", id);
-            ((ObjectNode) canvas.document().at("/edges/0")).put("source", id);
-            ((ObjectNode) canvas.draft().at("/videoClips/0")).put("sourceNodeId", id);
-            var request = canvas.save().request();
-            assertThat(request.at("/clips/0/sourceNodeId").asText()).isEqualTo(id);
-            var job = ok(creator.request("POST", JOBS, request));
-            assertThat(await(job.get("id").asText(), "succeeded").get("outputAssetId").asText()).isNotBlank();
+    void rejectsRetiredFieldsAndInvalidClipRangesBeforeLookingUpAnyMedia() throws Exception {
+        for (String name : List.of("editor", "tracks", "fraction", "one")) {
+            var scenario = example(name);
+            var req = scenario.required("request");
+            var body = ((ObjectNode) req.required("body")).put("projectId", project);
+            var response = creator.request(req.get("method").textValue(), req.get("url").textValue(), body,
+                    Map.of("Idempotency-Key", req.at("/headers/Idempotency-Key").textValue()));
+            assertThat(response.status()).isEqualTo(scenario.at("/response/status").intValue());
+            assertThat(response.body()).as(name).isEqualTo(scenario.at("/response/body"));
         }
     }
 
     @Test
-    void onlyTheSavedCutAndSettingsCanBeSubmittedAndReplaySurvivesManualEdits() throws Exception {
-        var canvas = ExportCanvas.create(creator, project, red);
+    void acceptsOnlyCurrentAuthorizedResultsWithinTheirActualDuration() throws Exception {
+        var canvas = ExportCanvas.create(creator, project, red, red);
         var request = canvas.request();
-        var forged = request.deepCopy();
-        ((ObjectNode) forged.at("/clips/0")).put("assetId", red.get("id").asText());
-        assertThat(creator.request("POST", JOBS, forged).status()).isEqualTo(400);
-        var changed = request.deepCopy();
-        ((ObjectNode) changed.at("/clips/0")).put("durationMs", 1000);
-        assertThat(creator.request("POST", JOBS, changed).status()).isEqualTo(400);
-        var settings = request.deepCopy();
-        ((ObjectNode) settings.path("output")).put("format", "webm");
-        assertThat(creator.request("POST", JOBS, settings).status()).isEqualTo(400);
-
-        var job = ok(creator.request("POST", JOBS, request));
-        assertThat(job.get("replayed").booleanValue()).isFalse();
-        assertThat(job.toString()).doesNotContain("objectKey", "trimStartMs", "adoptedVersion");
-        canvas.draft().put("label", "改稿");
-        canvas.save();
-        var replay = ok(creator.request("POST", JOBS, request));
-        assertThat(replay.get("id")).isEqualTo(job.get("id"));
-        assertThat(replay.get("replayed").booleanValue()).isTrue();
-        assertThat(creator.request("POST", JOBS, changed).status()).isEqualTo(409);
-        assertThat(creator.request("POST", JOBS, request.put("idempotencyKey", "another-export")).status()).isEqualTo(409);
+        String key = UUID.randomUUID().toString();
+        var stale = request.deepCopy();
+        ((ObjectNode) stale.at("/clips/0")).put("version", 2);
+        assertThat(ExportCanvas.submit(creator, stale, key).body().path("data"))
+                .isEqualTo(example("stale").at("/response/body/data"));
+        var invalid = request.deepCopy();
+        ((ObjectNode) invalid.at("/clips/0")).put("endMs", 5001);
+        assertThat(ExportCanvas.submit(creator, invalid, key).body())
+                .isEqualTo(example("badRange").at("/response/body"));
+        var job = ok(ExportCanvas.submit(creator, request, key));
+        assertThat(job.path("idempotencyKey").asText()).isEqualTo(key);
+        assertThat(job.get("status").asText()).isEqualTo("queued");
+        assertThat(ExportCanvas.submit(creator, request.deepCopy().put("aspectRatio", "first"), key).body())
+                .isEqualTo(example("changed").at("/response/body"));
         ok(creator.request("POST", JOBS + "/" + job.get("id").asText() + "/cancel", null));
+        var replay = ok(ExportCanvas.submit(creator, request, key));
+        assertThat(replay.get("replayed").asBoolean()).isTrue();
+        assertThat(replay.get("id")).isEqualTo(job.get("id"));
+        assertThat(replay.get("status").asText()).isEqualTo("cancelled");
+        assertThat(replay.get("errorCode").isNull()).isTrue();
+    }
+
+    @Test
+    void decodesReorderedMixedSourcesFromThePairedContract(@TempDir Path dir) throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var media = new TimelineMedia(tools.ffmpeg(), dir);
+        var first = TimelineMedia.upload(creator, project, "红横.mp4", "video/mp4", media.sample("red", "320x180", 24, 440));
+        var second = TimelineMedia.upload(creator, project, "绿竖.mp4", "video/mp4", media.sample("green", "180x320", 30, 0));
+        var third = TimelineMedia.upload(creator, project, "蓝方.mp4", "video/mp4", media.sample("blue", "240x240", 25, 880));
+        var canvas = ExportCanvas.create(creator, project, first, second, third);
+        var request = canvas.request();
+        var sample = example("submit").get("request");
+        var body = ((ObjectNode) sample.get("body")).put("projectId", project).put("canvasPath", canvas.path())
+                .put("canvasFileId", canvas.fileId()).put("canvasRevision", canvas.revision());
+        for (var clip : body.get("clips")) {
+            int index = List.of("v1", "v2", "v3").indexOf(clip.get("nodeId").textValue());
+            var actual = request.get("clips").get(index);
+            for (String field : List.of("nodeId", "resultId", "version")) ((ObjectNode) clip).set(field, actual.get(field));
+        }
+        String key = sample.at("/headers/Idempotency-Key").asText();
+        var queued = ok(ExportCanvas.submit(creator, body, key));
+        for (var field : List.of("status", "replayed", "idempotencyKey", "errorCode", "errorMessage", "outputAssetId", "result")) {
+            assertThat(queued.required(field)).as(field).isEqualTo(example("submit").at("/response/body/data").required(field));
+        }
+        assertThat(queued.required("createdBy").longValue()).isEqualTo(userId(creator));
+        assertThat(queued.required("projectId").longValue()).isEqualTo(project);
+        var job = await(queued.get("id").asText(), "succeeded");
+        var expected = example("complete").at("/response/body/data/result");
+        for (String field : List.of("width", "height", "durationMs", "fps", "format")) {
+            assertThat(job.path("result").get(field)).as(field).isEqualTo(expected.get(field));
+        }
+        var bytes = download(creator, job.get("outputAssetId").textValue()).body();
+        var replay = ok(ExportCanvas.submit(creator, body, key));
+        assertThat(replay.get("id")).isEqualTo(job.get("id"));
+        assertThat(replay.get("result")).isEqualTo(job.get("result"));
+        assertThat(replay.get("replayed")).isEqualTo(example("replay").at("/response/body/data/replayed"));
+        var late = ok(creator.request("POST", JOBS + "/" + job.get("id").asText() + "/cancel", null));
+        assertThat(late.get("result")).isEqualTo(job.get("result"));
+        assertThat(late.get("status")).isEqualTo(example("lateCancel").at("/response/body/data/status"));
+        assertThat(late.get("id")).isEqualTo(queued.get("id"));
+        assertThat(late.get("outputAssetId")).isEqualTo(job.at("/result/assetId"));
+        var movie = DecodedExport.read(tools, Files.write(dir.resolve("actual.mp4"), bytes), 16, 1080, 1920, true);
+        movie.frame(0, "green", false);
+        movie.frame(5.96, "green", false);
+        movie.frame(6, "red", true);
+        movie.frame(9.96, "red", true);
+        movie.frame(10, "blue", true);
+        movie.frame(15.95, "blue", true);
+        assertThat(movie.amplitude(5.88, 440)).isLessThan(0.002);
+        assertThat(movie.amplitude(6.02, 440)).isGreaterThan(0.055);
+        assertThat(movie.amplitude(9.88, 440)).isGreaterThan(0.055);
+        assertThat(movie.amplitude(10.02, 440)).isLessThan(0.002);
+        assertThat(movie.amplitude(10.02, 880)).isGreaterThan(0.055);
+        assertThat(movie.amplitude(15.88, 880)).isGreaterThan(0.055);
+
+        var square = example("mute");
+        var mute = body.deepCopy().put("canvasRevision", job.at("/result/canvasRevision").textValue())
+                .put("keepOriginalAudio", square.at("/request/body/keepOriginalAudio").booleanValue())
+                .put("aspectRatio", square.at("/request/body/aspectRatio").textValue());
+        var muted = ok(ExportCanvas.submit(creator, mute, square.at("/request/headers/Idempotency-Key").textValue()));
+        assertThat(muted.get("status")).isEqualTo(square.at("/response/body/data/status"));
+        var done = await(muted.get("id").asText(), "succeeded");
+        var silent = DecodedExport.read(tools, Files.write(dir.resolve("muted.mp4"),
+                download(creator, done.get("outputAssetId").textValue()).body()), 16, 1080, 1080, false);
+        silent.frame(0.1, "green", true);
+        silent.frame(6.1, "red", true);
+        silent.frame(10.1, "blue", false);
+    }
+
+    @Test
+    void rejectsOversizedFirstFrameBeforeCreatingAJobButAllowsFixedRatios(@TempDir Path dir) throws Exception {
+        var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), dir);
+        var wide = TimelineMedia.upload(creator, project, "全景.mp4", "video/mp4", media.sample("blue", "640x80", 30, 0));
+        var canvas = ExportCanvas.create(creator, project, wide, red);
+        var request = canvas.request().put("aspectRatio", "first");
+        String key = UUID.randomUUID().toString();
+        var rejected = ExportCanvas.submit(creator, request, key);
+        assertThat(rejected.status()).isEqualTo(400);
+        assertThat(rejected.errorCode()).isEqualTo("INVALID_ASPECT_RATIO");
+        assertThat(rejected.raw()).contains("固定画幅");
+        var submit = ok(ExportCanvas.submit(creator, request.put("aspectRatio", "1:1"), key));
+        var done = await(submit.get("id").asText(), "succeeded");
+        assertThat(done.at("/result/width").intValue()).isEqualTo(1080);
+        assertThat(done.at("/result/height").intValue()).isEqualTo(1080);
+    }
+
+    @Test
+    void includesTheFrameCoveringTheFinalMillisecond(@TempDir Path dir) throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var media = new TimelineMedia(tools.ffmpeg(), dir);
+        var blue = TimelineMedia.upload(creator, project, "蓝.mp4", "video/mp4", media.video("blue", 2, 0));
+        var canvas = ExportCanvas.create(creator, project, red, blue);
+        var request = canvas.request();
+        ((ObjectNode) request.at("/clips/0")).put("startMs", 4999);
+        ((ObjectNode) request.at("/clips/1")).put("endMs", 1999);
+        var submit = ok(ExportCanvas.submit(creator, request, UUID.randomUUID().toString()));
+        var done = await(submit.get("id").asText(), "succeeded");
+        var movie = DecodedExport.read(tools, Files.write(dir.resolve("end.mp4"),
+                download(creator, done.get("outputAssetId").textValue()).body()), 2, 1920, 1080, true);
+        movie.frame(0, "red", false);
+        movie.frame(1, "blue", false);
+    }
+
+    @Test
+    void correctsRotationAndSampleAspectBeforePaddingAndKeepsTheFirstFrame(@TempDir Path dir) throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var media = new TimelineMedia(tools.ffmpeg(), dir);
+        var rotated = TimelineMedia.upload(creator, project, "旋转.mp4", "video/mp4", media.rotated());
+        var canvas = ExportCanvas.create(creator, project, rotated, red);
+        var request = canvas.request().put("aspectRatio", "first");
+        ((ObjectNode) request.at("/clips/1")).put("endMs", 1000);
+        var submit = ok(ExportCanvas.submit(creator, request, UUID.randomUUID().toString()));
+        var done = await(submit.get("id").asText(), "succeeded");
+        var movie = DecodedExport.read(tools, Files.write(dir.resolve("rotated.mp4"),
+                download(creator, done.get("outputAssetId").textValue()).body()), 2, 1080, 1440, true);
+        movie.frame(0, "blue", false);
+        movie.frame(1, "red", true);
+    }
+
+    @Test
+    void trimsBothEndsWithoutAdvancingDelayedSound(@TempDir Path dir) throws Exception {
+        var tools = bean(FfmpegExecuteService.class).requireTools();
+        var media = new TimelineMedia(tools.ffmpeg(), dir);
+        var shot = TimelineMedia.upload(creator, project, "迟到原声.mp4", "video/mp4", media.delayedSound());
+        var canvas = ExportCanvas.create(creator, project, shot, shot, shot);
+        var request = canvas.request().put("aspectRatio", "9:16");
+        ((ObjectNode) request.at("/clips/0")).put("startMs", 1000).put("endMs", 3000);
+        ((ObjectNode) request.at("/clips/1")).put("endMs", 1000);
+        ((ObjectNode) request.at("/clips/2")).put("startMs", 2500);
+        var submit = ok(ExportCanvas.submit(creator, request, UUID.randomUUID().toString()));
+        var done = await(submit.get("id").asText(), "succeeded");
+        var movie = DecodedExport.read(tools, Files.write(dir.resolve("delayed.mp4"),
+                download(creator, done.get("outputAssetId").textValue()).body()), 4.5, 1080, 1920, true);
+        for (double time : List.of(0.0, 0.85, 2.05, 2.85, 3.55, 4.25)) {
+            assertThat(movie.amplitude(time, 440)).as("静音 %s", time).isLessThan(0.002);
+        }
+        for (double time : List.of(1.05, 1.85, 3.05, 3.35)) {
+            assertThat(movie.amplitude(time, 440)).as("原声 %s", time).isGreaterThan(0.06);
+        }
+    }
+
+    @Test
+    void restoresTheEntireExportWithIndependentBindingAndNoNewHistory(@TempDir Path dir) throws Exception {
+        var samples = new com.fasterxml.jackson.databind.ObjectMapper().readTree(Path.of("../../docs/api/122/history.json").toFile());
+        long pid = ok(creator.request("POST", "/api/workspaces/projects", Map.of("name", "历史放回"))).get("id").asLong();
+        var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), dir);
+        var source = TimelineMedia.upload(creator, pid, "红.mp4", "video/mp4", media.video("red", 2, 440));
+        var canvas = ExportCanvas.create(creator, pid, source, source);
+        var request = canvas.request();
+        String jobId = ok(ExportCanvas.submit(creator, request, UUID.randomUUID().toString())).get("id").textValue();
+        ((ObjectNode) canvas.document().at("/nodes/0/position")).put("x", 20);
+        var from = canvas.document().at("/nodes/0/id");
+        var to = canvas.document().at("/nodes/1/id");
+        var prompt = "@" + canvas.document().at("/nodes/0/data/label").asText();
+        var data = ((ObjectNode) canvas.document().at("/nodes/1/data")).put("prompt", prompt);
+        data.withArray("mentions").addObject().put("start", 0).put("end", prompt.length()).set("sourceId", from);
+        var edge = canvas.document().withArray("edges").addObject().put("id", "reference");
+        edge.set("source", from);
+        edge.set("target", to);
+        var edited = canvas.save();
+        var job = await(jobId, "succeeded");
+        String asset = job.get("outputAssetId").textValue();
+        var live = ExportCanvas.open(creator, pid, canvas.path());
+        assertThat(live.revision()).isEqualTo(job.at("/result/canvasRevision").textValue());
+        assertThat(live.document().get("nodes")).hasSize(3);
+        assertThat(live.document().at("/nodes/0")).isEqualTo(edited.document().at("/nodes/0"));
+        assertThat(live.document().get("edges")).isEqualTo(edited.document().get("edges"));
+        var original = live.document().at("/nodes/2");
+        assertThat(original.at("/data/exportJobId").asText()).isEqualTo(jobId);
+        assertThat(original.get("id")).isEqualTo(job.at("/result/exportedNodeId"));
+        String detail = samples.at("/detail/request/url").textValue()
+                .replace(samples.at("/detail/response/body/data/id").textValue(), asset);
+        var info = ok(creator.request("GET", detail, null));
+        assertThat(info.path("exportedNodeId")).isEqualTo(original.get("id"));
+        assertThat(info.get("canLocateOnCanvas")).isEqualTo(samples.at("/detail/response/body/data/canLocateOnCanvas"));
+        assertThat(info.get("origin")).isEqualTo(samples.at("/detail/response/body/data/origin"));
+        assertThat(info.toString()).doesNotContain("editor", "inputs", "videoClips", "objectKey", "session", "trimStartMs");
+        live.document().withArray("edges").removeAll();
+        live.document().withArray("nodes").remove(1);
+        live.document().withArray("nodes").remove(0);
+        live = live.save();
+        var bytes = download(creator, asset).body();
+        var prepare = ((ObjectNode) samples.at("/prepare/request/body")).put("projectId", pid)
+                .put("path", live.path()).put("expectedFileId", live.fileId()).put("expectedRevision", live.revision());
+        ((ObjectNode) prepare.at("/sources/0")).put("id", asset);
+        var plan = ok(creator.request("POST", samples.at("/prepare/request/url").asText(), prepare));
+        var confirm = ((ObjectNode) samples.at("/confirm/request/body")).put("token", plan.get("token").asText());
+        String place = samples.at("/confirm/request/url").asText();
+        var receipt = ok(creator.request("POST", place, confirm));
+        assertThat(ok(creator.request("POST", place, confirm))).isEqualTo(receipt);
+        var restored = ExportCanvas.open(creator, pid, canvas.path());
+        assertThat(restored.document().get("nodes")).hasSize(2);
+        var copy = restored.document().at("/nodes/1");
+        assertThat(copy.get("id")).isEqualTo(receipt.at("/nodeIds/0")).isNotEqualTo(original.get("id"));
+        assertThat(copy.get("data").has("exportJobId")).isFalse();
+        assertThat(copy.at("/data/outputs")).isEqualTo(original.at("/data/outputs"));
+        restored.document().withArray("nodes").remove(0);
+        var remaining = restored.save();
+        assertThat(ok(creator.request("GET", detail, null)).get("canLocateOnCanvas").booleanValue()).isFalse();
+        assertThat(logicalWorkspaceBytes(pid, userId(creator), copy.at("/data/outputs/video/value/url").asText())).isEqualTo(bytes);
+        // 原交付已移除。即使该文件还有副本或另一个文件首次放入，也要分别签发新结果身份。
+        String previous = copy.at("/data/outputs/video/value/resultId").asText();
+        prepare.put("expectedRevision", remaining.revision()).put("idempotencyKey", UUID.randomUUID().toString());
+        var again = ok(creator.request("POST", samples.at("/prepare/request/url").asText(), prepare));
+        ok(creator.request("POST", place, confirm.put("token", again.get("token").asText())));
+        var next = ExportCanvas.open(creator, pid, canvas.path()).document().at("/nodes/1/data");
+        assertThat(next.at("/outputs/video/value/resultId").asText()).isNotEmpty().isNotEqualTo(previous);
+        assertThat(next.has("exportJobId")).isFalse();
+        var another = ExportCanvas.create(creator, pid, prepare.at("/sources/0")).document().at("/nodes/0/data");
+        assertThat(another.at("/outputs/video/value/resultId").asText()).isNotEmpty().isNotEqualTo(previous);
+        assertThat(another.has("exportJobId")).isFalse();
+        assertThat(logicalWorkspaceBytes(pid, userId(creator), another.at("/outputs/video/value/url").asText())).isEqualTo(bytes);
+        String list = samples.at("/list/request/url").asText().replace("projectId=8", "projectId=" + pid);
+        var history = ok(creator.request("GET", list, null));
+        assertThat(history.get("total")).isEqualTo(samples.at("/list/response/body/data/total"));
+        assertThat(history.at("/items/0/id").asText()).isEqualTo(asset);
     }
 
     private JsonNode await(String jobId, String terminal) throws Exception {
@@ -108,11 +322,52 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void protectsTheDeliveredHistoryWhenItIsUsedInAnotherExport() throws Exception {
+        var canvas = ExportCanvas.create(creator, project, red, red);
+        String job = ok(ExportCanvas.submit(creator, canvas.request(), UUID.randomUUID().toString())).get("id").asText();
+        var done = await(job, "succeeded");
+        var guard = bean(CompositionInputGuard.class);
+        var next = ExportCanvas.open(creator, project, canvas.path());
+        var second = ok(ExportCanvas.submit(creator, next.request(), UUID.randomUUID().toString()));
+        try {
+            assertThat(guard.isAssetInUse(done.path("outputAssetId").asText())).isTrue();
+        } finally {
+            ok(creator.request("POST", JOBS + "/" + second.get("id").asText() + "/cancel", null));
+        }
+        assertThat(guard.isAssetInUse(done.path("outputAssetId").asText())).isFalse();
+    }
+
+    @Test
+    void aTimeoutReleasesTheWorkDirectoryAndDoesNotRetryOnReplay() throws Exception {
+        var canvas = ExportCanvas.create(creator, project, red, red);
+        var properties = bean(CompositionProperties.class);
+        var key = UUID.randomUUID().toString();
+        long timeout = properties.getTimeoutMs();
+        JsonNode failed;
+        try {
+            properties.setTimeoutMs(1);
+            var queued = ok(ExportCanvas.submit(creator, canvas.request(), key));
+            failed = await(queued.get("id").asText(), "failed");
+        } finally {
+            properties.setTimeoutMs(timeout);
+        }
+        assertThat(failed.get("errorCode").textValue()).isEqualTo("TIMEOUT");
+        assertThat(failed.get("result").isNull()).isTrue();
+        assertThat(failed.get("outputAssetId").isNull()).isTrue();
+        var replay = ok(ExportCanvas.submit(creator, canvas.request(), key));
+        assertThat(replay.get("id")).isEqualTo(failed.get("id"));
+        assertThat(replay.path("replayed").booleanValue()).isTrue();
+        assertThat(replay.get("status").textValue()).isEqualTo("failed");
+        assertThat(ExportCanvas.open(creator, project, canvas.path()).revision()).isEqualTo(canvas.revision());
+        assertThat(properties.workDirPath().resolve(failed.get("id").asText())).doesNotExist();
+    }
+
+    @Test
     void anUnacknowledgedPutAndFailedDeleteCanBeRetriedWithoutPublishing() throws Exception {
-        var canvas = ExportCanvas.create(creator, project, red);
+        var canvas = ExportCanvas.create(creator, project, red, red);
         var storage = bean(ObjectStorage.class);
         try (var faults = new ExportFaults(this::bean, ExportFaults.Failure.PUT_AND_FIRST_DELETE)) {
-            var job = faults.worker.submit(userId(creator), canvas.request(), null);
+            var job = faults.worker.submit(userId(creator), canvas.request(), UUID.randomUUID().toString());
             faults.await();
             assertThat(faults.lostReceipt).isTrue();
             assertThat(faults.written).hasSize(1);
@@ -126,11 +381,11 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
 
     @Test
     void losingTheCommitReceiptCannotDeletePublishedFiles() throws Exception {
-        var canvas = ExportCanvas.create(creator, project, red);
+        var canvas = ExportCanvas.create(creator, project, red, red);
         var request = canvas.request();
         var storage = bean(ObjectStorage.class);
         try (var faults = new ExportFaults(this::bean, ExportFaults.Failure.COMMIT_RECEIPT)) {
-            var job = faults.worker.submit(userId(creator), request, null);
+            var job = faults.worker.submit(userId(creator), request, "receipt-129");
             faults.await();
             assertThat(faults.lostReceipt).isTrue();
             assertThat(faults.written).hasSize(3);
@@ -138,7 +393,7 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
             bean(CompositionInputGuard.class).cleanupEligibleObjects();
             for (var key : faults.written) assertThat(storage.exists(key)).isTrue();
             assertThat(download(creator, success.get("outputAssetId").asText()).statusCode()).isEqualTo(200);
-            var retry = ok(creator.request("POST", JOBS, request));
+            var retry = ok(ExportCanvas.submit(creator, request, "receipt-129"));
             assertThat(retry.path("replayed").asBoolean()).isTrue();
             assertThat(retry.get("id").asText()).isEqualTo(job.id());
             assertThat(ExportCanvas.open(creator, project, canvas.path()).document().get("nodes")).hasSize(3);
@@ -147,15 +402,15 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
 
     @Test
     void aPlacementHoldingTheProjectCanFinishBeforeDeliveryLocksTheSameCanvas() throws Exception {
-        var canvas = ExportCanvas.create(creator, project, red);
+        var canvas = ExportCanvas.create(creator, project, red, red);
         var placement = Map.of("projectId", project, "path", canvas.path(), "expectedFileId", canvas.fileId(),
                 "expectedRevision", canvas.revision(), "idempotencyKey", UUID.randomUUID().toString(),
-                "editorId", "cut", "sources", List.of(red));
+                "create", false, "sources", List.of(red));
         var plan = ok(creator.request("POST", "/api/asset-library/placements/prepare", placement));
         var confirmation = new CanvasPlacementService.Confirmation(UUID.fromString(plan.get("token").asText()), true);
         long user = userId(creator);
         var jdbc = bean(JdbcTemplate.class);
-        var job = ok(creator.request("POST", JOBS, canvas.request()));
+        var job = ok(ExportCanvas.submit(creator, canvas.request(), UUID.randomUUID().toString()));
         new TransactionTemplate(bean(PlatformTransactionManager.class)).executeWithoutResult(status -> {
             jdbc.queryForObject("SELECT id FROM workspace_project WHERE id=? FOR UPDATE", Long.class, project);
             // 仅等待此事务阻挡的另一个事务。交付若已拿到画布，下面的选材写入便构成循环等待。
@@ -174,85 +429,11 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
             }
         });
         var done = await(job.get("id").asText(), "succeeded");
-        assertThat(done.at("/result/durationMs").asLong()).isEqualTo(5000);
+        assertThat(done.at("/result/durationMs").asLong()).isEqualTo(10000);
         var latest = ExportCanvas.open(creator, project, canvas.path());
-        assertThat(latest.draft().get("videoClips")).hasSize(2);
+        assertThat(latest.document().get("edges")).isEmpty();
         assertThat(latest.document().get("nodes")).hasSize(4);
-        assertThat(creator.request("POST", JOBS, canvas.request()).status()).isEqualTo(409);
-    }
-
-    @Test
-    void deliveryUsesTheEditorsGlobalPositionEvenWhenTheEditorWasRemoved() throws Exception {
-        for (boolean remove : List.of(false, true)) {
-            var canvas = ExportCanvas.create(creator, project, red);
-            var nodes = canvas.document().withArray("nodes");
-            var editor = (ObjectNode) nodes.get(0);
-            editor.put("parentNode", "group").withObjectProperty("position").put("x", 100).put("y", 100);
-            nodes.addObject().put("id", "group").put("type", "canvasGroup").put("parentNode", "root")
-                    .putObject("position").put("x", 1500).put("y", 800);
-            nodes.addObject().put("id", "root").put("type", "canvasGroup").putObject("position").put("x", 500).put("y", 200);
-            canvas = canvas.save();
-            var job = ok(creator.request("POST", JOBS, canvas.request()));
-            if (remove) {
-                canvas.document().withArray("edges").removeAll();
-                canvas.document().withArray("nodes").remove(0);
-            } else {
-                ((ObjectNode) canvas.document().at("/nodes/3/position")).put("x", 600);
-            }
-            canvas.save();
-            var done = await(job.get("id").asText(), "succeeded");
-            var saved = ExportCanvas.open(creator, project, canvas.path());
-            var video = saved.document().path("nodes").valueStream()
-                    .filter(n -> n.get("id").equals(done.at("/result/exportedNodeId"))).findFirst().orElseThrow();
-            assertThat(video.has("parentNode")).isFalse();
-            assertThat(video.at("/position/x").asDouble()).isEqualTo(remove ? 2520 : 2620);
-            assertThat(video.at("/position/y").asDouble()).isEqualTo(1100);
-        }
-    }
-
-    @Test
-    void oneExportAppendsToTheLatestDocumentAndPublishesItsOwnHistoryRecord() throws Exception {
-        var canvas = ExportCanvas.create(creator, project, red);
-        var request = canvas.request();
-        var jobId = ok(creator.request("POST", JOBS, request)).get("id").asText();
-        canvas.draft().put("label", "改稿后保留");
-        ((ObjectNode) canvas.draft().at("/videoClips/0")).put("trimEndSec", 2);
-        var edited = canvas.save();
-        var job = await(jobId, "succeeded");
-        var result = job.get("result");
-        assertThat(result.path("exportedNodeId").asText()).isNotBlank();
-        assertThat(result.path("canvasFileId").asText()).isEqualTo(canvas.fileId());
-        assertThat(result.path("durationMs").asLong()).isEqualTo(5000);
-        assertThat(ok(creator.request("POST", JOBS, request)).get("result")).isEqualTo(result);
-        assertThat(ok(creator.request("POST", JOBS + "/" + jobId + "/cancel", null)).get("result")).isEqualTo(result);
-        var live = ExportCanvas.open(creator, project, canvas.path());
-        assertThat(live.revision()).isEqualTo(result.path("canvasRevision").asText());
-        assertThat(live.draft()).isEqualTo(edited.draft());
-        assertThat(live.document().path("edges")).isEqualTo(edited.document().path("edges"));
-        assertThat(live.document().path("nodes").size()).isEqualTo(3);
-        var video = live.document().at("/nodes/2");
-        assertThat(video.get("id")).isEqualTo(result.get("exportedNodeId"));
-        assertThat(video.at("/position/x").asDouble()).isGreaterThan(480);
-        assertThat(video.at("/data/exportJobId").asText()).isEqualTo(jobId);
-        assertThat(video.at("/data/composedFromEditorId").asText()).isEqualTo("cut");
-        assertThat(video.at("/data/origin").asText()).isEqualTo("composed");
-        assertThat(video.toString()).doesNotContain("assetId", "prompt", "model", "objectKey");
-        var url = video.at("/data/outputs/video/value/url").asText();
-        assertThat(url).startsWith("assets/canvas-media/");
-        assertThat(logicalWorkspaceBytes(project, userId(creator), url).length).isGreaterThan(1000);
-        var detail = ok(creator.request("GET", "/api/asset-library/generation-history/" + job.get("outputAssetId").asText(), null));
-        assertThat(detail.path("origin").asText()).isEqualTo("composed");
-        assertThat(detail.path("exportedNodeId")).isEqualTo(video.get("id"));
-        assertThat(detail.path("sourceEditorNodeId").asText()).isEqualTo("cut");
-        assertThat(detail.path("canLocateOnCanvas").booleanValue()).isTrue();
-        assertThat(detail.path("canOpenEditor").booleanValue()).isTrue();
-        assertThat(detail.path("width").asInt()).isEqualTo(1920);
-        assertThat(detail.path("height").asInt()).isEqualTo(1080);
-        assertThat(detail.path("fps").asInt()).isEqualTo(24);
-        assertThat(detail.path("format").asText()).isEqualTo("mp4");
-        assertThat(detail.path("exportedAt").asText()).isNotBlank();
-        assertThat(detail.path("canRestore").asBoolean(true)).isFalse();
-        assertThat(detail.toString()).doesNotContain("inputs", "videoClips", "objectKey", "session", "trimStartMs");
+        assertThat(ExportCanvas.submit(creator, canvas.request(), UUID.randomUUID().toString()).status()).isEqualTo(409);
     }
 
     private HttpResponse<byte[]> download(TestHttp viewer, String assetId) throws Exception {
@@ -281,147 +462,7 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void originalSoundKeepsItsOffsetWhenCutsIncludeAllSomeOrNoneOfTheAudio(@TempDir Path dir) throws Exception {
-        var tools = bean(FfmpegExecuteService.class).requireTools();
-        var media = new TimelineMedia(tools.ffmpeg(), dir);
-        var video = TimelineMedia.upload(creator, project, "延迟.mp4", "video/mp4", media.delayedSound());
-        var canvas = ExportCanvas.create(creator, project, video);
-        var data = canvas.draft();
-        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
-        var first = (ObjectNode) data.at("/videoClips/0");
-        var clips = data.withArray("videoClips");
-        clips.add(first.deepCopy().put("id", "before").put("trimEndSec", 1));
-        clips.add(first.deepCopy().put("id", "trim").put("trimStartSec", 1));
-        clips.add(first.deepCopy().put("id", "after").put("trimStartSec", 3));
-        var job = await(ok(creator.request("POST", JOBS, canvas.save().request())).get("id").asText(), "succeeded");
-        var response = download(creator, job.get("outputAssetId").asText());
-        assertThat(response.statusCode()).isEqualTo(200);
-        var movie = DecodedExport.read(tools, Files.write(dir.resolve("delayed.mp4"), response.body()), 9);
-        for (double time : List.of(0.4, 1.4, 3.4, 4.4, 5.4, 7.4, 8.4)) {
-            assertThat(movie.amplitude(time, 440)).as("静音 %s", time).isLessThan(0.002);
-        }
-        for (double time : List.of(2.4, 6.4)) {
-            assertThat(movie.amplitude(time, 440)).as("原声 %s", time).isBetween(0.065, 0.14);
-        }
-    }
-
-    @Test
-    void chineseCaptionsRenderDistinctStrokesInsteadOfMissingGlyphBoxes(@TempDir Path dir) throws Exception {
-        var tools = bean(FfmpegExecuteService.class).requireTools();
-        var canvas = ExportCanvas.create(creator, project, red);
-        var data = canvas.draft();
-        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
-        data.withArray("subtitles").addObject().put("id", "line").put("startTimeSec", 0)
-                .put("durationSec", 2).put("offsetFromLinkedSec", 0).put("text", "一");
-        data.withArray("subtitles").addObject().put("id", "field").put("startTimeSec", 2)
-                .put("durationSec", 2).put("offsetFromLinkedSec", 0).put("text", "田");
-        var job = await(ok(creator.request("POST", JOBS, canvas.save().request())).get("id").asText(), "succeeded");
-        var response = download(creator, job.get("outputAssetId").asText());
-        assertThat(response.statusCode()).isEqualTo(200);
-        var movie = DecodedExport.read(tools, Files.write(dir.resolve("glyphs.mp4"), response.body()), 5);
-        int line = movie.glyphHeight(1), field = movie.glyphHeight(3);
-        System.out.printf("720P ASS 字形高度 一=%d px 田=%d px%n", line, field);
-        assertThat(line).isBetween(1, 8);
-        assertThat(field).isBetween(18, 48);
-        movie.frame(4.5, "red", false);
-    }
-
-    @Test
-    void preservesLateSoundAndCaptionsAfterPictureEnds(@TempDir Path dir) throws Exception {
-        var tools = bean(FfmpegExecuteService.class).requireTools();
-        var media = new TimelineMedia(tools.ffmpeg(), dir);
-        var shot = TimelineMedia.upload(creator, project, "开场.mp4", "video/mp4", media.video("red", 2, 0));
-        var voice = TimelineMedia.upload(creator, project, "片尾.wav", "audio/wav", media.audio(3, 660));
-        var canvas = ExportCanvas.create(creator, project, shot, voice);
-        var data = canvas.draft();
-        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
-        ((ObjectNode) data.at("/audioClips/0")).put("startTimeSec", 4).put("volume", 80);
-        data.withArray("subtitles").addObject().put("id", "end").put("startTimeSec", 6.5)
-                .put("durationSec", 1.5).put("offsetFromLinkedSec", 0).put("text", "片尾");
-        var request = canvas.save().request();
-        assertThat(request.path("durationMs").asInt()).isEqualTo(8000);
-        var job = await(ok(creator.request("POST", JOBS, request)).get("id").asText(), "succeeded");
-        var response = download(creator, job.get("outputAssetId").asText());
-        assertThat(response.statusCode()).isEqualTo(200);
-        var file = Files.write(dir.resolve("tail.mp4"), response.body());
-        var movie = DecodedExport.read(tools, file, 8);
-        movie.frame(1.9, "red", false);
-        movie.frame(2.1, "black", false);
-        movie.frame(6.4, "black", false);
-        movie.frame(6.6, "black", true);
-        movie.frame(7.9, "black", true);
-        assertThat(movie.amplitude(3, 660)).isLessThan(0.002);
-        assertThat(movie.amplitude(5, 660)).isBetween(0.060, 0.11);
-        assertThat(movie.amplitude(7.4, 660)).isLessThan(0.002);
-    }
-
-    @Test
-    void downloadsSixtyAndFortyFiveSecondEditsWithTrimmedShotsMixFadesAndTimedCaptions(@TempDir Path dir)
-            throws Exception {
-        var tools = bean(FfmpegExecuteService.class).requireTools();
-        var media = new TimelineMedia(tools.ffmpeg(), dir);
-        var shot = TimelineMedia.upload(creator, project, "片头.mp4", "video/mp4", media.leaderAndShot());
-        var silent = TimelineMedia.upload(creator, project, "蓝.mp4", "video/mp4", media.video("blue", 20, 0));
-        var voice = TimelineMedia.upload(creator, project, "对白.wav", "audio/wav", media.audio(6, 660));
-        var music = TimelineMedia.upload(creator, project, "音乐.wav", "audio/wav", media.audio(10, 880));
-        var canvas = ExportCanvas.create(creator, project, shot, silent, voice, music);
-        var data = canvas.draft();
-        data.withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
-        var first = (ObjectNode) data.at("/videoClips/0");
-        first.put("volume", 50).put("trimStartSec", 1);
-        data.withArray("videoClips").add(first.deepCopy().put("id", "end").put("muted", true));
-        var line = (ObjectNode) data.at("/audioClips/0");
-        line.put("trackId", "voice").put("volume", 80).put("startTimeSec", 8).put("fadeInSec", 1).put("fadeOutSec", 1);
-        ((ObjectNode) data.at("/audioClips/1")).put("volume", 25).put("startTimeSec", 6);
-        data.withArray("audioClips").add(line.deepCopy().put("id", "quiet").put("muted", true).put("startTimeSec", 22));
-        data.withArray("subtitles").addObject().put("id", "caption").put("startTimeSec", 19)
-                .put("durationSec", 2).put("offsetFromLinkedSec", 0).put("text", "归来 · O'Brien\n{\\an8} 100%: [a], ; %{}");
-        String history = "/api/asset-library/generation-history?projectId=" + project + "&mediaType=video";
-        int before = ok(creator.request("GET", history, null)).get("total").asInt();
-
-        for (int seconds : List.of(60, 45)) {
-            if (seconds == 45) ((ObjectNode) canvas.draft().at("/videoClips/2")).put("trimEndSec", 6);
-            canvas = canvas.save();
-            var request = canvas.request();
-            var submission = ok(creator.request("POST", JOBS, request,
-                    Map.of("Idempotency-Key", request.get("idempotencyKey").asText())));
-            var job = await(submission.get("id").asText(), "succeeded");
-            if (seconds == 45) {
-                var retry = ok(creator.request("POST", JOBS, request));
-                assertThat(retry.get("replayed").asBoolean()).isTrue();
-                assertThat(retry.get("id")).isEqualTo(job.get("id"));
-                assertThat(retry.get("result")).isEqualTo(job.get("result"));
-            }
-            canvas = ExportCanvas.open(creator, project, canvas.path());
-            assertThat(job.at("/result/durationMs").asInt()).isEqualTo(seconds * 1000);
-            var response = download(creator, job.get("outputAssetId").asText());
-            assertThat(response.statusCode()).isEqualTo(200);
-            var file = Files.write(dir.resolve(seconds + ".mp4"), response.body());
-            var movie = DecodedExport.read(tools, file, seconds);
-            movie.frame(0.1, "red", false);
-            movie.frame(18.9, "red", false);
-            movie.frame(19.9, "red", true);
-            movie.frame(20.1, "blue", true);
-            movie.frame(21.1, "blue", false);
-            movie.frame(39.9, "blue", false);
-            movie.frame(40.1, "red", false);
-            movie.frame(seconds - 0.1, "red", false);
-            assertThat(movie.amplitude(10, 440)).as("原声").isBetween(0.035, 0.07);
-            assertThat(movie.amplitude(10, 880)).as("背景音乐").isBetween(0.015, 0.035);
-            assertThat(movie.amplitude(10, 660)).as("配音").isBetween(0.060, 0.11);
-            assertThat(movie.amplitude(7, 660)).isLessThan(0.002);
-            assertThat(movie.amplitude(8.1, 660)).as("淡入").isBetween(0.006, 0.022);
-            assertThat(movie.amplitude(13.8, 660)).as("淡出").isBetween(0.006, 0.022);
-            assertThat(movie.amplitude(24, 660)).as("音轨静音").isLessThan(0.002);
-            assertThat(movie.amplitude(42, 440)).as("原声静音").isLessThan(0.002);
-        }
-        assertThat(canvas.document().get("nodes").valueStream()
-                .filter(n -> "composed".equals(n.at("/data/origin").textValue())).toList()).hasSize(2);
-        assertThat(ok(creator.request("GET", history, null)).get("total").asInt()).isEqualTo(before + 2);
-    }
-
-    @Test
-    void filtersByOriginBeforePagingAndKeepsUsingTheAdoptedOutputAfterCandidateChange(@TempDir Path dir)
+    void filtersByOriginBeforePagingAndKeepsTheSubmittedOutputAfterSourceRemoval(@TempDir Path dir)
             throws Exception {
         var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), dir);
         long pid = ok(creator.request("POST", "/api/workspaces/projects", Map.of("name", "历史筛选"))).get("id").asLong();
@@ -429,19 +470,17 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         var first = ExportCanvas.generated(creator, userId(creator), pid, bean(AssetRepository.class),
                 bean(ObjectStorage.class), task, 0, media.video("red", 5, 440), 5000);
         var second = ExportCanvas.generated(creator, userId(creator), pid, bean(AssetRepository.class),
-                bean(ObjectStorage.class), task, 1, media.video("blue", 8, 0), 8000);
-        var canvas = ExportCanvas.create(creator, pid).connect(first, second);
-        canvas.draft().withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
-        ((ObjectNode) canvas.document().at("/nodes/1/data")).putObject("outputs").putObject("video")
-                .put("dataType", "VIDEO").set("value", second);
-        var changed = canvas.save();
-        var forged = changed.request();
-        ((ObjectNode) forged.at("/clips/0")).set("assetId", second.get("assetId"));
-        assertThat(creator.request("POST", JOBS, forged).status()).isEqualTo(400);
-        var job = await(ok(creator.request("POST", JOBS, changed.request())).get("id").asText(), "succeeded");
-        assertThat(job.at("/result/durationMs").asLong()).isEqualTo(5000);
-        var movie = DecodedExport.read(bean(FfmpegExecuteService.class).requireTools(), Files.write(dir.resolve("adopted.mp4"),
-                download(creator, job.get("outputAssetId").asText()).body()), 5);
+                bean(ObjectStorage.class), UUID.randomUUID().toString(), 0, media.video("blue", 8, 0), 8000);
+        var canvas = ExportCanvas.create(creator, pid, first, second);
+        var request = canvas.request();
+        ((ObjectNode) request.at("/clips/1")).put("endMs", 1000);
+        var queued = ok(ExportCanvas.submit(creator, request, UUID.randomUUID().toString()));
+        canvas.document().withArray("nodes").remove(0);
+        canvas.save();
+        var job = await(queued.get("id").asText(), "succeeded");
+        assertThat(job.at("/result/durationMs").asLong()).isEqualTo(6000);
+        var movie = DecodedExport.read(bean(FfmpegExecuteService.class).requireTools(), Files.write(dir.resolve("joined.mp4"),
+                download(creator, job.get("outputAssetId").asText()).body()), 6);
         movie.frame(2.2, "red", false);
         assertThat(movie.amplitude(2, 440)).isGreaterThan(0.06);
         String base = "/api/asset-library/generation-history";
@@ -455,55 +494,21 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(composed.at("/items/0/id")).isEqualTo(job.get("outputAssetId"));
         assertThat(ok(creator.request("GET", page, null)).path("total").asInt()).isEqualTo(3);
         assertThat(creator.request("GET", page + "&origin=upload", null).status()).isEqualTo(400);
-        var model = ok(creator.request("GET", base + "/" + first.get("assetId").asText(), null));
+        var model = ok(creator.request("GET", base + "/" + first.get("id").asText(), null));
         assertThat(model.get("originalPrompt").asText()).isEqualTo("仅模型作品原文");
         var detail = ok(creator.request("GET", base + "/" + job.get("outputAssetId").asText(), null));
-        assertThat(detail.toString()).doesNotContain("仅模型作品原文", task, first.get("assetId").asText());
+        assertThat(detail.toString()).doesNotContain("仅模型作品原文", task, first.get("id").asText());
     }
 
     @Test
-    void locatingAnExportRequiresItsOwnHeldVideoAndDoesNotDependOnTheEditor() throws Exception {
-        var canvas = ExportCanvas.create(creator, project, red);
-        var history = "/api/asset-library/generation-history/";
-        var paths = new ArrayList<String>();
-        for (int duration : List.of(1, 2)) {
-            ((ObjectNode) canvas.draft().at("/videoClips/0")).put("trimEndSec", duration);
-            var submission = ok(creator.request("POST", JOBS, canvas.save().request()));
-            var job = await(submission.path("id").asText(), "succeeded");
-            paths.add(history + job.get("outputAssetId").asText());
-            canvas = ExportCanvas.open(creator, project, canvas.path());
-        }
-        // 保留节点和导出标记，手动换成第二份成片，旧结果必须停止指向这段不同的视频。
-        var original = (ObjectNode) canvas.document().at("/nodes/2/data/outputs/video");
-        original.set("value", canvas.document().at("/nodes/3/data/outputs/video/value"));
-        canvas = canvas.save();
-        var stale = ok(creator.request("GET", paths.getFirst(), null));
-        assertThat(stale.path("canLocateOnCanvas").asBoolean(true)).isFalse();
-        assertThat(stale.path("exportedNodeId").asText("")).isEmpty();
-        assertThat(stale.path("canOpenEditor").asBoolean()).isTrue();
-        assertThat(stale.path("sourceEditorNodeId").asText()).isEqualTo("cut");
-
-        String secondId = canvas.document().at("/nodes/3/id").asText();
-        canvas.document().withArray("nodes").remove(0);
-        canvas.document().withArray("edges").removeAll();
-        canvas.save();
-        var second = ok(creator.request("GET", paths.getLast(), null));
-        assertThat(second.path("canLocateOnCanvas").asBoolean()).isTrue();
-        assertThat(second.path("exportedNodeId").asText()).isEqualTo(secondId);
-        assertThat(second.path("canvasFileId").asText()).isEqualTo(canvas.fileId());
-        assertThat(second.path("canOpenEditor").asBoolean(true)).isFalse();
-        assertThat(second.path("sourceEditorNodeId").asText("")).isEmpty();
-    }
-
-    @Test
-    void locatingCopyingAndSavingDoNotRestoreTheTimelineAndRevocationLeavesOnlyThePersonalCopy() throws Exception {
+    void revocationLeavesOnlyThePersonalCopyPlayable() throws Exception {
         var member = registerNamed("partner", "Export-Test-119!");
         var partner = (TestHttp) member[0];
         String members = "/api/workspaces/projects/" + project + "/members";
         ok(creator.request("POST", members, Map.of("username", member[1], "role", "editor")));
-        var source = ExportCanvas.create(creator, project, red);
+        var source = ExportCanvas.create(creator, project, red, red);
         var request = source.request();
-        var job = await(ok(creator.request("POST", JOBS, request)).get("id").asText(), "succeeded");
+        var job = await(ok(ExportCanvas.submit(creator, request, "history-copy-129")).get("id").asText(), "succeeded");
         String id = job.get("outputAssetId").asText();
         String history = "/api/asset-library/generation-history";
         String detail = history + "/" + id;
@@ -536,20 +541,20 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         current = current.save();
         var anchors = ok(partner.request("GET", detail, null));
         assertThat(anchors.path("canLocateOnCanvas").asBoolean(true)).isFalse();
-        assertThat(anchors.path("canOpenEditor").asBoolean()).isTrue();
+        assertThat(anchors.has("canOpenEditor")).isFalse();
         current.document().withArray("nodes").remove(0);
         current.document().withArray("edges").removeAll();
         current.save();
-        assertThat(ok(partner.request("GET", detail, null)).path("canOpenEditor").asBoolean(true)).isFalse();
+        assertThat(ok(partner.request("GET", detail, null)).has("sourceEditorNodeId")).isFalse();
         assertThat(download(partner, id).body()).isEqualTo(video.body());
 
         var ref = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("id", id).put("version", 1);
         var readded = ExportCanvas.create(creator, project, ref);
-        var copy = readded.document().at("/nodes/1");
+        var copy = readded.document().at("/nodes/0");
         assertThat(copy.at("/data/origin").asText()).isEqualTo("composed");
         assertThat(copy.get("type").asText()).isEqualTo("videoNode");
-        assertThat(copy.toString()).doesNotContain("prompt", "model", "assetId", "exportJobId", "videoClips");
-        assertThat(readded.draft().at("/videoClips/0/sourceDurationSec").asDouble()).isEqualTo(5);
+        assertThat(copy.toString()).doesNotContain("model", "assetId", "exportJobId", "videoClips");
+        assertThat(copy.at("/data/outputs/video/value/durationMs").asLong()).isEqualTo(10000);
         String url = copy.at("/data/outputs/video/value/url").asText();
         assertThat(logicalWorkspaceBytes(project, userId(partner), url)).isEqualTo(video.body());
 
@@ -558,14 +563,14 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(ok(partner.request("GET", history + "?origin=composed", null)).get("total").asInt()).isZero();
         assertThat(partner.request("GET", detail, null).status()).isEqualTo(404);
         assertThat(partner.request("GET", JOBS + "/" + job.get("id").asText(), null).status()).isIn(403, 404);
-        assertThat(partner.request("POST", JOBS, request).status()).isIn(403, 404);
+        assertThat(ExportCanvas.submit(partner, request, "history-copy-129").status()).isIn(403, 404);
         assertThat(download(partner, id).statusCode()).isIn(403, 404);
         var forbidden = download(partner, id, "bytes=128-256");
         assertThat(forbidden.statusCode()).isIn(403, 404);
         assertThat(forbidden.headers().firstValue("Content-Range")).isEmpty();
         var personalInfo = ok(partner.request("GET", saved + "/" + personal, null));
         assertThat(personalInfo.path("origin").asText()).isEqualTo("composed");
-        assertThat(personalInfo.path("fps").asInt()).isEqualTo(24);
+        assertThat(personalInfo.path("fps").asInt()).isEqualTo(30);
         assertThat(personalInfo.toString()).doesNotContain("canvasFileId", "exportedNodeId", "jobId", "projectId", id);
         assertThat(creator.request("GET", saved + "/" + personal, null).status()).isEqualTo(404);
         assertThat(creator.request("DELETE", asset + "?expectedVersion=1", null).status()).isIn(400, 409);
@@ -577,7 +582,7 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(download(partner, personal).body()).isEqualTo(video.body());
         checkRange(partner, personal, video.body(), "bytes=-512", size - 512, size - 1);
         assertThat(logicalWorkspaceBytes(project, userId(creator), url)).isEqualTo(video.body());
-        assertThat(ok(creator.request("POST", JOBS, request)).path("replayed").booleanValue()).isTrue();
+        assertThat(ok(ExportCanvas.submit(creator, request, "history-copy-129")).path("replayed").booleanValue()).isTrue();
         assertThat(creator.request("GET", detail, null).status()).isEqualTo(404);
     }
 
@@ -585,10 +590,11 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
     void aLongAudioStreamCannotHideMissingPictureFrames(@TempDir Path dir) throws Exception {
         var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), dir);
         var shot = TimelineMedia.upload(creator, project, "短画面.mp4", "video/mp4", media.shortPicture());
-        var canvas = ExportCanvas.create(creator, project, shot);
-        assertThat(canvas.draft().at("/videoClips/0/trimEndSec").asDouble()).isEqualTo(5);
-        var job = await(ok(creator.request("POST", JOBS, canvas.request())).get("id").asText(), "failed");
-        assertThat(job.get("errorCode").asText()).isEqualTo("INVALID_TIME_RANGE");
+        var canvas = ExportCanvas.create(creator, project, shot, red);
+        var request = canvas.request();
+        assertThat(request.at("/clips/0/endMs").asLong()).isEqualTo(1000);
+        ((ObjectNode) request.at("/clips/0")).put("endMs", 5000);
+        assertThat(ExportCanvas.submit(creator, request, UUID.randomUUID().toString()).errorCode()).isEqualTo("INVALID_TRIM");
         assertThat(ExportCanvas.open(creator, project, canvas.path()).revision()).isEqualTo(canvas.revision());
     }
 }

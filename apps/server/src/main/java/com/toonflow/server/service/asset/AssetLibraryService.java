@@ -861,7 +861,7 @@ public class AssetLibraryService {
             if (updated == 1) {
                 repository.markAssetReady(completedAsset.id(), finalSize, finalMime, finalMediaType, finalSha256,
                         finalWidth, finalHeight, finalThumbnailKey, finalPreviewKey,
-                        info == null ? null : info.durationMs(), info == null ? null : info.sampleRateHz(), completedAt);
+                        info == null ? null : info.playableDurationMs(), info == null ? null : info.sampleRateHz(), completedAt);
                 committed[0] = true;
             }
         });
@@ -1204,7 +1204,10 @@ public class AssetLibraryService {
                 throw failure;
             }
         }
-        return new RawContent(row.displayName(), part);
+        String name = row.displayName();
+        if (!cover && "composed".equals(row.origin()) && "video/mp4".equals(row.mimeType())
+                && !name.toLowerCase(java.util.Locale.ROOT).endsWith(".mp4")) name += ".mp4";
+        return new RawContent(name, part);
     }
 
     public ObjectStorage.PresignedUrl presignDerivedGet(long userId, String rawId, String kind) {

@@ -73,6 +73,15 @@ public class CanvasMedia {
     @Transactional(propagation = Propagation.MANDATORY)
     public ObjectNode attach(String fileId, ObjectNode node, AssetRow asset, String exportJobId) {
         if (!"ready".equals(asset.status()) || asset.deletedAt() != null) throw changed();
+        // 同一文件放回仍在原交付节点上的成片时，复用受保护结果，不继承该作业的交付身份。
+        if (exportJobId == null && "composed".equals(asset.origin())) {
+            String original = originalExport(fileId, asset, node.path("id").textValue());
+            if (original != null) {
+                var result = new Result(original, asset.version(), asset.objectKey(),
+                        asset.mimeType(), asset.sizeBytes(), asset.sha256(), asset.durationMs());
+                return bind(fileId, node, result, true, null);
+            }
+        }
         var result = new Result(UUID.randomUUID().toString(), asset.version(), asset.objectKey(),
                 asset.mimeType(), asset.sizeBytes(), asset.sha256(), asset.durationMs());
         var value = attach(fileId, node, result, "composed".equals(asset.origin()), exportJobId);
@@ -82,6 +91,21 @@ public class CanvasMedia {
                 WHERE m.file_id=? AND m.media_id=? AND a.id=? AND a.object_key=m.object_key AND a.version=?
                 """, fileId, result.resultId(), asset.id(), asset.version());
         return value;
+    }
+
+    private String originalExport(String fileId, AssetRow asset, String target) {
+        return jdbc.getJdbcTemplate().query("""
+                SELECT m.media_id FROM canvas_result_binding b
+                JOIN canvas_media m USING (file_id,media_id)
+                JOIN workspace_file f ON f.id=m.file_id
+                JOIN composition_job j ON j.id=b.export_job_id AND j.project_id=f.project_id
+                WHERE b.file_id=? AND f.deleted_at IS NULL AND f.kind='canvas' AND j.project_id=?
+                  AND j.id=? AND j.status='succeeded' AND j.output_asset_id=? AND b.node_id<>?
+                  AND j.result_json->>'canvasFileId'=b.file_id AND j.result_json->>'exportedNodeId'=b.node_id
+                  AND m.source_asset_id=j.output_asset_id AND m.result_version=? AND m.object_key=? AND m.sha256=? AND m.composed
+                  AND b.undo_until IS NULL AND m.undo_until IS NULL FOR SHARE OF m,b
+                """, (rs, i) -> rs.getString(1), fileId, asset.projectId(), asset.generationTaskId(), asset.id(), target,
+                asset.version(), asset.objectKey(), asset.sha256()).stream().findFirst().orElse(null);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -102,8 +126,15 @@ public class CanvasMedia {
                 VALUES (?,?,?,?,?,?,?,?,?)
                 """, fileId, result.resultId(), result.version(), result.objectKey(), result.mimeType(),
                 result.sizeBytes(), result.sha256(), result.durationMs(), composed);
+        return bind(fileId, node, result, composed, exportJobId);
+    }
+
+    private ObjectNode bind(String fileId, ObjectNode node, Result result, boolean composed, String exportJobId) {
+        String kind = CanvasMentions.outputOf(node);
+        if (kind == null || !result.mimeType().startsWith(kind + "/")) throw invalid("结果与目标媒体类型不匹配");
         jdbc.getJdbcTemplate().update("""
                 INSERT INTO canvas_result_binding(file_id,node_id,media_id,export_job_id) VALUES (?,?,?,?)
+                ON CONFLICT (file_id,node_id,media_id) DO UPDATE SET undo_until=NULL, export_job_id=excluded.export_job_id
                 """, fileId, node.get("id").textValue(), result.resultId(), exportJobId);
         var data = node.withObjectProperty("data");
         data.remove(List.of("generation", "origin", "exportJobId"));
@@ -114,11 +145,6 @@ public class CanvasMedia {
                 .put("url", PREFIX + result.resultId()).put("mimeType", result.mimeType());
         if (!kind.equals("image")) value.put("durationMs", result.durationMs());
         return value;
-    }
-
-    /** 只供成功导出或核验为成片的素材放入事务使用。 */
-    public String holdComposed(String fileId, String objectKey, String mimeType, long size, String sha256, Long durationMs) {
-        throw invalid("请从画布选择已有结果的视频并重新拼接");
     }
 
     Optional<FileRow> read(long projectId, String path) {
@@ -148,11 +174,6 @@ public class CanvasMedia {
         if (locked.isEmpty() || revision != null && !revision.equals(locked.getFirst())) {
             throw new BusinessException(409, "画布已变更，请重新打开", Map.of("code", "FILE_VERSION_CONFLICT"));
         }
-    }
-
-    /** 合成提交在授权并锁定指定的画布版本后读取；只解析已保存的采用版本，不跟随当前候选。 */
-    public CanvasTimeline timeline(String fileId, JsonNode document, String editorId) {
-        return new TimelineBindings(jdbc, fileId, requireDocument(document)).read(editorId, false);
     }
 
     /** 只有正文创建、导入和复制事务可建立首次绑定。普通画布保存只能核实原有身份，包括撤销。 */

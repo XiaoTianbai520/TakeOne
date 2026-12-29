@@ -14,8 +14,9 @@ public class CompositionProperties {
     private String workDir;
     private int maxConcurrent = 2;
     private long timeoutMs = 300_000L;
+    // first 纠正旋转与非方形像素后，控制超长输出的编码内存。固定画幅不受此值影响。
+    private int maxFirstLongEdge = 8192;
     private int maxClips = 32;
-    private int maxAudio = 8;
     private long maxDurationMs = 600_000L;
 
     public String getWorkDir() {
@@ -42,20 +43,21 @@ public class CompositionProperties {
         this.timeoutMs = timeoutMs;
     }
 
+    public int getMaxFirstLongEdge() {
+        return maxFirstLongEdge;
+    }
+
+    public void setMaxFirstLongEdge(int pixels) {
+        if (pixels < 1080) throw new IllegalArgumentException("首段画幅长边上限不能小于 1080");
+        maxFirstLongEdge = pixels;
+    }
+
     public int getMaxClips() {
         return maxClips;
     }
 
     public void setMaxClips(int maxClips) {
         this.maxClips = maxClips;
-    }
-
-    public int getMaxAudio() {
-        return maxAudio;
-    }
-
-    public void setMaxAudio(int maxAudio) {
-        this.maxAudio = maxAudio;
     }
 
     public long getMaxDurationMs() {
@@ -73,9 +75,5 @@ public class CompositionProperties {
             value = Path.of(System.getProperty("java.io.tmpdir"), "toonflow-composition").toString();
         }
         return Path.of(value).toAbsolutePath().normalize();
-    }
-
-    public CompositionRequestParser.Limits limits() {
-        return new CompositionRequestParser.Limits(maxClips, maxAudio, maxDurationMs);
     }
 }

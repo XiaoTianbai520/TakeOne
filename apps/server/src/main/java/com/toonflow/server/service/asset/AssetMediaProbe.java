@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 public record AssetMediaProbe(CompositionMediaTools mediaTools, FfmpegExecuteService ffmpeg) {
     private static final Logger LOG = LoggerFactory.getLogger(AssetMediaProbe.class);
 
-    MediaInfo inspect(String kind, Supplier<InputStream> open) {
+    public MediaInfo inspect(String kind, Supplier<InputStream> open) {
         boolean video = "video".equals(kind);
         if (!video && !"audio".equals(kind)) return null;
         try {

@@ -90,7 +90,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
     private static byte[] oldBlueVideo;
     private static byte[] newRedVideo;
     private static byte[] heavyVideo;
-    private static byte[] corruptVideo;
+    private String blueId;
 
     private record HttpResult(int status, HttpHeaders headers, byte[] body) {
         String text() {
@@ -122,10 +122,6 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         oldBlueVideo = generateVideo("old-blue.mp4", "color=c=0x1e64ff:size=160x90:rate=25", "1.0");
         newRedVideo = generateVideo("new-red.mp4", "color=c=0xff3b30:size=320x180:rate=25", "1.0");
         heavyVideo = generateVideo("heavy.mp4", "testsrc2=size=1280x720:rate=25", "8.0");
-        corruptVideo = new byte[96];
-        System.arraycopy(new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0}, 0,
-                corruptVideo, 0, 16);
-
         Object[] adminPair = registerNamed("prot_admin", PASSWORD);
         admin = (TestHttp) adminPair[0];
         Object[] alicePair = registerNamed("prot_alice", PASSWORD);
@@ -144,6 +140,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         TestHttp.Response member = alice.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", bobName, "role", "editor"));
         assertThat(member.status()).as(member.raw()).isEqualTo(200);
+        blueId = uploadProjectAsset(alice, projectId, "另一段.mp4", oldBlueVideo, "video/mp4");
         heavyAssetId = uploadProjectAsset(alice, projectId, "阻塞长片段-" + marker() + ".mp4", heavyVideo,
                 "video/mp4");
     }
@@ -172,8 +169,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         String blockerId = startBlocker(m);
         try {
             var canvas = placed(copyId);
-            var body = canvas.request().put("idempotencyKey", "prot-success-" + m);
-            TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
+            var body = canvas.request();
+            String key = "prot-success-" + m;
+            TestHttp.Response submitted = ExportCanvas.submit(alice, body, key);
             assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
             String jobId = submitted.dataText("id");
             assertThat(submitted.dataText("status")).isEqualTo("queued");
@@ -212,8 +210,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             JsonNode done = awaitJob(alice, jobId, 90_000, "succeeded");
             assertThat(done.path("status").asText()).as(done.toString()).isEqualTo("succeeded");
             JsonNode result = done.path("result");
-            assertThat(result.path("width").asInt()).isEqualTo(1280);
-            assertThat(result.path("height").asInt()).isEqualTo(720);
+            assertThat(result.path("width").asInt()).isEqualTo(1920);
+            assertThat(result.path("height").asInt()).isEqualTo(1080);
             String outputId = done.path("outputAssetId").asText();
             assertThat(outputId).isNotBlank();
 
@@ -235,11 +233,11 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(bean(ObjectStorage.class).exists(copyV2.objectKey())).isTrue();
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
             assertThat(bean(AssetRepository.class).findAsset(copyId).sha256()).isEqualTo(sha256(newRedVideo));
-            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(1L);
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(2L);
 
             // 幂等重试不重复建作业/重复写对象。
             int allObjectsBefore = bean(ObjectStorage.class).list("assets/").size();
-            TestHttp.Response replay = alice.request("POST", "/api/compositions", body);
+            TestHttp.Response replay = ExportCanvas.submit(alice, body, key);
             assertThat(replay.status()).as(replay.raw()).isEqualTo(200);
             assertThat(replay.dataText("id")).isEqualTo(jobId);
             assertThat(replay.data().path("replayed").asBoolean()).isTrue();
@@ -249,7 +247,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(queryLong("SELECT count(*) FROM composition_job WHERE idempotency_key=?", "prot-success-" + m))
                     .isEqualTo(1L);
             assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=?", jobId))
-                    .isEqualTo(1L);
+                    .isEqualTo(2L);
             assertThat(queryLong("SELECT count(*) FROM asset_item WHERE generation_task_id=?", jobId))
                     .isEqualTo(1L);
         } finally {
@@ -262,13 +260,14 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         String m = marker();
         var generated = ExportCanvas.generated(alice, aliceId, projectId, bean(AssetRepository.class),
                 bean(ObjectStorage.class), UUID.randomUUID().toString(), 0, oldBlueVideo, 1000);
-        String copyId = generated.path("assetId").asText();
-        var canvas = ExportCanvas.create(alice, projectId).connect(generated);
+        String copyId = generated.path("id").asText();
+        var canvas = placed(copyId);
         AssetRow copy = bean(AssetRepository.class).findAsset(copyId);
         String blockerId = startBlocker(m);
         try {
-            var body = canvas.request().put("idempotencyKey", "prot-del-" + m);
-            TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
+            var body = canvas.request();
+            String key = "prot-del-" + m;
+            TestHttp.Response submitted = ExportCanvas.submit(alice, body, key);
             assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
             String jobId = submitted.dataText("id");
 
@@ -326,7 +325,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(deleted.status()).as(deleted.raw()).isEqualTo(200);
             assertThat(deleted.data().path("deleted").asBoolean()).isTrue();
             assertThat(alice.request("GET", "/api/asset-library/assets/" + copyId, null).status()).isEqualTo(404);
-            assertThat(logicalWorkspaceBytes(projectId, aliceId, generated.path("url").asText())).isEqualTo(oldBlueVideo);
+            assertThat(logicalWorkspaceBytes(projectId, aliceId, canvas.document().at("/nodes/0/data/outputs/video/value/url").asText())).isEqualTo(oldBlueVideo);
             assertThat(bean(ObjectStorage.class).exists(copy.objectKey())).isTrue();
         } finally {
             releaseBlockerQuietly(blockerId);
@@ -368,12 +367,12 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
                 release.await(10, TimeUnit.SECONDS);
                 return deleteAsset(deleteClient, copyId, version, true, token);
             });
-            // 新输入必须先落到画布并由剪辑器采用。删除后不能凭既有选材确认令牌再采用并导出。
+            // 新输入必须先落到画布并取得绑定身份。删除后不能凭既有选材确认令牌再放入并拼接。
             var canvas = ExportCanvas.create(alice, projectId);
             var plan = ExportCanvas.ok(alice.request("POST", "/api/asset-library/placements/prepare",
                     Map.of("projectId", projectId, "path", canvas.path(), "expectedFileId", canvas.fileId(),
                             "expectedRevision", canvas.revision(), "idempotencyKey", "race-place-" + m,
-                            "editorId", "cut", "sources", List.of(ref(copyId)))));
+                            "create", false, "sources", List.of(ref(copyId), ref(blueId)))));
             release.countDown();
 
             awaitTrue("确认删除应进入等待令牌锁状态", 15_000,
@@ -384,8 +383,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
                         Map.of("token", plan.get("token"), "confirm", true));
                 if (confirmed.status() != 200) return confirmed;
                 var body = ExportCanvas.open(submitClient, projectId, canvas.path())
-                        .request().put("idempotencyKey", "prot-race-del-" + m);
-                return submitClient.request("POST", "/api/compositions", body);
+                        .request();
+                String key = "prot-race-del-" + m;
+                return ExportCanvas.submit(submitClient, body, key);
             });
             awaitTrue("合成提交应完成或等待素材行锁", 15_000,
                     () -> submitFuture.isDone() || dbLockWaitCount("asset_item") > 0);
@@ -408,7 +408,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(queryLong("SELECT count(*) FROM composition_job WHERE idempotency_key=?", "prot-race-del-" + m))
                     .isZero();
             assertThat(alice.request("GET", "/api/asset-library/assets/" + copyId, null).status()).isEqualTo(404);
-            assertThat(ExportCanvas.open(alice, projectId, canvas.path()).document().path("nodes")).hasSize(1);
+            assertThat(ExportCanvas.open(alice, projectId, canvas.path()).document().path("nodes")).isEmpty();
             assertThat(assetRaw(alice, sourceId)).isEqualTo(oldBlueVideo);
         } finally {
             pool.shutdownNow();
@@ -452,9 +452,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             TestHttp submitClient = loggedIn(aliceName);
             TestHttp updateClient = loggedIn(aliceName);
             var canvas = placed(copyId);
-            var body = canvas.request().put("idempotencyKey", "prot-race-upd-" + m);
-            Future<TestHttp.Response> submitFuture = pool.submit(() -> submitClient.request("POST",
-                    "/api/compositions", body));
+            var body = canvas.request();
+            String key = "prot-race-upd-" + m;
+            Future<TestHttp.Response> submitFuture = pool.submit(() -> ExportCanvas.submit(submitClient, body, key));
             awaitTrue("合成提交应在插入作业前等待表锁（此时已完成输入快照准备）", 15_000,
                     () -> dbLockWaitCount("INSERT INTO composition_job") > 0);
 
@@ -486,8 +486,8 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             releaseBlocker(blockerId, m);
             JsonNode done = awaitJob(alice, jobId, 90_000, "succeeded");
             assertThat(done.path("status").asText()).as(done.toString()).isEqualTo("succeeded");
-            assertThat(done.path("result").path("width").asInt()).isEqualTo(1280);
-            assertThat(done.path("result").path("height").asInt()).isEqualTo(720);
+            assertThat(done.path("result").path("width").asInt()).isEqualTo(1920);
+            assertThat(done.path("result").path("height").asInt()).isEqualTo(1080);
             awaitTrue("终态后旧版本对象应被清理", 20_000,
                     () -> !bean(ObjectStorage.class).exists(oldKey));
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
@@ -522,8 +522,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         String blockerId = startBlocker(m);
         try {
             var canvas = placed(copyId);
-            var body = canvas.request().put("idempotencyKey", "prot-cancel-" + m);
-            TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
+            var body = canvas.request();
+            String key = "prot-cancel-" + m;
+            TestHttp.Response submitted = ExportCanvas.submit(alice, body, key);
             assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
             String jobId = submitted.dataText("id");
             TestHttp.Response updated = updateFromSource(alice, copyId, 1L, 2L, "cancel-upd-" + m);
@@ -536,7 +537,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(cancelled.dataText("status")).isEqualTo("cancelled");
             awaitTrue("取消终态应清理旧对象", 20_000,
                     () -> !bean(ObjectStorage.class).exists(oldKey));
-            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(1L);
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(2L);
 
             // 幂等取消与同键重提：不重复作业、不重复清理/写入。
             TestHttp.Response cancelAgain = alice.request("POST", "/api/compositions/" + jobId + "/cancel", null);
@@ -545,7 +546,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             // 槽位已完成保护目的。先等辅助作业退出，避免它的成片与缩略图跨过重放前后的快照。
             releaseBlocker(blockerId, m);
             var objectsBefore = bean(ObjectStorage.class).list("assets/");
-            TestHttp.Response replay = alice.request("POST", "/api/compositions", body);
+            TestHttp.Response replay = ExportCanvas.submit(alice, body, key);
             assertThat(replay.status()).as(replay.raw()).isEqualTo(200);
             assertThat(replay.dataText("id")).isEqualTo(jobId);
             assertThat(replay.data().path("replayed").asBoolean()).isTrue();
@@ -576,18 +577,19 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
     @Test
     void failedCompositionReleasesReferenceAndDeferredObjects() throws Exception {
         String m = marker();
-        String sourceId = uploadAsset(alice, "personal", null, "失败源片-" + m + ".mp4", corruptVideo, "video/mp4");
+        String sourceId = uploadAsset(alice, "personal", null, "失败源片-" + m + ".mp4", oldBlueVideo, "video/mp4");
         String copyId = copyAsset(alice, sourceId, projectId, "fail-copy-" + m).path("id").asText();
         AssetRow copyV1 = bean(AssetRepository.class).findAsset(copyId);
         String oldKey = copyV1.objectKey();
-        // 原件内容变为可用的新视频（v2），供副本更新后使用；旧副本仍是损坏内容。
+        // 用新视频更新原件，在作业排队后模拟旧对象损坏。
         replaceSourceContent(sourceId, newRedVideo);
 
         String blockerId = startBlocker(m);
         try {
             var canvas = placed(copyId);
-            var body = canvas.request().put("idempotencyKey", "prot-failed-" + m);
-            TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
+            var body = canvas.request();
+            String key = "prot-failed-" + m;
+            TestHttp.Response submitted = ExportCanvas.submit(alice, body, key);
             assertThat(submitted.status()).as(submitted.raw()).isEqualTo(200);
             String jobId = submitted.dataText("id");
             TestHttp.Response updated = updateFromSource(alice, copyId, 1L, 2L, "fail-upd-" + m);
@@ -596,14 +598,16 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             assertThat(bean(ObjectStorage.class).exists(oldKey)).isTrue();
 
             releaseCanvasSource(canvas, oldKey);
+            bean(ObjectStorage.class).putBytes(oldKey, new byte[oldBlueVideo.length], "video/mp4");
             releaseBlocker(blockerId, m);
             JsonNode done = awaitJob(alice, jobId, 90_000, "failed");
+            assertThat(ExportCanvas.submit(alice, body, key).dataText("id")).isEqualTo(jobId);
             assertThat(done.path("status").asText()).isEqualTo("failed");
-            assertThat(done.path("errorCode").asText()).isNotBlank();
+            assertJobState(done, "fail");
             assertThat(done.path("outputAssetId").isNull() || done.path("outputAssetId").isMissingNode()).isTrue();
             awaitTrue("失败终态应清理旧对象", 20_000,
                     () -> !bean(ObjectStorage.class).exists(oldKey));
-            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(1L);
+            assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", jobId)).isEqualTo(2L);
             assertThat(assetRaw(alice, copyId)).isEqualTo(newRedVideo);
 
             TestHttp.Response pre = alice.request("POST",
@@ -627,13 +631,13 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
         var members = "/api/workspaces/projects/" + pid + "/members";
         ExportCanvas.ok(alice.request("POST", members, Map.of("username", bobName, "role", "editor")));
         var asset = uploadProjectAsset(alice, pid, "待交付-" + m + ".mp4", oldBlueVideo, "video/mp4");
-        var ownerCanvas = ExportCanvas.create(alice, pid, ref(asset));
-        var memberCanvas = ExportCanvas.create(bob, pid, ref(asset));
-        var memberPayload = memberCanvas.request().put("idempotencyKey", "private-retry-" + m);
+        var ownerCanvas = ExportCanvas.create(alice, pid, ref(asset), ref(asset));
+        var memberCanvas = ExportCanvas.create(bob, pid, ref(asset), ref(asset));
+        var memberPayload = memberCanvas.request();
         var blocker = startBlocker(m);
         try {
-            var first = ExportCanvas.ok(alice.request("POST", "/api/compositions", ownerCanvas.request()));
-            var second = ExportCanvas.ok(bob.request("POST", "/api/compositions", memberPayload));
+            var first = ExportCanvas.ok(ExportCanvas.submit(alice, ownerCanvas.request(), "owner-retry-" + m));
+            var second = ExportCanvas.ok(ExportCanvas.submit(bob, memberPayload, "private-retry-" + m));
             assertThat(second.path("status").asText()).isEqualTo("queued");
             String secondUrl = "/api/compositions/" + second.get("id").asText();
             var memberKey = ExportCanvas.ok(bob.request("GET", secondUrl, null)).path("idempotencyKey").asText();
@@ -650,7 +654,9 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
             ExportCanvas.ok(alice.request("DELETE", members + "/" + bobId, null));
             assertThat(bob.request("GET", secondUrl, null).status()).isIn(403, 404);
             assertThat(bob.request("POST", secondUrl + "/cancel", null).status()).isIn(403, 404);
-            assertThat(bob.request("POST", "/api/compositions", memberPayload).status()).isIn(403, 404);
+            var denied = ExportCanvas.submit(bob, memberPayload, "private-retry-" + m);
+            assertThat(denied.status()).isEqualTo(403);
+            assertThat(denied.body()).isEqualTo(ExportCanvas.example("revoked").at("/response/body"));
 
             releaseBlocker(blocker, m);
             for (var job : List.of(first, second)) {
@@ -660,7 +666,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
                         .isEqualTo(job == first ? "WRITE_FAILED" : "FORBIDDEN_ROLE");
                 assertThat(done.path("outputAssetId").asText("")).isEmpty();
                 assertThat(queryLong("SELECT count(*) FROM asset_item WHERE generation_task_id=?", id)).isZero();
-                assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", id)).isOne();
+                assertThat(queryLong("SELECT count(*) FROM composition_input WHERE job_id=? AND released_at IS NOT NULL", id)).isEqualTo(2);
             }
             assertThat(ExportCanvas.open(alice, pid, ownerCanvas.path()).document().get("nodes")).isEmpty();
             assertThat(ExportCanvas.open(alice, pid, memberCanvas.path()).revision()).isEqualTo(memberCanvas.revision());
@@ -673,20 +679,27 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
 
     // ------------------------------------------------------------- queue helpers
 
+    private void assertJobState(JsonNode job, String example) throws IOException {
+        var expected = ExportCanvas.example(example).at("/response/body/data");
+        for (var field : List.of("status", "replayed", "errorCode", "errorMessage", "outputAssetId", "result")) {
+            assertThat(job.required(field)).as(example + "." + field).isEqualTo(expected.required(field));
+        }
+    }
+
     private String startBlocker(String marker) throws Exception {
-        var canvas = ExportCanvas.create(alice, projectId, ref(heavyAssetId));
-        canvas.draft().withObjectProperty("exportSettings").put("resolution", "1080P").put("fps", 25);
-        // 复用同一份输入撑满排队窗口。短片在较快的编码器上会提前完成，提交额外的成片对象。
-        var clips = canvas.draft().withArray("videoClips");
-        for (int i = 1; i < 10; i++) clips.add(((ObjectNode) clips.get(0)).deepCopy().put("id", "wait-" + i));
-        var body = canvas.save().request().put("idempotencyKey", "prot-blocker-" + marker);
-        TestHttp.Response submitted = alice.request("POST", "/api/compositions", body);
+        var sources = java.util.Collections.nCopies(6, ref(heavyAssetId)).toArray(JsonNode[]::new);
+        var canvas = ExportCanvas.create(alice, projectId, sources);
+        var body = canvas.request();
+        String key = "prot-blocker-" + marker;
+        TestHttp.Response submitted = ExportCanvas.submit(alice, body, key);
         assertThat(submitted.status()).as("提交阻塞作业 " + submitted.raw()).isEqualTo(200);
         String jobId = submitted.dataText("id");
         awaitTrue("阻塞作业应进入 running 占用唯一合成槽位", 30_000, () -> {
             try {
                 TestHttp.Response poll = alice.request("GET", "/api/compositions/" + jobId, null);
-                return poll.status() == 200 && "running".equals(poll.dataText("status"));
+                if (poll.status() != 200 || !"running".equals(poll.dataText("status"))) return false;
+                assertJobState(poll.data(), "poll");
+                return true;
             } catch (IOException exception) {
                 throw new IllegalStateException(exception);
             }
@@ -697,6 +710,7 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
     private void releaseBlocker(String blockerId, String marker) throws Exception {
         TestHttp.Response cancel = alice.request("POST", "/api/compositions/" + blockerId + "/cancel", null);
         assertThat(cancel.status()).as("取消阻塞作业 " + cancel.raw()).isEqualTo(200);
+        assertJobState(cancel.data(), "cancel");
         awaitTrue("阻塞作业应退出运行态", 30_000, () -> {
             try {
                 TestHttp.Response poll = alice.request("GET", "/api/compositions/" + blockerId, null);
@@ -795,23 +809,19 @@ class CompositionInputProtectionIntegrationTest extends AbstractServerIntegratio
     }
 
     private ExportCanvas placed(String assetId) throws Exception {
-        var canvas = ExportCanvas.create(alice, projectId, ref(assetId));
-        ((ObjectNode) canvas.draft().at("/videoClips/0")).put("trimEndSec", 1);
-        canvas.draft().withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
-        return canvas.save();
+        return ExportCanvas.create(alice, projectId, ref(assetId), ref(blueId));
     }
 
     private String mediaId(ExportCanvas canvas) {
-        return canvas.draft().at("/videoClips/0/adoptedOutputUrl").asText().substring(CanvasMedia.PREFIX.length());
+        return canvas.document().at("/nodes/0/data/outputs/video/value/resultId").textValue();
     }
 
     // 移除原片并让该测试画布的撤销窗口到期。只剩排队作业持有这个版本。
     private void releaseCanvasSource(ExportCanvas canvas, String oldKey) throws Exception {
-        canvas.document().withArray("edges").removeAll();
-        canvas.document().withArray("nodes").remove(1);
-        assertThat(canvas.save().draft().path("videoClips")).isEmpty();
+        canvas.document().withArray("nodes").removeAll();
+        assertThat(canvas.save().document().path("nodes")).isEmpty();
         var jdbc = bean(JdbcTemplate.class);
-        jdbc.update("UPDATE canvas_timeline_pin SET undo_until=now() WHERE file_id=? AND undo_until IS NOT NULL",
+        jdbc.update("UPDATE canvas_result_binding SET undo_until=now() WHERE file_id=? AND undo_until IS NOT NULL",
                 canvas.fileId());
         jdbc.update("UPDATE canvas_media SET undo_until=now() WHERE file_id=? AND undo_until IS NOT NULL", canvas.fileId());
         bean(CanvasMedia.class).expire();

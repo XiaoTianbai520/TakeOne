@@ -2,17 +2,24 @@ package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.composition.CompositionModels.CanvasVersion;
 import com.toonflow.server.service.composition.CompositionModels.JobView;
 import com.toonflow.server.service.composition.CompositionService;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.tool.AgentTool;
 import io.agentscope.core.tool.Tool;
+import io.agentscope.core.tool.ToolCallParam;
 import io.agentscope.core.tool.ToolParam;
+import io.agentscope.core.tool.Toolkit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * #38 成片合成工具包：助手发起合成、查询作业、取消作业。
@@ -33,30 +40,56 @@ public class CompositionToolkit {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 
-    @Tool(
-            name = "composeVideo",
-            description = "仅在创作者明确要求导出时，将指定的剪辑草稿合成为独立画布视频和一条合成历史。"
-                    + "先用 getVideoEditorDraft 读取当前画布及版本，使用已保存的输入、时间轴和输出设置。"
-                    + "同一次请求重试要保留原版本和 idempotencyKey。通过 getComposition 查询结果。"
-    )
-    public String composeVideo(
-            @ToolParam(name = "editorId", description = "本轮画布的剪辑器 ID", required = true) String editorId,
-            @ToolParam(name = "expectedFileId", description = "读取草稿时的画布文件 ID", required = true) String fileId,
-            @ToolParam(name = "expectedRevision", description = "读取草稿时的画布版本", required = true) String revision,
-            @ToolParam(name = "name", description = "成片名称", required = false) String name,
-            @ToolParam(name = "idempotencyKey", description = "重试同一次导出时复用原键", required = false) String key
-    ) {
+    // 使用原始工具输入，防止注解绑定自动转换毫秒、布尔值或忽略已退役的字段。
+    public void register(Toolkit toolkit) {
+        toolkit.registerTool(this);
+        toolkit.registerAgentTool(new AgentTool() {
+            @Override public String getName() { return "composeVideo"; }
+
+            @Override public String getDescription() {
+                return "仅在明确获准时拼接当前画布已有的至少两个视频。用 getCompositionInputs 取得身份和版本。"
+                        + "按 clips 顺序裁剪整数毫秒 [startMs,endMs)，保留原声或全局静音。同次重试复用原键。";
+            }
+
+            @Override public Map<String, Object> getParameters() {
+                var text = Map.of("type", "string");
+                var integer = Map.of("type", "integer");
+                var clip = Map.of("type", "object", "additionalProperties", false,
+                        "required", List.of("nodeId", "resultId", "version", "startMs", "endMs"),
+                        "properties", Map.of("nodeId", text, "resultId", text, "version", integer,
+                                "startMs", integer, "endMs", integer));
+                return Map.of("type", "object", "additionalProperties", false,
+                        "required", List.of("canvasFileId", "canvasRevision", "clips", "keepOriginalAudio", "aspectRatio"),
+                        "properties", Map.of("canvasFileId", text, "canvasRevision", text,
+                                "clips", Map.of("type", "array", "minItems", 2, "items", clip),
+                                "keepOriginalAudio", Map.of("type", "boolean"), "idempotencyKey", text,
+                                "aspectRatio", Map.of("type", "string", "enum", List.of("first", "16:9", "9:16", "1:1"))));
+            }
+
+            @Override public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
+                // 与 AgentScope 对 String 工具返回值的 JSON 文本块编码一致，供对话重开时定位交付。
+                return Mono.fromCallable(() -> ToolResultBlock.text(toJson(compose(param))))
+                        .subscribeOn(Schedulers.boundedElastic());
+            }
+        });
+    }
+
+    private String compose(ToolCallParam param) {
         try {
             requireExport();
             if (context.projectId() == null || context.initialCanvasId() == null || context.canvasSession() == null) {
                 throw BusinessExceptionHolder.bad("请在当前画布中提交合成", "CANVAS_REQUIRED");
             }
-            var body = objectMapper.createObjectNode().put("projectId", context.projectId())
-                    .put("canvasPath", context.initialCanvasId()).put("canvasFileId", fileId)
-                    .put("canvasRevision", revision).put("editorNodeId", editorId)
-                    .put("name", name == null || name.isBlank() ? "成片" : name);
+            ObjectNode body = objectMapper.valueToTree(param.getInput() == null ? Map.of() : param.getInput());
+            if (body.has("projectId") || body.has("canvasPath")) {
+                throw BusinessExceptionHolder.bad("只能使用本轮绑定的画布", "UNSUPPORTED_FIELD");
+            }
+            body.put("projectId", context.projectId()).put("canvasPath", context.initialCanvasId());
+            var call = param.getToolUseBlock();
+            var supplied = body.remove("idempotencyKey");
+            String key = supplied == null ? callKey(call == null ? null : call.getId()) : supplied.textValue();
             JobView view = compositionService.submitForAssistant(context.searchTask(), body,
-                    resolveIdempotencyKey(key), this::prepareCanvas, this::requireExport);
+                    key, this::prepareCanvas, this::requireExport);
             return toJson(success(view));
         } catch (BusinessException exception) {
             return toJson(failure(exception));
@@ -123,19 +156,10 @@ public class CompositionToolkit {
         return job;
     }
 
-    private String resolveIdempotencyKey(String explicit) {
-        if (explicit != null && !explicit.isBlank()) {
-            return explicit.trim();
-        }
-        String callId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
-        if (callId != null && !callId.isBlank()) {
-            String sanitized = callId.trim().replaceAll("[^A-Za-z0-9_.:-]", "-");
-            String candidate = "tool-" + sanitized;
-            if (candidate.length() >= 8 && candidate.length() <= 128) {
-                return candidate;
-            }
-        }
-        return "tool-" + UUID.randomUUID();
+    private static String callKey(String id) {
+        if (id == null || id.isBlank()) throw BusinessExceptionHolder.bad("缺少工具调用身份", "INVALID_IDEMPOTENCY_KEY");
+        if (id.matches("[A-Za-z0-9_.:-]{3,123}")) return "tool-" + id;
+        return "tool-" + UUID.nameUUIDFromBytes(id.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private Map<String, Object> success(JobView view) {
@@ -152,8 +176,14 @@ public class CompositionToolkit {
         if (view.errorMessage() != null) {
             payload.put("errorMessage", view.errorMessage());
         }
-        if ("succeeded".equals(view.status()) && view.result() != null && view.result().has("delivery")) {
-            payload.put("delivery", view.result().get("delivery"));
+        if ("succeeded".equals(view.status()) && view.result() != null) {
+            var result = view.result();
+            payload.put("result", result);
+            payload.put("delivery", Map.of("type", "canvasVideo", "projectId", view.projectId(),
+                    "path", result.path("canvasPath"), "fileId", result.path("canvasFileId"),
+                    "revision", result.path("canvasRevision"), "nodeId", result.path("exportedNodeId"),
+                    "exportedNodeId", result.path("exportedNodeId"), "assetId", result.path("assetId"),
+                    "mimeType", "video/mp4", "durationMs", result.path("durationMs")));
         }
         if (view.outputAssetId() != null) {
             payload.put("outputAssetId", view.outputAssetId());
