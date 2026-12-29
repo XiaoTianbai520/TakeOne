@@ -800,6 +800,7 @@ async function copyConflictCheck(page,baseUrl,theme,scenario) {
   await copy.click();
   await expect(heading(page,"剧本 1")).toBeVisible();
   if (scenario==="copyWriteConflict") {
+    await expect(page.getByRole("alert")).toHaveCount(1);
     await expect(page.getByRole("alert").filter({hasText:"正文已复制"})).toContainText("不要重复复制");
     expect(attempts).toBe(2);
     expect(doc().nodes.at(-1).data.prompt).toBe("");

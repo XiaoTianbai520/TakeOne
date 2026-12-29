@@ -98,7 +98,10 @@ export function AssetActions({ node }: { node: CanvasNode }) {
       editor.reveal(id);
     } catch (error) {
       const prefix = copiedText ? "正文已复制，请核对副本设置，不要重复复制。" : "";
-      editor.store.getState().view?.reportError?.(prefix + errorText(error));
+      const state = editor.store.getState();
+      if (state.error) {
+        if (copiedText) editor.store.setState({error:prefix + state.error});
+      } else state.view?.reportError?.(prefix + errorText(error));
     } finally {
       setBusy(false);
     }
