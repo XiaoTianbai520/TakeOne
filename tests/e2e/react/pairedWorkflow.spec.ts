@@ -917,6 +917,7 @@ test("空稿写作先放弃再接受选段建议，重开正文只修改所选 U
     expect(selected).toMatchObject({ fileId:source.fileId, revision:"3", range:{start:4101,end:4104} });
     expect(provider.writing.at(-1)).toContain("🌙夜");
     expect(provider.writing.at(-1)).not.toContain(prefix);
+    await expect(proposal.getByText("月夜",{exact:true})).toBeInViewport({ratio:1});
     const edited = postResponse(page, markdown + "save");
     await button(proposal, "接受").click();
     const latest = await data(await edited);

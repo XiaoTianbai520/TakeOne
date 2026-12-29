@@ -709,10 +709,9 @@ async function longWritingCheck(page,baseUrl,theme) {
       return true;
     },
   });
-  await heading(page,"剧本").click();
   const clear = button(page,"清除写作选段");
   const select = async () => {
-    await button(page.getByRole("toolbar",{name:"作品操作"}),"编辑正文").click();
+    await button(page.getByRole("article").filter({has:heading(page,"剧本")}),"编辑正文").click();
     const editor = page.getByRole("textbox",{name:"编辑文本内容"});
     await expect(editor).toBeFocused();
     await editor.press("Control+End");
@@ -736,6 +735,8 @@ async function longWritingCheck(page,baseUrl,theme) {
   await button(page,"写作").click();
   const proposal = page.getByRole("dialog",{name:"修改建议"});
   await expect(proposal).toContainText("海月夜");
+  await expect(proposal.getByText("月夜",{exact:true})).toBeInViewport({ratio:1});
+  await shot(page,theme,"long-suggestion");
   await button(page,"接受").click();
   await expect(proposal).toHaveCount(0);
   expect(text).toBe(prefix+"月夜");

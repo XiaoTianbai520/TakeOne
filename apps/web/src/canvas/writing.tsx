@@ -57,6 +57,14 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const [conflict, block] = useState(false);
   const flight = useRef<AbortController>(undefined);
   const paragraph = useRef<HTMLParagraphElement>(null);
+  const replacement = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const first = replacement.current?.getClientRects()[0];
+    const panel = replacement.current?.parentElement;
+    if (!first || !panel) return;
+    // 只滚动建议正文。多行替换从首行开始读，保留前文作为对照。
+    panel.scrollTop += first.top - panel.getBoundingClientRect().top - panel.clientHeight / 4;
+  },[proposal,single]);
   const range = useRef<TextRange>(undefined);
   const selected = useCanvas(state => state.writingSelection?.nodeId === node.id ? state.writingSelection : undefined);
   const savedSource = body.data?.source;
@@ -68,8 +76,9 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     if (editor.store.getState().writingSelection?.nodeId === node.id) editor.store.setState({writingSelection:undefined});
   },[editor,node.id]);
   useEffect(() => {
-    if (!active) clearSelected();
-  },[active,clearSelected,selected]);
+    // 从未选中的卡片打开编辑器时，视图的选中状态会比选段回执晚一帧。
+    if (active) return clearSelected;
+  },[active,clearSelected]);
   const clearRange = useCallback(() => {
     range.current = undefined;
     const selection = window.getSelection();
@@ -192,7 +201,7 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       <Composer node={node} onSubmit={busy || proposal || (path && !body.isSuccess) || (selected && !matches)
         ? undefined : () => void run()}>
         {selected?.range && <div className="nc-row">
-          {matches ? <span className="truncate">选段写作 · {body.data.text.slice(selected.range.start,selected.range.end)}</span>
+          {matches && body.data ? <span className="truncate">选段写作 · {body.data.text.slice(selected.range.start,selected.range.end)}</span>
             : body.isFetching ? <span>正在核对选段…</span> : <span role="alert">正文已变化，请重新选择</span>}
           <Button variant="ghost" size="sm" aria-label="清除写作选段" onClick={clearSelected}>清除选段</Button>
         </div>}
@@ -201,8 +210,11 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       {!proposal && message && <p role="alert">{message} <Button variant="ghost" onClick={dismiss}>知道了</Button></p>}
     </PromptToolbar>}
     {proposal && single && <Overlay title="修改建议" close={dismiss}>
-      <p className="nc-proposal">{part ? proposal.before.slice(0,part.start) + proposal.text +
-        proposal.before.slice(part.end) : proposal.text}</p>
+      <p className="nc-proposal">{part ? <>
+        {proposal.before.slice(0,part.start)}
+        <mark ref={replacement} className="bg-accent/25 text-inherit underline decoration-accent">{proposal.text}</mark>
+        {proposal.before.slice(part.end)}
+      </> : proposal.text}</p>
       {message && <p role="alert">{message}</p>}
       {conflict && <details><summary>对照原文和最新正文</summary>
         <p className="nc-proposal">{proposal.before}</p>
