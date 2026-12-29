@@ -53,7 +53,7 @@ const overrides = new Map([
   [
     "/modelIcons/src/getModelIcon.ts",
     [
-      ["icons/*.svg", "icons/{gemini*,deepseek*,claude*}.svg"],
+      ["icons/*.svg", "icons/{gemini*,deepseek*,claude*,minimax*}.svg"],
       ["?url&no-inline", "?inline"],
     ],
   ],

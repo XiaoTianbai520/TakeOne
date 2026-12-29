@@ -15,11 +15,14 @@ try {
   const button = (name) => page.getByRole("button", { name, exact: true });
   async function checkDialog() {
     const modal = page.getByRole("dialog").last();
-    await page.waitForFunction((element) => {
-      const box = element.getBoundingClientRect();
-      const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.contains(center);
-    }, await modal.elementHandle());
+    await page.waitForFunction(
+      (element) => {
+        const box = element.getBoundingClientRect();
+        const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.contains(center);
+      },
+      await modal.elementHandle(),
+    );
   }
   await page.goto(url.href);
   await button("原型导航").click();
@@ -52,6 +55,155 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   const dialog = (name) => page.getByRole("dialog", { name });
   const heading = (name) => page.getByRole("heading", { name, exact: true });
+  await page.goto(url.href + "?scene=hello");
+  const advanced = page.getByText("高级设置", { exact: true });
+  const address = page.getByLabel("API 地址");
+  const protocol = page.getByRole("combobox", { name: "API 协议" });
+  const endpoint = "https://studio.example.invalid/v1";
+  await advanced.click();
+  assert.equal(await page.getByText("连接设置", { exact: true }).count(), 0);
+  for (const field of [
+    address,
+    protocol,
+    page.getByLabel("模型 ID", { exact: true }),
+    page.getByLabel("上下文窗口"),
+    page.getByLabel("最大输出 token"),
+  ]) {
+    assert.ok(
+      await field.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return [box.top + 1, box.bottom - 1].every((y) => document.elementFromPoint(box.x + box.width / 2, y) === el);
+      }),
+      "打开高级设置后应直接看到并能操作 " + field,
+    );
+  }
+  await address.fill(endpoint);
+  await protocol.selectOption("openai-responses");
+  await page.getByLabel("上下文窗口").fill("8192");
+  const modelFields = ["模型 ID", "显示名称", "上下文窗口", "最大输出 token"].map((name) => page.getByLabel(name, { exact: true }));
+  const modelInputs = modelFields.reduce((fields, next) => fields.or(next));
+  const modelBoxes = () =>
+    modelInputs.evaluateAll((inputs) =>
+      inputs.map((input) => {
+        const { x, width, height } = input.getBoundingClientRect();
+        return [Math.round(x), Math.round(width), Math.round(height)];
+      }),
+    );
+  const singleModel = await modelBoxes();
+  assert.equal(singleModel.length, 4);
+  assert.deepEqual(singleModel.slice(0, 2), singleModel.slice(2), "模型参数两行应对齐");
+  await button("添加模型").click();
+  assert.deepEqual(await modelBoxes(), [...singleModel, ...singleModel], "添加模型后应保持输入框位置和尺寸");
+  async function checkVisibleModel(index) {
+    for (const field of modelFields) {
+      const input = field.nth(index);
+      assert.ok(
+        await input.evaluate((el) => {
+          const { x, top, width, bottom } = el.getBoundingClientRect();
+          return [top + 1, bottom - 1].every((y) => document.elementFromPoint(x + width / 2, y) === el);
+        }),
+        "整组模型字段应直接可见 " + input,
+      );
+    }
+    assert.ok(await modelFields[0].nth(index).evaluate((el) => el === document.activeElement), "应聚焦待编辑的模型 ID");
+  }
+  async function checkNewModel() {
+    await checkVisibleModel(-1);
+    await page.keyboard.press("Tab");
+    const display = page.getByLabel("显示名称", { exact: true }).last();
+    const remove = page.getByRole("button", { name: /^移除模型 / }).last();
+    for (const control of [display, remove]) {
+      const outline = await control.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return el === document.activeElement ? parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) : 0;
+      });
+      assert.ok(outline > 0);
+      const action = await remove.boundingBox();
+      const name = await display.boundingBox();
+      assert.ok(name.y - action.y - action.height > outline, "移除按钮和显示名称的焦点框应与相邻控件留有间距");
+      await page.keyboard.press("Tab");
+    }
+  }
+  await checkNewModel();
+  await page.getByLabel("模型 ID", { exact: true }).last().fill("studio-chat");
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await button("添加模型").click();
+  await checkNewModel();
+  await page.getByLabel("模型 ID", { exact: true }).last().fill("studio-chat");
+  await button("添加模型").click();
+  await modelFields[0].last().fill("studio-last");
+  await button("返回基础设置").click();
+  await button("保存并进入首页").click();
+  await page.getByText("模型 ID 不能重复。").waitFor();
+  await checkVisibleModel(2);
+  await button("移除模型 3").click();
+  await checkVisibleModel(2);
+  assert.equal(await modelFields[0].last().inputValue(), "studio-last");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  assert.deepEqual(await modelBoxes(), [...singleModel, ...singleModel, ...singleModel]);
+  await button("移除模型 3").click();
+  assert.equal(await page.getByLabel("模型 ID", { exact: true }).last().inputValue(), "studio-chat");
+  await button("移除模型 2").click();
+  assert.deepEqual(await modelBoxes(), singleModel);
+  await button("返回基础设置").click();
+  await advanced.click();
+  assert.equal(await address.inputValue(), endpoint);
+  assert.equal(await protocol.inputValue(), "openai-responses");
+  assert.equal(await page.getByLabel("上下文窗口").inputValue(), "8192");
+  await button("返回基础设置").click();
+  await button("下一镜").click();
+  await page.getByText(/镜头 2 · 海岬灯塔/).waitFor();
+  await button("自定义接入").click();
+  await page.getByLabel("供应商名称").fill("分镜工作室");
+  await page.getByLabel("模型 ID", { exact: true }).fill("studio-assistant");
+  await advanced.click();
+  assert.equal(await page.getByLabel("模型 ID", { exact: true }).inputValue(), "studio-assistant");
+  await address.fill("https://custom.example.invalid");
+  await button("返回基础设置").click();
+  assert.equal(await address.inputValue(), "https://custom.example.invalid");
+  await button("DeepSeek").click();
+  await button("自定义接入").click();
+  assert.equal(await page.getByLabel("供应商名称").inputValue(), "分镜工作室");
+  await button("DeepSeek").click();
+  await button("测试连接").click();
+  await page.getByText("离线演示，未连接供应商。").waitFor();
+  assert.equal(await page.getByLabel("供应商 ID").isVisible(), false);
+  await button("保存并进入首页").click();
+  await page.getByLabel("创作描述").waitFor();
+  await button("设置").click();
+  await button("文本模型").click();
+  await button("编辑 DeepSeek").click();
+  await page.getByText("连接设置", { exact: true }).click();
+  assert.equal(await address.inputValue(), endpoint);
+  assert.equal(await protocol.inputValue(), "openai-responses");
+  await button("添加模型").click();
+  await page.getByLabel("模型 ID", { exact: true }).last().fill("deepseek-chat");
+  await button("保存修改").click();
+  await page.getByText("模型 ID 不能重复。").waitFor();
+  await page.getByText("取消", { exact: true }).click();
+  await button("媒体模型").click();
+  await button("添加供应商").click();
+  await button("APIMart").click();
+  await page.getByRole("combobox", { name: "请求地区" }).selectOption("2");
+  assert.equal(await page.getByRole("dialog").locator("textarea:visible").count(), 0);
+  await button("保存配置").click();
+  await button("配置 APIMart").waitFor();
+  await button("配置 APIMart").click();
+  assert.equal(await page.getByRole("combobox", { name: "请求地区" }).inputValue(), "2");
+  await page.getByText("更多操作", { exact: true }).click();
+  await button("删除供应商").click();
+  await button("返回").click();
+  await page.getByText("取消", { exact: true }).click();
+  await button("配置 APIMart").waitFor();
+  await button("添加供应商").click();
+  await page.getByText("导入自定义模板").click();
+  const template = page.getByLabel("供应商模板");
+  const sample = { id: "demo", label: "示例", type: "video" };
+  const source = JSON.stringify({ id: "offline", label: "离线模板", models: [sample, sample] });
+  await template.fill(source);
+  await button("校验模板").click();
+  await page.getByText("模型 ID 不能重复。").waitFor();
+  assert.equal(await template.inputValue(), source);
   const targets = {
     创作首页: page.getByLabel("创作描述"),
     全部项目: page.getByLabel("搜索项目"),

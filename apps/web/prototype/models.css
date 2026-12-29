@@ -1,0 +1,543 @@
+.mc {
+  --mc-dim: color-mix(in srgb, var(--foreground) 72%, var(--surface));
+  --mc-inset: color-mix(in srgb, var(--foreground) 6%, var(--surface));
+  --mc-line: color-mix(in srgb, var(--foreground) 13%, var(--surface));
+  font-size: 14px;
+  color: var(--foreground);
+  line-height: 1.55;
+}
+.mc p,
+.mc small {
+  margin: 0;
+  color: var(--mc-dim);
+  font-size: 13px;
+}
+.mc button {
+  font-size: 13px;
+  box-shadow: none;
+}
+.mc .mc-primary {
+  background: var(--foreground);
+  color: var(--background);
+  min-height: 36px;
+  padding-inline: 17px;
+}
+.mc .mc-primary:hover {
+  opacity: 0.86;
+}
+.mc .mc-danger {
+  color: var(--danger);
+}
+.mc :is(button, input, textarea, summary, select):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mc-welcome {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  padding: 54px 32px 30px;
+  background: var(--background);
+}
+.mc-sheet {
+  width: min(960px, 100%);
+  height: clamp(610px, 68dvh, 650px);
+  max-height: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 43% minmax(0, 1fr);
+  background: var(--surface);
+  border-radius: 20px;
+  overflow: hidden;
+}
+.mc-sheet aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background-size: cover;
+  background-position: center;
+  color: white;
+  isolation: isolate;
+  position: relative;
+  padding: 30px;
+}
+.mc-sheet aside::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(#0006, transparent 28%, transparent 53%, #000c);
+}
+.mc-logo,
+.mc-sheet header,
+.mc-caption div,
+.mc-actions,
+.mc-heading,
+.mc-choices,
+.mc-row,
+.mc-enabled,
+.mc-intro,
+.mc-detail summary,
+.mc-media-model {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.mc-logo {
+  font-size: 18px;
+  font-weight: 600;
+}
+.mc-logo img {
+  width: 34px;
+  height: 34px;
+  padding: 4px;
+  border-radius: 9px;
+  background: #1b2330;
+}
+.mc-caption small {
+  color: white;
+}
+.mc-caption p {
+  font-size: 18px;
+  font-weight: 500;
+  margin: 6px 0 18px;
+  color: white;
+}
+.mc-caption div {
+  gap: 7px;
+}
+.mc-caption button {
+  color: white;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  background: #ffffff24;
+  border-radius: 50%;
+}
+.mc-caption button:hover {
+  background: #ffffff4d;
+}
+.mc-sheet section {
+  padding: 36px 40px 30px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.mc-sheet header {
+  justify-content: space-between;
+}
+.mc-sheet h1 {
+  font-size: 25px;
+  font-weight: 600;
+  margin: 0;
+}
+.mc-sheet header button {
+  color: var(--mc-dim);
+}
+.mc-sheet section > p {
+  margin: 6px 0 24px;
+  font-size: 14px;
+}
+.mc-sheet section:has(.mc-advanced) > p {
+  display: none;
+}
+.mc-sheet section:has(.mc-advanced) header {
+  margin-bottom: 6px;
+}
+.mc-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+}
+.mc-fields {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+}
+.mc-fields > * {
+  flex-shrink: 0;
+}
+.mc-fields {
+  overflow-y: auto;
+  padding: 5px 6px 8px;
+  margin: -5px -6px 0;
+  flex: 1;
+  min-height: 0;
+}
+.mc-editor:has(.mc-form) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.mc-editor .mc-form {
+  flex: 1;
+}
+.mc-fields > .mc-detail[open] {
+  padding-bottom: 4px;
+}
+.mc .mc-hint {
+  font-size: 12px;
+}
+.mc-field {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  min-width: 0;
+}
+.mc-fields:has(.mc-models),
+.mc-welcome .mc-advanced {
+  scrollbar-gutter: stable;
+}
+.mc-fields,
+.mc-welcome .mc-advanced {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mc-dim) transparent;
+}
+.mc-form:has(.mc-custom) .mc-fields {
+  gap: 12px;
+}
+.mc-welcome .mc-custom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.mc-custom .mc-pair {
+  grid-column: 1/-1;
+}
+.mc-welcome :is(.mc-custom, .mc-advanced) .mc-field {
+  gap: 4px;
+}
+.mc-welcome :is(.mc-custom, .mc-advanced) :is(input, select) {
+  height: 36px;
+}
+.mc-welcome .mc-custom .mc-secret svg {
+  top: 10px;
+}
+.mc-field :is(input, select),
+.mc-media-model input,
+.mc-import textarea {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--mc-line);
+  box-shadow: none;
+  background: var(--mc-inset);
+  color: var(--foreground);
+  font: inherit;
+}
+.mc-field select {
+  cursor: pointer;
+}
+.mc-field option {
+  background: var(--surface);
+  color: var(--foreground);
+}
+.mc-secret {
+  position: relative;
+}
+.mc-secret svg {
+  position: absolute;
+  top: 12px;
+  left: 13px;
+  color: var(--mc-dim);
+}
+.mc-secret input:disabled {
+  padding-left: 39px;
+  opacity: 1;
+  cursor: not-allowed;
+}
+.mc-field input::placeholder {
+  color: var(--mc-dim);
+}
+.mc-choices button {
+  flex: 1;
+  background: var(--mc-inset);
+  height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.mc-choices button[aria-pressed="true"] {
+  outline: 1.5px solid var(--foreground);
+  outline-offset: -1.5px;
+}
+.mc-detail summary {
+  cursor: pointer;
+  color: var(--mc-dim);
+  list-style: none;
+  font-size: 13px;
+  gap: 6px;
+}
+.mc-detail summary:hover {
+  color: var(--foreground);
+}
+.mc-detail[open] > summary {
+  margin-bottom: 12px;
+  color: var(--foreground);
+}
+.mc-detail[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.mc-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.mc-actions {
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid var(--mc-line);
+}
+.mc-actions button {
+  min-height: 36px;
+}
+.mc-actions button:first-child:not(:only-child) {
+  margin-right: auto;
+}
+.mc-actions span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.mc-editor .mc-actions {
+  padding-block: 14px 0;
+}
+.mc-model {
+  margin-bottom: 8px;
+}
+.mc .mc-fold,
+.mc-media-model summary {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 40px;
+  height: auto;
+  padding: 9px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--mc-inset);
+  border-radius: 9px;
+}
+.mc .mc-fold[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.mc-model-identity {
+  margin: 8px 0;
+}
+.mc .mc-model-identity .mc-field {
+  grid-template-rows: minmax(24px, auto) auto;
+  align-items: center;
+  row-gap: 8px;
+}
+.mc-model-name {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.mc-model-name input {
+  grid-area: 2 / 1 / 3 / -1;
+}
+.mc .mc-remove-model {
+  grid-area: 1 / 2;
+  min-height: 24px;
+  height: 24px;
+  gap: 4px;
+  padding-inline: 5px;
+  color: var(--mc-dim);
+  font-size: 12px;
+}
+.mc .mc-remove-model:hover {
+  color: var(--danger);
+}
+.mc-model summary {
+  font-size: 12px;
+}
+.mc-enabled,
+.mc-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.mc-model-head {
+  margin-bottom: 6px;
+}
+.mc .mc-advanced-toggle {
+  padding-inline: 3px;
+  margin-left: -4px;
+  color: var(--mc-dim);
+  gap: 4px;
+}
+.mc-fields:has(.mc-advanced) {
+  gap: 12px;
+}
+.mc-welcome .mc-fields:has(.mc-advanced) {
+  overflow: visible;
+  scrollbar-gutter: auto;
+  padding-bottom: 0;
+}
+.mc-welcome .mc-advanced {
+  --model-heading: 44px;
+  container-type: size;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px;
+  margin: -5px -6px 0;
+  scroll-padding-block: calc(var(--model-heading) + 6px) 6px;
+}
+.mc-welcome .mc-advanced > .mc-pair {
+  padding-top: 5px;
+}
+.mc .mc-advanced-toggle:hover {
+  color: var(--foreground);
+}
+.mc-advanced .mc-model-head {
+  border-top: 1px solid var(--mc-line);
+  margin: 14px 0 6px;
+  padding-top: 7px;
+}
+.mc-advanced .mc-model-head button {
+  padding-inline: 5px;
+}
+.mc-advanced .mc-model-identity {
+  margin: 0 0 12px;
+}
+.mc-advanced .mc-model + .mc-model {
+  border-top: 1px solid var(--mc-line);
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.mc-welcome .mc-advanced .mc-model-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--model-heading);
+  margin: 12px 0 0;
+  padding: 0;
+  background: var(--surface);
+}
+.mc-welcome .mc-advanced .mc-model {
+  margin: 0;
+  padding-block: 8px;
+}
+/* 多模型时在标题下保留两组完整的编辑区域。 */
+.mc-welcome .mc-models:has(.mc-model + .mc-model) .mc-model {
+  min-height: calc((100cqh - var(--model-heading)) / 2);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.mc-media-model small {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.mc-fields > button {
+  align-self: flex-start;
+}
+.mc-heading {
+  min-height: 40px;
+  margin-bottom: 20px;
+}
+.mc-heading h3 {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mc-heading span {
+  color: var(--mc-dim);
+  font-size: 13px;
+}
+.mc-heading button:last-child {
+  margin-left: auto;
+}
+.mc-intro {
+  justify-content: space-between;
+  margin: 0 0 18px;
+}
+.mc-row {
+  border-top: 1px solid var(--mc-line);
+  padding: 10px 0;
+  gap: 20px;
+}
+.mc .mc-toggle {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  font-size: 13px;
+  color: var(--mc-dim);
+  gap: 9px;
+}
+.mc-open > :first-child,
+.mc-pick > :first-child {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.mc .mc-open,
+.mc .mc-pick {
+  display: flex;
+  height: auto;
+  border-radius: 10px;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 14px 12px;
+  gap: 15px;
+  min-width: 0;
+  flex: 1;
+}
+.mc-open > span,
+.mc-pick > span {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.mc-open strong {
+  font-weight: 600;
+}
+.mc-open small,
+.mc-pick small {
+  display: block;
+  font-weight: 400;
+  margin-top: 5px;
+}
+.mc-open svg:last-child,
+.mc-pick svg:last-child {
+  color: var(--mc-dim);
+}
+.mc .mc-pick {
+  width: 100%;
+  padding-block: 12px;
+}
+.mc .mc-note {
+  margin-top: 8px;
+  padding: 16px 0;
+  border-top: 1px solid var(--mc-line);
+}
+.mc .mc-empty {
+  padding-block: 52px;
+  text-align: center;
+}
+.mc-import {
+  border-top: 1px solid var(--mc-line);
+  margin-top: 12px;
+  padding: 18px 12px;
+}
+.mc-import summary {
+  gap: 10px;
+}
+.mc-import textarea {
+  padding: 10px;
+  height: 120px;
+  margin: 12px 0;
+}
+.mc-media-model {
+  display: block;
+  margin: 8px 0;
+  font-size: 13px;
+}

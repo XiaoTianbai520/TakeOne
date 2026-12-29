@@ -2,7 +2,7 @@
 import "@/style.css";
 import { PrototypeNav, scene, start } from "./navigation";
 import { canvasCounts, focusKind, textRequest, previewPrompt } from "./canvas";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Button } from "@heroui/react";
@@ -14,8 +14,22 @@ import type { Settings } from "@/settings/store";
 import { offlineLibrary } from "./library";
 import Workspace from "@/canvas/workspace";
 import { Login } from "@/login";
-import { Hello } from "@/hello";
+import { personalSections } from "@/settings/personal";
+import { mediaSections } from "@/settings/media";
+import { ModelWelcome } from "./modelWelcome";
+import { MediaSettings, TextSettings } from "./modelSettings";
+import { Catalog, type Provider } from "./modelCatalog";
 import { Home } from "@/home";
+
+// 仅在离线入口替换这两个面板，继续使用原有设置宿主、导航和焦点管理。
+for (const [id, component] of [
+  ["textModels", TextSettings],
+  ["media", MediaSettings],
+] as const) {
+  const section = [...personalSections, ...mediaSections].find((s) => s.id === id);
+  if (!section) throw Error("缺少原型设置入口 " + id);
+  Object.assign(section, { component });
+}
 const params = new URLSearchParams(location.search);
 const user: AuthUser = {
   id: 1,
@@ -28,22 +42,29 @@ const user: AuthUser = {
   lastLoginAt: null,
 };
 const initialTheme = params.get("theme") === "light" ? "light" : "dark";
+const sampleText =
+  scene === "hello"
+    ? []
+    : [
+        { id: "gemini-main", label: "Google Gemini", models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
+        { id: "deepseek-cn", label: "DeepSeek", models: ["deepseek-chat", "deepseek-reasoner"] },
+      ].map((p) => ({
+        ...p,
+        enabled: true,
+        protocol: "openai-completions",
+        apiUrl: "https://example.invalid/v1",
+        apiKey: "",
+        models: p.models.map((id) => ({
+          id,
+          label: id
+            .split("-")
+            .map((word) => (word === "deepseek" ? "DeepSeek" : word[0].toUpperCase() + word.slice(1)))
+            .join(" "),
+        })),
+      }));
 let settings: Settings = {
   ui: { theme: initialTheme },
-  providers:
-    scene === "hello"
-      ? []
-      : [
-          { id: "gemini-main", label: "Google Gemini", models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
-          { id: "deepseek-cn", label: "DeepSeek", models: ["deepseek-chat", "deepseek-reasoner"] },
-        ].map((p) => ({
-          ...p,
-          enabled: true,
-          protocol: "openai-completions",
-          apiUrl: "https://example.invalid/v1",
-          apiKey: "",
-          models: p.models.map((id) => ({ id, label: id })),
-        })),
+  providers: sampleText,
   mediaProviders: { video: { enabled: true, config: {} }, image: { enabled: false, config: {} } },
 };
 const media = [
@@ -287,6 +308,29 @@ function Demo() {
   const session = useSession();
   const route = useLocation();
   const prompt = useRef("");
+  const [welcome, setWelcome] = useState(scene === "hello");
+  const [text, setText] = useState<Provider[]>(sampleText);
+  const [visual, setVisual] = useState<Provider[]>(() => (scene === "empty" ? [] : media.map((p) => ({ ...p, originals: p.models }))));
+  function save(kind: "media" | "text", items: Provider[]) {
+    if (kind === "media") {
+      setVisual(items);
+      return;
+    }
+    setText(items);
+    settings = {
+      ...settings,
+      providers: items.map((p) => ({
+        id: p.id,
+        label: p.label,
+        enabled: p.enabled,
+        models: p.models,
+        apiKey: "",
+        protocol: p.protocol,
+        apiUrl: p.apiUrl,
+      })),
+    };
+    queryClient.setQueryData(["settings", user.id], settings);
+  }
   const project = projects.find((p) => p.id === Number(new URLSearchParams(route.search).get("projectId"))) ?? projects[0];
   if (!session.data)
     return (
@@ -296,17 +340,28 @@ function Demo() {
       </main>
     );
   return (
-    <AccountSettings>
-      {scene === "login" || scene === "register" ? (
-        <Login />
-      ) : scene === "hello" ? (
-        <Hello />
-      ) : route.pathname === "/workspace" ? (
-        <Workspace key={project.id} project={project} />
-      ) : (
-        <Home prompt={prompt} />
-      )}
-    </AccountSettings>
+    <Catalog.Provider value={{ text, media: visual, save }}>
+      <AccountSettings>
+        {scene === "login" || scene === "register" ? (
+          <Login />
+        ) : welcome ? (
+          <ModelWelcome
+            enter={(item) => {
+              save("text", [item]);
+              setWelcome(false);
+            }}
+            logout={() => {
+              loggedIn = false;
+              queryClient.setQueryData(["session"], null);
+            }}
+          />
+        ) : route.pathname === "/workspace" ? (
+          <Workspace key={project.id} project={project} />
+        ) : (
+          <Home prompt={prompt} />
+        )}
+      </AccountSettings>
+    </Catalog.Provider>
   );
 }
 if (!location.hash) history.replaceState(null, "", "#" + start);
