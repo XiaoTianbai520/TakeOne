@@ -62,6 +62,11 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
     }
 
     void validate(CanvasInput input, JsonNode request) {
+        if (!input.data().at("/parameters/other").equals(request.path("other"))) throw CanvasInput.invalid();
+        validateDraft(request);
+    }
+
+    void validateDraft(JsonNode request) {
         validateTypes(request);
         MediaInputs.requireControls(request, key -> bound(definition, key));
         MediaInputs.rejectClaims(request);
@@ -70,7 +75,6 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         }
         if ("audio".equals(request.path("mediaType").textValue())) validateAudio(request);
         var custom = request.path("other");
-        if (!input.data().at("/parameters/other").equals(custom)) throw CanvasInput.invalid();
         if (!request.has("other")) return;
         if (!custom.isObject()) throw CanvasInput.invalid();
         Set<String> names = new HashSet<>();

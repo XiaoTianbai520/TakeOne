@@ -2,7 +2,6 @@ package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
-import com.toonflow.server.media.entity.MediaGenerationTask;
 import java.util.ArrayList;
 import java.util.Set;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -146,14 +145,7 @@ public class MediaGenerationToolkit {
             inputs.add(payload);
         }
         var plan = inputs.stream().map(payload -> prepare(payload, catalog)).toList();
-        var tasks = generate(plan);
-        var results = new ArrayList<Map<String, Object>>();
-        for (int i = 0; i < tasks.size(); i++) {
-            var result = tasks.get(i);
-            results.add(Map.of("nodeId", plan.get(i).nodeId(), "status", result.getStatus(),
-                    "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
-        }
-        return serialize(results);
+        return serialize(generate(plan));
     }
 
     private String callGenerate(Map<String, Object> payload) {
@@ -163,10 +155,7 @@ public class MediaGenerationToolkit {
         var catalog = mediaEngine.listModels(context.userId());
         var shot = prepare(payload, catalog);
         var result = generate(List.of(shot)).getFirst();
-        if (!"completed".equals(result.getStatus())) {
-            return serialize(Map.of("nodeId", shot.nodeId(), "status", result.getStatus(), "files", List.of()));
-        }
-        return serialize(result.getResultFiles());
+        return serialize("completed".equals(result.get("status")) ? result.get("files") : result);
     }
 
     private Shot prepare(Map<String, Object> payload, List<Map<String, Object>> catalog) {
@@ -213,7 +202,7 @@ public class MediaGenerationToolkit {
         }
     }
 
-    private List<MediaGenerationTask> generate(List<Shot> plan) {
+    private List<Map<String, Object>> generate(List<Shot> plan) {
         if (authorizationGate == null) throw new IllegalStateException("缺少生成确认，未提交");
         return authorizationGate.generate(plan, mediaTaskService);
     }

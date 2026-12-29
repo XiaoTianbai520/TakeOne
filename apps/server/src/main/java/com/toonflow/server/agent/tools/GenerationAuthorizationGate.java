@@ -58,6 +58,12 @@ public final class GenerationAuthorizationGate {
     }
 
     private boolean checkReferences(List<Shot> shots) {
+        boolean references = inspectReferences(shots);
+        if (references && search != null) search.requireCanvas(context.searchTask());
+        return references;
+    }
+
+    private boolean inspectReferences(List<Shot> shots) {
         boolean references = false;
         for (var shot : shots) {
             var payload = shot.payload();
@@ -67,7 +73,6 @@ public final class GenerationAuthorizationGate {
             if (paths) throw new IllegalStateException("请使用画布参考，不能直接提交文件路径");
             references |= populated(payload.get("mentions"));
         }
-        if (references && search != null) search.requireCanvas(context.searchTask());
         return references;
     }
 
@@ -84,25 +89,51 @@ public final class GenerationAuthorizationGate {
         }
     }
 
-    public List<MediaGenerationTask> generate(List<Shot> shots, MediaTaskService tasks) {
+    public List<Map<String, Object>> generate(List<Shot> shots, MediaTaskService tasks) {
         requireEditable(shots);
         boolean automatic = context.policy().autonomousGeneration();
-        checkReferences(shots);
-        if (automatic) {
-            shots = shots.stream().map(this::selectModel).toList();
+        boolean canReference = !automatic || !inspectReferences(shots) || search == null || search.allowsCanvas(context.searchTask());
+        var accepted = new ArrayList<Shot>();
+        var results = new LinkedHashMap<String, Map<String, Object>>();
+        var ready = new ArrayList<Shot>();
+        for (var shot : shots) {
+            var selected = shot;
+            if (automatic) {
+                context.policy().requireGeneration(shot.type(), "");
+                if (selection == null) throw new IllegalStateException("无法核对可用模型");
+                var chosen = !canReference && populated(shot.payload().get("mentions"))
+                        ? AutonomousSelection.Choice.rejected("该来源不在本次助手选材范围内，请在发送时选择本次选材范围")
+                        : selection.choose(context.userId(), context.projectId(), context.initialCanvasId(), shot.nodeId(),
+                                shot.type(), mapper.valueToTree(shot.payload()));
+                if (chosen.request() == null) {
+                    results.put(shot.key(), Map.of("status", "未提交", "reasons", List.of(chosen.problem())));
+                    continue;
+                }
+                var payload = mapper.convertValue(chosen.request(), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                var label = chosen.label().isEmpty() ? shot.modelLabel() : chosen.label();
+                selected = new Shot(shot.nodeId(), shot.key(), shot.type(), label, Map.copyOf(payload));
+                if (!chosen.problem().isEmpty()) {
+                    results.put(shot.key(), Map.of("nodeId", shot.nodeId(), "status", "未提交", "reasons", List.of(chosen.problem())));
+                }
+            }
+            accepted.add(selected);
+            if (!results.containsKey(shot.key())) ready.add(selected);
         }
-        List<Map<String, Object>> cards = shots.stream().map(Shot::card).toList();
+        if (accepted.isEmpty()) return List.copyOf(results.values());
+        requireEditable(accepted);
+        checkReferences(accepted);
+        var cards = accepted.stream().map(Shot::card).toList();
         JsonNode saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration", Map.of("shots", cards)));
-        return generatePrepared(shots, tasks, saved.path("fileId").textValue(), saved.path("revision").textValue());
-    }
-
-    private Shot selectModel(Shot shot) {
-        if (selection == null) throw new IllegalStateException("无法核对可用模型");
-        var chosen = selection.choose(context.userId(), context.projectId(), context.initialCanvasId(), shot.nodeId(),
-                shot.type(), mapper.valueToTree(shot.payload()));
-        chosen.requireReady();
-        var payload = mapper.convertValue(chosen.request(), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-        return new Shot(shot.nodeId(), shot.key(), shot.type(), chosen.label(), Map.copyOf(payload));
+        if (!ready.isEmpty()) {
+            var submitted = generatePrepared(ready, tasks, saved.path("fileId").textValue(), saved.path("revision").textValue());
+            var ids = ready.stream().collect(java.util.stream.Collectors.toMap(Shot::key, Shot::nodeId));
+            for (var task : submitted) {
+                String key = task.getIdempotencyKey();
+                results.put(key, Map.of("nodeId", ids.get(key), "status", task.getStatus(),
+                        "files", task.getResultFiles() == null ? List.of() : task.getResultFiles()));
+            }
+        }
+        return shots.stream().map(shot -> results.get(shot.key())).toList();
     }
 
     public List<MediaGenerationTask> generatePrepared(List<Shot> shots, MediaTaskService tasks,

@@ -56,8 +56,12 @@ public class AssistantAssetSearch {
         return AssetSearchScope.preferences(personal == null ? null : personal.path("assetSearch")).extend(task.grant());
     }
 
+    public boolean allowsCanvas(Task task) {
+        return permissions(task).canvas();
+    }
+
     public void requireCanvas(Task task) {
-        if (!permissions(task).canvas()) throw denied();
+        if (!allowsCanvas(task)) throw denied();
     }
 
     public void requireSaved(Task task) {
