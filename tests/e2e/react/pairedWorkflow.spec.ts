@@ -46,6 +46,7 @@ type CanvasNode = {
   };
 };
 type Scene = {
+  viewport: { x: number; y: number; zoom: number };
   nodes: CanvasNode[];
   edges: { source: string; target: string; id: string }[];
 };
@@ -458,9 +459,30 @@ async function roughCut(owner: Member, peer: Member, still: Buffer) {
   return clips;
 }
 
-async function workspace(page: Page, clips: Clip[]) {
+async function workspace(peer: Member, clips: Clip[], previous?: CanvasNode) {
+  const { page } = peer;
   await expect(page.getByRole("heading", { name: clips[0].label, exact: true })).toBeVisible();
+  const initial = await read(peer);
+  if (previous) expect(find(initial.doc, previous.id)).toEqual(previous);
+  // 适应画布会保存视口。以这一次条件写入的回执为准，避免导出时才刷入视口而使预读版本过期。
+  const fitted = page.waitForResponse(response => {
+    const { pathname, searchParams } = new URL(response.url());
+    return response.request().method() === "PUT" && pathname === "/api/workspaces/files/write"
+      && searchParams.get("projectId") === String(peer.projectId) && searchParams.get("path") === path;
+  });
   await button(page, "适应画布").click();
+  const fit = await fitted;
+  const guard = new URL(fit.url()).searchParams;
+  expect(guard.get("expectedFileId")).toBe(initial.fileId);
+  expect(guard.get("expectedRevision")).toBe(initial.revision);
+  const saved = await data(fit);
+  expect(saved.id).toBe(initial.fileId);
+  expect(saved.revision).not.toBe(initial.revision);
+  const ready = await read(peer);
+  expect(ready).toMatchObject({ fileId: initial.fileId, revision: saved.revision });
+  expect(ready.doc.nodes).toEqual(initial.doc.nodes);
+  expect(ready.doc.edges).toEqual(initial.doc.edges);
+  expect(ready.doc.viewport).not.toEqual(initial.doc.viewport);
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   for (const { label } of clips) {
     await page.getByRole("heading", { name: label, exact: true }).click({ modifiers: ["Control"] });
@@ -468,7 +490,7 @@ async function workspace(page: Page, clips: Clip[]) {
   await button(page, "拼接视频").click();
   const modal = dialog(page, "拼接视频");
   await expect(modal).toContainText("00:00 / 01:00");
-  return modal;
+  return { modal, receipt: { fileId: saved.id, revision: saved.revision } };
 }
 const output = { width: 1920, height: 1080, format: "mp4", fps: 30 };
 
@@ -497,11 +519,12 @@ function inspectMovie(content: Buffer, seconds: number) {
   }
 }
 
-async function render(peer: Member, clips: Clip[], seconds: 45 | 60) {
+async function render(peer: Member, clips: Clip[], seconds: 45 | 60, receipt: { fileId: string; revision: string }) {
   const { page, projectId } = peer;
   const modal = dialog(page, "拼接视频");
   const durationMs = seconds * 1000;
   const before = await read(peer);
+  expect({ fileId: before.fileId, revision: before.revision }).toEqual(receipt);
   const posted = postResponse(page, jobs);
   await button(modal, "开始拼接").click();
   const response = await posted;
@@ -570,26 +593,7 @@ async function handover(peer: Member, clips: Clip[]) {
   const { page } = peer;
   await page.reload();
   await expect(page.locator("body")).toHaveCSS("color-scheme", "light");
-  const initial = await read(peer);
-  // 适应画布会保存视口。以这一次条件写入的回执为准，避免导出时才刷入视口而使预读版本过期。
-  const fitted = page.waitForResponse(response => {
-    const { pathname, searchParams } = new URL(response.url());
-    return response.request().method() === "PUT" && pathname === "/api/workspaces/files/write"
-      && searchParams.get("projectId") === String(peer.projectId) && searchParams.get("path") === path;
-  });
-  await button(page, "适应画布").click();
-  const fit = await fitted;
-  const guard = new URL(fit.url()).searchParams;
-  expect(guard.get("expectedFileId")).toBe(initial.fileId);
-  expect(guard.get("expectedRevision")).toBe(initial.revision);
-  const saved = await data(fit);
-  expect(saved.id).toBe(initial.fileId);
-  expect(saved.revision).not.toBe(initial.revision);
-  const ready = await read(peer);
-  expect(ready).toMatchObject({ fileId: initial.fileId, revision: saved.revision });
-  expect(ready.doc.nodes).toEqual(initial.doc.nodes);
-  expect(ready.doc.edges).toEqual(initial.doc.edges);
-  const modal = await workspace(page, clips);
+  const { modal, receipt } = await workspace(peer, clips);
   const player = modal.getByLabel("拼接预览");
   await expect.poll(() => player.evaluate((video: HTMLVideoElement) => {
     if (video.readyState < 2) return;
@@ -604,14 +608,14 @@ async function handover(peer: Member, clips: Clip[]) {
   await witness(modal, "04-light-splice");
   expect((await list(peer, "composed")).total).toBe(0);
   await chooseOption(page, "画幅", "16:9");
-  const first = await render(peer, clips, 60);
+  const first = await render(peer, clips, 60, receipt);
   await page.reload();
-  await workspace(page, clips);
+  const { receipt: nextReceipt } = await workspace(peer, clips, first.node);
   await button(modal, clips[1].label).click();
   await modal.getByRole("spinbutton", { name: /终点/ }).fill("15");
   await expect(modal).toContainText("00:45");
   await chooseOption(page, "画幅", "16:9");
-  const second = await render(peer, clips, 45);
+  const second = await render(peer, clips, 45, nextReceipt);
   expect(second.id).not.toBe(first.id);
   expect(second.node.id).not.toBe(first.node.id);
   expect(second.jobId).not.toBe(first.jobId);
