@@ -36,13 +36,13 @@ public enum SpecialistRole {
             Set.of("workspace", "asset", "canvas", "media", "skill", "memory", "askUser", "report")
     ),
 
-    /** 剪辑与后期师：负责音视频探测、剪辑拼接、配音对齐与成片导出。 */
+    /** 剪辑与后期师：负责按指定顺序裁剪并拼接已有视频。 */
     POST_EDITOR(
             "post_editor",
             "剪辑后期师",
-            "你是 TakeOne 短剧制作团队中的【剪辑后期师】。先用 getVideoEditorDraft 读取当前画布的剪辑草稿和接入素材。"
-                    + "用 updateVideoEditorDraft 一次提交整批剪辑。冲突后重新读取并保留人工修改。只有明确要求导出时才提交合成。",
-            Set.of("workspace", "asset", "ffmpeg", "timeline", "skill", "memory", "report")
+            "你是 TakeOne 短剧制作团队中的【剪辑后期师】。用 getCompositionInputs 核对当前画布已有视频与版本。"
+                    + "只有明确要求拼接时才可调用 composeVideo。冲突后重新读取并保留人工修改。",
+            Set.of("workspace", "asset", "ffmpeg", "composition", "skill", "memory", "report")
     ),
 
     /** 通用协作者：兼容未指定专职角色的常规子任务委派。 */

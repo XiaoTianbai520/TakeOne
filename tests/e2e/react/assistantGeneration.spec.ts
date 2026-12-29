@@ -20,11 +20,11 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
     if (req.url === "/draw" || req.url === "/trace") {
       sent.push(JSON.parse(raw));
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ images: [pixel, pixel] }));
+      res.end(JSON.stringify({ images: [pixel] }));
       return;
     }
     const invoke = JSON.parse(raw).messages.at(-1).role === "user";
-    const args = { providerId: "sketch", modelId: "v1", prompt, n: 2, ratio: "16:9", size: "2K" };
+    const args = { providerId: "sketch", modelId: "v1", prompt, ratio: "16:9", size: "2K" };
     const tool = { index: 0, id: "gen_" + (++sequence), type: "function", function: { name: requested?.name ?? "generateImage", arguments: JSON.stringify(requested?.args ?? args) } };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const choice of [
@@ -96,7 +96,7 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
       }
       await button("发送消息").click();
       const card = page.getByRole("region", { name: "生成确认" });
-      for (const label of ["图片", "2 张", "绘图", "16:9", "2K"]) await expect(card).toContainText(label);
+      for (const label of ["图片", "1 张", "绘图", "16:9", "2K"]) await expect(card).toContainText(label);
       await expect(card).not.toContainText(/报价|预计消耗|CNY/);
       await expect(card.getByLabel("提示词原文")).toHaveJSProperty("textContent", prompt);
       if (action === "拒绝") {
@@ -116,16 +116,17 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
       } else expect(sent).toHaveLength(0);
       if (action !== "确认生成") await button("新建对话").click();
     }
-    expect(sent).toEqual([{ prompt, n: 2, size: "2K", ratio: "16:9" }]);
+    expect(sent).toEqual([{ prompt, n: 1, size: "2K", ratio: "16:9" }]);
     await button("收起助手").click();
-    await expect(page.getByRole("img", { name: /^图片生成/ })).toBeVisible();
+    await expect(page.getByRole("img", { name: /^图片/ })).toBeVisible();
     await expect(page.getByText("已保存", { exact: true })).toBeVisible();
     await page.reload();
-    await page.getByRole("button", { name: "编辑图片生成" }).last().click();
-    await expect(page.getByLabel("原始提示词")).toHaveValue(prompt);
-    await expect(button("选择候选 2")).toBeVisible();
+    await page.getByRole("heading", { name: /^图片/ }).last().click();
+    await expect(page.getByLabel("创作提示词")).toHaveValue(prompt);
+    await expect(button("重新生成")).toBeEnabled();
+    await expect(button("选择候选 2")).toHaveCount(0);
     expect(sent).toHaveLength(1);
-    await button("关闭编辑").click();
+    await page.getByLabel("创作提示词").press("Escape");
     await expect(page.getByText("已保存", { exact: true })).toBeVisible();
     await button("打开助手").click();
     const send = async () => {
@@ -137,12 +138,12 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
       return card;
     };
     requested = { name: "generateMediaBatch", args: { shots: [
-      { mediaType: "image", providerId: "sketch", modelId: "v1", prompt: "月台", n: 3 },
+      { mediaType: "image", providerId: "sketch", modelId: "v1", prompt: "月台" },
       { mediaType: "video", providerId: "sketch", modelId: "clip", prompt: "推镜头" },
       { mediaType: "audio", providerId: "sketch", modelId: "voice", prompt: "请上车" },
     ] } };
     const batch = await send();
-    for (const label of ["图片 · 请求 3 张", "视频 · 请求 1 段", "音频 · 请求 1 段"]) await expect(batch).toContainText(label);
+    for (const label of ["图片 · 请求 1 张", "视频 · 请求 1 段", "音频 · 请求 1 段"]) await expect(batch).toContainText(label);
     await button("添加文本节点").click();
     await button("确认生成").click();
     await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
@@ -155,7 +156,7 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
     await button("确认生成").click();
     await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
     expect(sent).toHaveLength(2);
-    expect(sent[1]).toEqual({ prompt: "  夏禾（图 1）\n夏禾（图 1）", image: expect.stringMatching(/^data:image\/png;base64,/) });
+    expect(sent[1]).toEqual({ prompt: "  图1\n图1", image: expect.stringMatching(/^data:image\/png;base64,/) });
     const doc = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path: "镜头.json" } })).json();
     expect(doc.nodes.at(-1).data.prompt).toBe(original);
     expect(doc.edges).toHaveLength(1);

@@ -94,17 +94,19 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         var source = (ObjectNode) ok(member.request("POST", TEXT + "save", edit));
         var attachment = ok(owner.request("POST", TEXT + "attachments", upload("私人段落").put("projectId", project)));
         canvas = ExportCanvas.open(owner, project, canvas.path());
-        canvas.draft().withObjectProperty("exportSettings").put("resolution", "720P").put("fps", 25);
         Map<Integer, String> movies = new LinkedHashMap<>();
         Map<Integer, String> hashes = new LinkedHashMap<>();
         for (int seconds : List.of(60, 45)) {
-            if (seconds == 45) ((ObjectNode) canvas.draft().at("/videoClips/1")).put("trimEndSec", 15);
-            canvas = canvas.save();
             var request = canvas.request();
-            var job = ok(member.request("POST", JOBS, request));
+            if (seconds == 45) {
+                request.withArray("clips").remove(2);
+                ((ObjectNode) request.at("/clips/1")).put("endMs", 15000);
+            }
+            String key = UUID.randomUUID().toString();
+            var job = ok(ExportCanvas.submit(member, request, key));
             String jobId = job.get("id").asText();
             String asset = awaitSuccess(jobId).get("outputAssetId").asText();
-            var retry = ok(member.request("POST", JOBS, request));
+            var retry = ok(ExportCanvas.submit(member, request, key));
             assertThat(retry.get("replayed").asBoolean()).isTrue();
             assertThat(retry.get("id").asText()).isEqualTo(jobId);
             movies.put(seconds, asset);
@@ -121,33 +123,32 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         report.put("personal", personal);
         var reference = JSON.createObjectNode().put("id", movies.get(60)).put("version", 1);
         var reuse = ExportCanvas.create(owner, project, reference);
-        String url = reuse.document().at("/nodes/1/data/outputs/video/value/url").asText();
+        String url = reuse.document().at("/nodes/0/data/outputs/video/value/url").asText();
         var undo = reuse.document().deepCopy();
-        reuse.document().withArray("nodes").remove(1);
+        reuse.document().withArray("nodes").remove(0);
         reuse.document().withArray("edges").removeAll();
-        reuse.draft().withArray("videoClips").removeAll();
         reuse = reuse.save();
         assertThat(db.queryForObject("SELECT count(*) FROM canvas_media WHERE file_id=? AND undo_until>now()",
                 Integer.class, reuse.fileId())).isOne();
         var waiting = ExportCanvas.create(owner, project);
-        waiting.document().withArray("nodes").addObject().put("id", "source").put("type", "videoGenerationNode")
-                .putObject("position").put("x", 100).put("y", 0);
-        waiting.document().withArray("edges").addObject().put("id", "waiting").put("source", "source")
-                .put("sourceHandle", "video").put("target", "cut").put("targetHandle", "in");
+        CanvasMedia.addNode(waiting.document(), "source", "video", "原片", 0, 0);
+        var next = CanvasMedia.addNode(waiting.document(), "next", "video", "镜头", 440, 0);
+        var settings = next.withObjectProperty("data").put("prompt", "@原片");
+        settings.withArray("mentions").addObject().put("sourceId", "source").put("start", 0).put("end", 3);
+        waiting.document().withArray("edges").addObject().put("id", "waiting").put("source", "source").put("target", "next");
         waiting = waiting.save();
-        var disconnected = ExportCanvas.create(owner, project, first);
-        disconnected.draft().withArray("videoClips").removeAll();
+        var disconnected = ExportCanvas.create(owner, project);
+        var emptyLink = waiting.document().deepCopy();
+        disconnected.document().set("nodes", emptyLink.get("nodes").deepCopy());
+        disconnected.document().set("edges", emptyLink.get("edges").deepCopy());
         disconnected = disconnected.save();
-        var emptyLink = disconnected.document().deepCopy();
         disconnected.document().withArray("edges").removeAll();
+        ((ObjectNode) disconnected.document().at("/nodes/1/data")).put("prompt", "").withArray("mentions").removeAll();
         disconnected = disconnected.save();
-        assertThat(db.queryForObject("SELECT count(*) FROM canvas_timeline_empty_undo WHERE file_id=? AND undo_until>now()",
-                Integer.class, disconnected.fileId())).isOne();
-        String task = UUID.randomUUID().toString();
         var assets = bean(AssetRepository.class);
-        var candidates = ExportCanvas.create(owner, project).connect(
-                ExportCanvas.generated(owner, userId(owner), project, assets, storage, task, 0, red, 30000),
-                ExportCanvas.generated(owner, userId(owner), project, assets, storage, task, 1, blue, 30000));
+        var results = ExportCanvas.create(owner, project,
+                ExportCanvas.generated(owner, userId(owner), project, assets, storage, UUID.randomUUID().toString(), 0, red, 30000),
+                ExportCanvas.generated(owner, userId(owner), project, assets, storage, UUID.randomUUID().toString(), 0, blue, 30000));
 
         source.withObjectProperty("canvas").put("revision", canvas.revision());
         checkTexts(source, original, attachment);
@@ -162,25 +163,17 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         owner = reopen(author[1]);
         member = reopen(editor[1]);
         checkPreservedText(existing);
-        for (var saved : List.of(canvas, reuse, waiting, candidates, disconnected)) {
+        for (var saved : List.of(canvas, reuse, waiting, results, disconnected)) {
             var current = ExportCanvas.open(member, project, saved.path());
             assertThat(current.snapshot()).isEqualTo(saved.snapshot());
             assertThat(current.document()).isEqualTo(saved.document());
         }
         checkTexts(source, original, attachment);
-        var reopened = ExportCanvas.open(member, project, candidates.path());
-        var shot = (ObjectNode) reopened.document().at("/nodes/1/data");
-        var adopted = shot.at("/candidates/0");
-        var alternate = shot.at("/candidates/1");
-        assertThat(logicalWorkspaceBytes(project, userId(member), adopted.path("url").asText())).isEqualTo(red);
-        assertThat(logicalWorkspaceBytes(project, userId(member), alternate.path("url").asText())).isEqualTo(blue);
-        shot.put("selectedCandidateIndex", 1).putObject("outputs").putObject("video")
-                .put("dataType", "VIDEO").set("value", alternate);
-        var switched = reopened.save();
-        assertThat(switched.document().at("/nodes/1/data/outputs/video/value")).isEqualTo(alternate);
-        var timeline = bean(CanvasMedia.class).timeline(switched.fileId(), switched.document(), "cut");
-        assertThat(timeline.videos()).hasSize(1);
-        assertThat(timeline.videos().getFirst().source().id()).isEqualTo(adopted.path("assetId").asText());
+        var reopened = ExportCanvas.open(member, project, results.path());
+        var firstValue = reopened.document().at("/nodes/0/data/outputs/video/value");
+        var secondValue = reopened.document().at("/nodes/1/data/outputs/video/value");
+        assertThat(logicalWorkspaceBytes(project, userId(member), firstValue.path("url").asText())).isEqualTo(red);
+        assertThat(logicalWorkspaceBytes(project, userId(member), secondValue.path("url").asText())).isEqualTo(blue);
         assertThat(ok(member.request("GET", listing, null)).get("total").asInt()).isEqualTo(2);
         for (var pair : movies.entrySet()) {
             String id = pair.getValue();
@@ -193,10 +186,10 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
             decoded.frame(pair.getKey() - 0.25, "blue", false);
         }
         var restored = new ExportCanvas(member, project, reuse.path(), reuse.snapshot(), undo).save();
-        assertThat(restored.draft().at("/videoClips/0/sourceDurationSec").asDouble()).isEqualTo(60);
+        assertThat(restored.document().at("/nodes/0/data/outputs/video/value/durationMs").asLong()).isEqualTo(60000);
         var reconnected = new ExportCanvas(member, project, disconnected.path(), disconnected.snapshot(), emptyLink).save();
         assertThat(reconnected.document()).isEqualTo(emptyLink);
-        assertThat(reconnected.draft().path("videoClips")).isEmpty();
+        assertThat(reconnected.request().path("clips")).isEmpty();
         assertThat(sha256(logicalWorkspaceBytes(project, userId(member), url))).isEqualTo(hashes.get(60));
         ok(owner.request("DELETE", members + "/" + userId(member), null));
         assertThat(member.request("POST", TEXT + "read", source).status()).isIn(403, 404);
@@ -206,8 +199,8 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
         download(member, movies.get(45), 403, 404);
         download(owner, personal, 403, 404);
         assertThat(sha256(download(member, personal, 200))).isEqualTo(hashes.get(45));
-        report.put("verified", List.of("same-canvas", "text-and-original", "private-markdown", "undo", "candidates",
-                "waiting-editor", "empty-link-undo", "candidate-switch-preserves-adoption", "preexisting-text-and-original",
+        report.put("verified", List.of("same-canvas", "text-and-original", "private-markdown", "undo", "independent-results",
+                "waiting-reference", "empty-link-undo", "held-outputs", "preexisting-text-and-original",
                 "queued-inputs", "decoded-60s", "decoded-45s", "revoked-project", "personal-copy"));
         var reports = Files.createDirectories(Path.of("target", "surefire-reports"));
         JSON.writerWithDefaultPrettyPrinter().writeValue(reports.resolve("121-cutover.json").toFile(), report);
@@ -303,7 +296,10 @@ class CutoverIntegrationTest extends AbstractServerIntegrationTest {
             blocker.setAutoCommit(false);
             try (var lock = blocker.createStatement()) {
                 lock.execute("SELECT pg_advisory_xact_lock(hashtextextended(current_schema()::text, 0))");
-                job = ok(member.request("POST", JOBS, canvas.request())).get("id").asText();
+                var splice = canvas.request();
+                splice.withArray("clips").remove(3);
+                splice.withArray("clips").remove(2);
+                job = ok(ExportCanvas.submit(member, splice, UUID.randomUUID().toString())).get("id").asText();
                 verifyQueued(job);
                 var before = CutoverInventory.capture(db, storage);
                 rehearsal.release(approved);

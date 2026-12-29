@@ -62,7 +62,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
             modelLabel: "绘画",
             prompt: rawPrompt,
             parameters: { ratio: "16:9", size: "2K" },
-            count: 2,
+            count: 1,
             references: ["海面 · 视频"],
             frames: [{ sourceId: "sea", name: "海面", sha256: "abc", jpeg: "Zm9v" }],
           }],
@@ -71,7 +71,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
 
       const card = screen.getByRole("region", { name: "生成确认" });
       expect(card.textContent).toContain("子助手 · 分镜子助手");
-      expect(card.textContent).toContain("图片 · 请求 2 张");
+      expect(card.textContent).toContain("图片 · 请求 1 张");
       expect(card.textContent).toContain("绘画");
       expect(card.textContent).toContain("16:9");
       expect(card.textContent).toContain("2K");

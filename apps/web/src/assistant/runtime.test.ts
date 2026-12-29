@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, queryClient, setSession, type AuthUser } from "../session";
+import { canvasCall } from "./canvas";
 import { createAssistant } from "./runtime";
+import { createEditor } from "../canvas/editor";
+import { projectFiles } from "../canvas/files";
+import agent from "../../../../docs/api/122/agent.json";
+import canvas from "../../../../docs/api/122/canvas.json";
 
 const user: AuthUser = {
   id: 7,
@@ -40,6 +45,69 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(["", "请"])("在 %s只编排 请求中保持原文，按同一调用回执重读新画布，无审批和提交", async prefix => {
+    const {request, response} = agent.arrange;
+    const expected = { ...request.body, prompt:prefix + request.body.prompt };
+    const saved = canvas.reload.response.body.data;
+    const files = projectFiles(8,user.id);
+    files.readTextSnapshot = async () => ({ ...saved, encoding:"utf-8", revision:"10" });
+    const editor = createEditor(files, "book.json", { ...saved, document:JSON.parse(saved.text) });
+    const calls: unknown[] = [];
+    const replies: unknown[] = [];
+    vi.spyOn(api,"request").mockImplementation(async config => {
+      if (config.url === "/api/agent/create") return ok({file:"a.jsonl",name:"新对话",messages:[]});
+      if (config.url === "/api/agent/list") return ok([]);
+      if (config.url === "/api/agent/canvasResult") { replies.push(config.data); return ok(true); }
+      throw new Error("未声明的服务请求");
+    });
+    vi.spyOn(globalThis,"fetch").mockImplementation(async (url,init) => {
+      calls.push([url,JSON.parse(String(init?.body))]);
+      return ndjsonResponse(response.events);
+    });
+    const assistant = createAssistant(user.id,8,()=>editor);
+    try {
+      await assistant.send({prompt:expected.prompt,providerId:"studio",modelId:"write"});
+      expect(calls).toEqual([[request.url, expected]]);
+      expect(replies).toEqual([{projectId:8,callId:response.events[1].callId,result:"10"}]);
+    } finally { assistant.dispose(); }
+  });
+
+  it("按已批准的版本一次保存所有恢复键，失败节点重试保留作品，缺少目标时整批拒绝", async () => {
+    const saved = canvas.reload.response.body.data;
+    const files = projectFiles(8,user.id);
+    const document = JSON.parse(saved.text);
+    document.nodes[3].data.generation = {owner:user.id,key:"failed"};
+    const editor = createEditor(files,"book.json",{...saved,document});
+    const writes:unknown[] = [];
+    files.writeJsonSnapshot = async (path,data,revision,fileId) => {
+      writes.push({path,data,revision,fileId});
+      return "10";
+    };
+    const replies:unknown[] = [];
+    vi.spyOn(api,"request").mockImplementation(async config => {
+      expect(config.url).toBe("/api/agent/canvasResult");
+      replies.push(config.data);
+      return ok(true);
+    });
+    const check = (nodeId:string) => canvasCall(editor,user.id,{type:"canvasCall",callId:"retry",name:"checkGeneration",
+      args:{fileId:saved.fileId,revision:saved.revision,jobs:[{nodeId,key:"photo"},{nodeId:"v1",key:"movie"}]}},
+      new AbortController().signal);
+    await check("missing");
+    expect(writes).toHaveLength(0);
+    expect(replies[0]).toMatchObject({error:expect.any(String)});
+    await check("img");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({path:"book.json",fileId:saved.fileId,revision:saved.revision});
+    const nodes = editor.store.getState().document.nodes;
+    for (const [index,key] of [[1,"photo"],[3,"movie"]] as const) {
+      expect(nodes[index].data).toEqual({...document.nodes[index].data,generation:{owner:user.id,key}});
+    }
+    expect(replies[1]).toMatchObject({result:{fileId:saved.fileId,revision:"10"}});
+    await check("img");
+    expect(replies[2]).toMatchObject({error:expect.any(String)});
+    expect(writes).toHaveLength(1);
   });
 
   it("新对话默认需审批；切换已有对话的审批模式调用 PATCH 且不触发生成或消费确认卡", async () => {

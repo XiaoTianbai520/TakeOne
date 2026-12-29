@@ -21,6 +21,17 @@ it("恢复的模型参数进入预览和请求，未绑定当前模型的参数�
   expect(modelParameters("audio",{...speech,audioControls:[]},fields,()=>{}).problems).toHaveLength(3);
 });
 
+it("批量模型的预览也只传单结果参数，未填写必填的工作流参数不得执行", () => {
+  const image = { type:"image", protocol:"comfyui", batch:true, imageRatios:["16:9"],
+    customParameters:[{ name:"style", type:"string", required:true, label:"风格" }] } as MediaModel;
+  const missing = modelParameters("image",image,{},()=>{});
+  expect(missing.values).not.toHaveProperty("n");
+  expect(missing.problems).toEqual([expect.stringContaining("风格")]);
+  const valid = modelParameters("image",image,{other:{style:"油画"}},()=>{});
+  expect(valid.values).toEqual({ratio:"16:9",other:{style:"油画"}});
+  expect(valid.problems).toEqual([]);
+});
+
 describe("四类节点的直接参考", () => {
   it("可预连空节点，删除最后一次提及才断开，保留其他来源和文字", () => {
     const doc = structuredClone(scene);

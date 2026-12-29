@@ -12,17 +12,17 @@ final class ExportIntent {
                     + "只剪辑|只编排|仅剪辑|仅编排|提示词|引用|示例|举例|说明|教程|文案|脚本|分析|历史|记录|指令|[「『“‘《\u0060\"]|"
                     + "(?i:\\b(?:how|what|why|explain|stop|cancel|never|without|no|not|don't|do not|only edit|example|prompt)\\b)");
     private static final String REQUEST = "(?:请|麻烦|帮我|给我|帮忙|现在|直接|立即|自动|重新|继续|再|重试|执行|仅|只){0,8}+";
-    private static final String MOVIE = "(?:当前|这个|这份|这段|本次|该|最终|整部)?(?:剪辑器|剪辑草稿|剪辑结果|剪辑|草稿|时间轴|视频|成片|影片|短片|片子|(?i:mp4))";
+    private static final String MOVIE = "(?:当前|这个|这份|这段|本次|该|最终|整部)?(?:剪辑结果|剪辑|视频|成片|影片|短片|片子|(?i:mp4))";
     private static final String END = "(?:到画布|至画布|[的为]?成片|为\\s*(?i:mp4)|到当前画布)?(?:一下|吧)?(?=\\s*(?:$|[，,。；;！!]))";
     private static final Pattern ACTION = Pattern.compile(
             "(?:^|[，,。；;！!]|然后|并|再|后)\\s*" + REQUEST
-                    + "(?:导出\\s*" + MOVIE + "|(?:把|将)?" + MOVIE + "导出|合成(?:一[份个段支部])?" + MOVIE + ")" + END
+                    + "(?:拼接(?:这|选中|当前)?(?:[一二两三四五六七八九十0-9]+段)?视频|(?:把|将)(?:这|选中的?|当前的?)?(?:[一二两三四五六七八九十0-9]+段)?视频拼接|导出\\s*" + MOVIE + "|(?:把|将)?" + MOVIE + "导出|合成(?:一[份个段支部])?" + MOVIE + ")" + END
                     + "|^\\s*" + REQUEST + "导出(?:到画布|至画布|到当前画布)?(?:一下|吧)?[。！!\\s]*$"
-                    + "|(?i:^\\s*(?:please\\s+)?(?:retry\\s+)?(?:export|compose)\\s+"
+                    + "|(?i:^\\s*(?:please\\s+)?(?:retry\\s+)?(?:export|compose|splice)\\s+"
                     + "(?:the\\s+|this\\s+|a\\s+)?(?:current\\s+|final\\s+)?"
-                    + "(?:movie|video|cut|timeline|edit)(?: to (?:the )?canvas)?[.!\\s]*$)");
+                    + "(?:movie|videos?|cut|edit)(?: to (?:the )?canvas)?[.!\\s]*$)");
 
-    private static final Pattern EXPORT = Pattern.compile("导出|合成|(?i:\\b(?:export|compose|composition)\\b)");
+    private static final Pattern EXPORT = Pattern.compile("拼接|导出|合成|(?i:\\b(?:export|compose|splice|composition)\\b)");
 
     private ExportIntent() {}
 

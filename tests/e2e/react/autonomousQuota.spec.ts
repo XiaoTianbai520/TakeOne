@@ -5,8 +5,8 @@ import { switchApprovalMode } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const shot = (mediaType: string, prompt: string, n?: number) =>
-  ({ mediaType, prompt, providerId: "ink", modelId: mediaType, n });
+const shot = (mediaType: string, prompt: string) =>
+  ({ mediaType, prompt, providerId: "ink", modelId: mediaType });
 
 test("自主模式无次数上限与追加流程，并行子助手共享主对话审批模式且停止阻断全部分支", async ({ page }) => {
   test.setTimeout(100000);
@@ -34,7 +34,7 @@ test("自主模式无次数上限与追加流程，并行子助手共享主对�
     const last = body.messages.at(-1);
     const text = JSON.stringify(last.content);
     const invoke = last.role === "user"
-      ? { name: "generateMediaBatch", args: { shots: [shot("image", names.find(name => text.includes(name)) ?? "主镜头", 1)] } }
+      ? { name: "generateMediaBatch", args: { shots: [shot("image", names.find(name => text.includes(name)) ?? "主镜头")] } }
       : chats === 2
         ? { name: "subAgent", args: { tasks: names.map(name => ({ name, task: name })) } }
         : null;

@@ -29,10 +29,25 @@ public class CompositionMediaTools {
     }
 
     public record MediaInfo(Integer width, Integer height, Long durationMs, boolean hasVideo, boolean hasAudio,
-            Integer sampleRateHz, Long videoDurationMs, Long audioDurationMs, String videoFrameRate) {
-        long streamLength(boolean video) {
-            Long stream = video ? videoDurationMs : audioDurationMs;
-            return stream != null ? stream : durationMs == null ? 0 : durationMs;
+            Integer sampleRateHz, Long videoDurationMs, Long audioDurationMs, String videoFrameRate,
+            double displayRatio) {
+        CompositionModels.Output output(String ratio, int maxFirstLongEdge) {
+            double aspect = switch (ratio) {
+                case "16:9" -> 16d / 9;
+                case "9:16" -> 9d / 16;
+                case "1:1" -> 1;
+                case "first" -> displayRatio;
+                default -> throw new IllegalArgumentException("画幅无效");
+            };
+            long longer = Math.round(540 * Math.max(aspect, 1 / aspect));
+            if (longer < 540 || "first".equals(ratio) && longer > maxFirstLongEdge / 2) return null;
+            int length = (int) longer * 2;
+            return new CompositionModels.Output("mp4", aspect >= 1 ? length : 1080, aspect >= 1 ? 1080 : length, 30);
+        }
+
+        /** 上传探测时以实际画面为裁剪上界，较长的音轨不能延长可用视频时长。 */
+        public Long playableDurationMs() {
+            return hasVideo && videoDurationMs != null ? videoDurationMs : durationMs;
         }
 
         boolean matches(CompositionModels.Output output, long duration, boolean sound) {
@@ -40,24 +55,31 @@ public class CompositionMediaTools {
                     && Integer.valueOf(output.height()).equals(height)
                     && (output.fps() + "/1").equals(videoFrameRate)
                     && complete(durationMs, duration) && complete(videoDurationMs, duration)
-                    && (!sound || hasAudio && complete(audioDurationMs, duration));
+                    && hasAudio == sound && (!sound || complete(audioDurationMs, duration));
         }
 
         private static boolean complete(Long actual, long expected) {
-            return actual != null && Math.abs(actual - expected) <= 50;
+            return actual != null && Math.abs(actual - expected) <= 34;
         }
     }
+
+    static final class ProbeTimeout extends RuntimeException {}
 
     public record CommandOutcome(int exitCode, boolean timedOut, String outputTail) {
     }
 
     /** 探测失败（损坏、非媒体、超时）返回 null，由调用方区分“输入不可用”与“内部错误”。 */
     public MediaInfo probe(Path ffprobe, Path file, long timeoutMs) {
+        return probe(ffprobe, file, timeoutMs, null);
+    }
+
+    MediaInfo probe(Path ffprobe, Path file, long timeoutMs, Consumer<Process> sink) {
         Path parent = file.toAbsolutePath().getParent();
         CommandOutcome outcome = run(ffprobe, List.of("-v", "error", "-protocol_whitelist", "file", "-format_whitelist", FORMATS,
                 "-print_format", "json", "-show_format",
                 "-show_streams", file.toAbsolutePath().toString()), parent == null ? file.toAbsolutePath() : parent,
-                timeoutMs, null);
+                timeoutMs, sink);
+        if (outcome.timedOut() && sink != null) throw new ProbeTimeout();
         if (outcome.timedOut() || outcome.exitCode() != 0) {
             return null;
         }
@@ -74,6 +96,7 @@ public class CompositionMediaTools {
             Long videoMs = null;
             Long audioMs = null;
             String frameRate = null;
+            double ratio = 0;
             for (JsonNode stream : root.path("streams")) {
                 String type = stream.path("codec_type").asText("");
                 if ("video".equals(type) && stream.path("disposition").path("attached_pic").asInt(0) == 0) {
@@ -83,6 +106,17 @@ public class CompositionMediaTools {
                         frameRate = stream.path("avg_frame_rate").textValue();
                         width = stream.get("width").asInt();
                         height = stream.get("height").asInt();
+                        if (width <= 0 || height <= 0) return null;
+                        ratio = (double) width / height;
+                        var sar = stream.path("sample_aspect_ratio").asText("").split(":");
+                        if (sar.length == 2 && Integer.parseInt(sar[0]) > 0 && Integer.parseInt(sar[1]) > 0) {
+                            ratio *= (double) Integer.parseInt(sar[0]) / Integer.parseInt(sar[1]);
+                        }
+                        int rotation = stream.at("/tags/rotate").asInt();
+                        for (var side : stream.path("side_data_list")) {
+                            if (side.has("rotation")) rotation = side.get("rotation").asInt();
+                        }
+                        if (Math.abs(rotation % 180) == 90) ratio = 1 / ratio;
                     }
                 } else if ("audio".equals(type)) {
                     if (!hasAudio) audioMs = parseDurationMs(stream.path("duration").asText(null));
@@ -105,7 +139,7 @@ public class CompositionMediaTools {
                 }
                 durationMs = best > 0 ? best : null;
             }
-            return new MediaInfo(width, height, durationMs, hasVideo, hasAudio, sampleRateHz, videoMs, audioMs, frameRate);
+            return new MediaInfo(width, height, durationMs, hasVideo, hasAudio, sampleRateHz, videoMs, audioMs, frameRate, ratio);
         } catch (IOException | RuntimeException exception) {
             return null;
         }

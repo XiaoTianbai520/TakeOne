@@ -152,7 +152,7 @@ public class GeneratedAssetCaptureService {
                 var info = mediaProbe.inspect(out.mediaType(), () -> new ByteArrayInputStream(out.bytes()));
                 rows.add(new AssetRow(assetUuid.toString(), SCOPE_PROJECT, null, request.projectId(), ORIGIN_GENERATED,
                         out.mediaType(), out.displayName(), out.mimeType(), out.bytes().length, objectKey, null, null,
-                        out.sha256(), null, null, info == null ? null : info.durationMs(), null,
+                        out.sha256(), null, null, info == null ? null : info.playableDurationMs(), null,
                         "[]", false, "ready", 1L,
                         null, null, null, null, null, null, null,
                         request.taskId(), metadataJson, request.userId(), now, now, null, null, false));

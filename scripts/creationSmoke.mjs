@@ -1,0 +1,459 @@
+import { pathToFileURL } from "node:url";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { expect } from "@playwright/test";
+import { launchBrowser, pageOptions } from "./design-fidelity/capture.mjs";
+import { startStaticServer } from "./uiSmoke.mjs";
+import { openFourNodes } from "./fourNodesSmoke.mjs";
+
+const sample = name => JSON.parse(readFileSync("docs/api/122/" + name + ".json", "utf8"));
+const writing = sample("writing");
+const media = sample("media");
+const history = sample("history");
+const clip = {providerId:"studio", modelId:"clip",label:"受控视频", type:"video", mode:["singleImage"],
+  supportedRatios:["16:9","1:1"], durationResolutionMap:[{ duration:[6,10],resolution:[] }]};
+const models = [clip,{...clip,label:"纯文字",modelId:"textOnly",mode:["text"]},
+  {...clip,label:"工作流",modelId:"custom",protocol:"comfyui",workflowVersionId:"model-5",workflowVersionNumber:5,
+    customParameters:[{type:"string",name:"style",label:"风格",required:true},{type:"integer",name:"width",label:"宽度",min:1}]}];
+const out = process.argv[2] ?? ".tmp/creation";
+const heading = (page, name) => page.getByRole("heading", {name,exact:true});
+const button = (page, name) => page.getByRole("button", {name,exact:true});
+const shot = (page, theme, name) => page.screenshot({
+  path:path.join(out, [page.viewportSize().width,theme,name].join("-") + ".png"),
+});
+
+export async function openCreation(page, baseUrl, theme, scenario) {
+  let body = structuredClone(writing.readBody.response.body.data);
+  const writes = [], suggestions = [], submits = [], lookups = [];
+  let outcome = "recover";
+  if (scenario === "bound") body.text = "";
+  const fixture = {
+    endpoints:{"/api/ai/media/models":models},
+    init(snapshot, doc) {
+      const scene = doc();
+      if (scenario === "draft") {
+        scene.nodes[0].id = "empty";
+        delete scene.nodes[0].data.textPath;
+      }
+      if (scenario === "shared") scene.nodes[3].data.generation = {owner:13,key:"private"};
+      scene.nodes[0].position = { x: 132, y: 135 };
+      scene.nodes[1].position = { x: 525, y: 135 };
+      scene.nodes[3].position = { x: 865, y: 135 };
+      scene.nodes[2].position = { x: 650, y: 490 };
+      snapshot.text = JSON.stringify(scene);
+    },
+    async route({ req, route, pathname, searchParams, replay, ok, doc, snapshot }) {
+      if (pathname.endsWith("/files/read") && ["assets/story/content.md","assets/empty/content.md"].includes(searchParams.get("path"))) {
+        return route.fulfill({body:body.text}).then(()=>true);
+      }
+      if (scenario === "race" && pathname.endsWith("/files/write") && searchParams.get("expectedRevision") !== snapshot.revision) {
+        await replay(sample("canvas").stale);
+        return true;
+      }
+      if (scenario === "race" && outcome === "complete" && searchParams.has("snapshot") && pathname.endsWith("/files/read")) {
+        await new Promise(resolve=>setTimeout(resolve,150));
+        await ok(snapshot);
+        return true;
+      }
+      if (scenario === "history") {
+        const item = media.history.response.body.data;
+        if (pathname === "/api/asset-library/generation-history") {
+          await ok({items:[item],page:0,total:1,size:36});
+          return true;
+        }
+        if (pathname === media.history.request.url) { await replay(media.history); return true; }
+        if (pathname === "/api/asset-library/assets/art-1/raw") {
+          await route.fulfill({contentType:"video/mp4",body:readFileSync("apps/web/prototype/media/clip2.mp4")});
+          return true;
+        }
+        if (pathname === "/api/asset-library/assets/art-1/references/0/0") {
+          expect(searchParams.get("version")).toBe("1");
+          await route.fulfill({contentType:"image/jpeg",body:readFileSync("apps/web/prototype/media/scene1.jpg")});
+          return true;
+        }
+        if (pathname === history.prepare.request.url) {
+          expect(req.postDataJSON()).toEqual({...history.prepare.request.body,expectedRevision:"9",
+            idempotencyKey:expect.stringMatching(/^[a-f0-9-]{36}$/),sources:[{id:item.id,version:item.version}]});
+          await ok({...history.prepare.response.body.data,names:[item.displayName]});
+          return true;
+        }
+        if (pathname === history.confirm.request.url) {
+          expect(req.postDataJSON()).toEqual(history.confirm.request.body);
+          const scene = doc();
+          const {assetId,...value} = media.complete.response.body.data.resultAssets[0];
+          scene.nodes.push({...scene.nodes[3],id:"copy",position:{x:180,y:386},
+            data:{label:"镜头1 副本",prompt:"",mentions:[],parameters:{},outputs:{video:{dataType:"VIDEO",value}}}});
+          snapshot.text=JSON.stringify(scene);
+          snapshot.revision="10";
+          await ok({...history.confirm.response.body.data,revision:"10"});
+          return true;
+        }
+      }
+      if (pathname === media.preview.request.url) {
+        const data = req.postDataJSON();
+        expect(req.method()).toBe("POST");
+        expect(data).toEqual({...media.preview.request.body, modelId:doc().nodes[3].data.modelId,
+          ...doc().nodes[3].data.parameters, canvasInput:{...media.preview.request.body.canvasInput,revision:snapshot.revision}});
+        await replay(data.modelId === "textOnly" ? media.incompatible : media.preview);
+        return true;
+      }
+      if (pathname === media.submit.request.url) {
+        const data = req.postDataJSON();
+        const key = data.idempotencyKey;
+        expect(key).toMatch(/^[a-f0-9-]{36}$/);
+        expect(req.method()).toBe("POST");
+        expect(doc().nodes[3].data.generation).toEqual({owner:12,key});
+        expect(data).toEqual({...media.submit.request.body,idempotencyKey:key,
+          canvasInput:{ ...media.submit.request.body.canvasInput,revision:snapshot.revision }});
+        submits.push(data);
+        if (submits.length===1 && ["recover","retry"].includes(scenario)) await route.abort();
+        else await ok({...media.submit.response.body.data,idempotencyKey:key});
+        return true;
+      }
+      if (pathname.startsWith(media.submit.request.url+"/")) {
+        const key = submits.at(-1)?.idempotencyKey;
+        if (pathname.endsWith("/by-key")) {
+          expect(Object.fromEntries(searchParams)).toEqual({projectId:"8",idempotencyKey:key});
+          if(scenario==="retry" && submits.length===1) {
+            await replay(media.privateTask);
+            return true;
+          }
+        } else if (scenario==="shared") {
+          const expected = new URL(media.shared.request.url,"http://localhost");
+          expect(pathname).toBe(expected.pathname);
+          expect(Object.fromEntries(searchParams)).toEqual(Object.fromEntries(expected.searchParams));
+        } else if (pathname === media.cancel.request.url) {
+          expect(req.method()).toBe("POST");
+          outcome = "cancel";
+        } else expect(pathname).toBe(media.complete.request.url);
+        lookups.push(outcome);
+        const result = scenario==="shared" ? (outcome==="complete" ? media.shared.response.body.data :
+          {mediaType:"video",status:"running",resultFiles:[],resultAssets:[]}) :
+          {...media[outcome].response.body.data,idempotencyKey:key};
+        if (outcome === "complete" && doc().nodes[3].data.generation) {
+          const scene = doc();
+          const {assetId,...value} = result.resultAssets[0];
+          scene.nodes[3].data.outputs.video.value = value;
+          delete scene.nodes[3].data.generation;
+          snapshot.revision = String(Number(snapshot.revision)+1);
+          snapshot.text = JSON.stringify(scene);
+        }
+        await ok(result);
+        return true;
+      }
+      if (!pathname.startsWith("/api/workspaces/text/")) return false;
+      const data = req.postDataJSON();
+      expect(req.method()).toBe("POST");
+      if (scenario === "draft" || scenario === "bound") {
+        const fresh = scenario === "draft";
+        if (pathname === writing.readBody.request.url) {
+          expect(data.nodeId).toBe(body.source.nodeId);
+          await ok(body);
+        } else if (pathname === writing.suggest.request.url) {
+          expect(data).toEqual((fresh ? writing.draft : writing.full).request.body);
+          suggestions.push(data);
+          await replay(fresh ? writing.draft : writing.full);
+        } else {
+          expect(pathname).toBe(writing.firstSave.request.url);
+          const {range, ...expected} = writing.accept.request.body;
+          expect(data).toEqual(fresh ? writing.firstSave.request.body : {...expected,text:"月夜归海"});
+          writes.push(data);
+          if (fresh) {
+            const scene = doc();
+            scene.nodes[0].data.textPath = "assets/empty/content.md";
+            snapshot.text = JSON.stringify(scene);
+            snapshot.revision = "10";
+          }
+          body = {source:(fresh ? writing.firstSave : writing.accept).response.body.data,text:data.text};
+          await ok(body.source);
+        }
+        return true;
+      }
+      if (pathname === writing.readBody.request.url) {
+        expect(data).toMatchObject({ kind:"canvasText", canvas:{projectId:8,path:"book.json",fileId:"canvas-id"}, nodeId:"story" });
+        await ok(body);
+      } else if (pathname === writing.suggest.request.url) {
+        suggestions.push(data);
+        const entry = data.source.range ? writing.suggest : writing.full;
+        expect(data).toEqual(entry.request.body);
+        await replay(entry);
+      } else {
+        expect(pathname).toBe(writing.accept.request.url);
+        const {range,...full} = writing.accept.request.body;
+        const chosen = suggestions.at(-1).source.range;
+        expect(data).toEqual(chosen ? writing.accept.request.body : {...full,text:writing.full.response.body.data.text});
+        writes.push(data);
+        body = structuredClone(writing.after.response.body.data);
+        if (!chosen) body.text = data.text;
+        await replay(scenario === "stale" ? writing.stale : writing.accept);
+      }
+      return true;
+    },
+  };
+  return {...await openFourNodes(page,baseUrl,theme,true,fixture), writes, suggestions, submits, lookups, settle:value=>{outcome=value;}};
+}
+
+async function selectNight(page) {
+  await page.getByText("海🌙夜归",{exact:true}).evaluate(el => {
+    const node = el.firstChild;
+    window.getSelection().setBaseAndExtent(node, 1, node, 4);
+    el.dispatchEvent(new MouseEvent("mouseup",{bubbles:true}));
+  });
+}
+
+async function writingCheck(page, baseUrl, theme, scenario) {
+  const { errors, writes, suggestions } = await openCreation(page,baseUrl,theme,scenario);
+  try {
+    const write = button(page,"写作");
+    await heading(page,"剧本").click();
+    if (scenario === "draft" || scenario === "bound") {
+      await write.click();
+      await expect(page.getByText(scenario === "draft" ? "海上升起月亮。" : "月夜归海",{exact:true})).toBeVisible();
+      await expect(page.getByRole("dialog",{name:"修改建议"})).toHaveCount(0);
+      expect(writes.length).toBe(1);
+      expect(errors).toEqual([]);
+      return;
+    }
+    await expect(write).toBeEnabled();
+    await selectNight(page);
+    await shot(page,theme,"selection");
+    await expect(write).toBeEnabled();
+    await write.click();
+    const proposal = page.getByRole("dialog",{name:"修改建议"});
+    await expect(proposal).toContainText("海月夜归");
+    await shot(page,theme,"proposal");
+    await button(page,"放弃").click();
+    expect(writes).toHaveLength(0);
+    if (scenario==="full") {
+      await write.click();
+      await expect(proposal).toContainText("月夜归海");
+      await button(page,"接受").click();
+      await expect(proposal).toHaveCount(0);
+      expect(writes).toHaveLength(1);
+      await expect(page.getByText("月夜归海",{exact:true})).toBeVisible();
+      expect(errors).toEqual([]);
+      return;
+    }
+    await selectNight(page);
+    await page.getByText("海🌙夜归",{exact:true}).click();
+    await write.click();
+    await expect(proposal).toContainText("月夜归海");
+    await button(page,"放弃").click();
+    await selectNight(page);
+    await heading(page,"海").click();
+    await heading(page,"剧本").click();
+    await write.click();
+    await expect(proposal).toContainText("月夜归海");
+    await button(page,"放弃").click();
+    await selectNight(page);
+    await write.click();
+    await button(page,"接受").click();
+    expect(suggestions).toHaveLength(4);
+    if (scenario === "stale") {
+      await expect(proposal.getByRole("alert")).toContainText("冲突");
+      await expect(button(page,"接受")).toBeDisabled();
+      await expect(proposal).toContainText("海月夜归");
+      await shot(page,theme,"writing-conflict");
+      await button(page,"放弃").click();
+    }
+    await expect(proposal).toHaveCount(0);
+    await expect(page.getByText("海月夜归",{exact:true})).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(errors).toEqual([]);
+  } finally {
+    if (errors.length) console.error(errors);
+  }
+}
+
+async function settingsCheck(page,baseUrl,theme,scenario) {
+  const {errors,doc,calls} = await openCreation(page,baseUrl,theme,scenario);
+  const panel = page.getByRole("region",{name:/提示词面板/});
+  const choose = async (name,choice) => {
+    await panel.getByRole("button",{name:new RegExp(name)}).click();
+    await page.getByRole("option",{name:choice,exact:true}).click();
+  };
+  try {
+    await heading(page,"镜头1").click();
+    await button(page,"更多设置").click();
+    const summary = page.getByText("模型输入预览",{exact:true});
+    await expect(summary).toBeVisible();
+    const prompt = page.getByLabel("模型收到的文字");
+    await expect(prompt).toBeHidden();
+    await summary.click();
+    await expect(prompt).toHaveJSProperty("textContent",media.preview.response.body.data.text);
+    await expect(panel.getByText("图 1 · 海 · 参考图",{exact:true})).toHaveCount(1);
+    await expect(panel).toBeInViewport({ratio:1});
+    await shot(page,theme,"preview");
+    await choose("模型","纯文字");
+    await expect(panel.getByRole("alert")).toContainText(media.incompatible.response.body.message);
+    await expect(button(page,"重新生成")).toBeDisabled();
+    await choose("模型","工作流");
+    await button(page,"更多设置").click();
+    await expect(page.getByLabel("风格",{exact:true})).toBeVisible();
+    await expect(button(page,"重新生成")).toBeDisabled();
+    await page.getByLabel("风格",{exact:true}).fill("写实");
+    await button(page,"更多设置").click();
+    await page.getByLabel("宽度",{exact:true}).fill("1024");
+    await expect.poll(()=>doc().nodes[3].data.parameters).toEqual({ratio:"16:9",duration:6,other:{style:"写实",width:1024}});
+    await shot(page,theme,"workflow");
+    await page.reload();
+    await heading(page,"镜头1").click();
+    await expect(page.getByLabel("风格",{exact:true})).toHaveValue("写实");
+    await button(page,"更多设置").click();
+    await expect(page.getByLabel("宽度",{exact:true})).toHaveValue("1024");
+    await expect(panel.getByRole("button",{name:/时长/})).toContainText("6 秒");
+    expect(calls).not.toContain(media.submit.request.url);
+    expect(errors).toEqual([]);
+  } finally { if(errors.length) console.error(errors); }
+}
+
+async function generationCheck(page,baseUrl,theme,scenario) {
+  const {errors,doc,submits,lookups,settle,calls} = await openCreation(page,baseUrl,theme,scenario);
+  const generate = button(page,"重新生成");
+  const select = async () => heading(page,"镜头1").click();
+  const old = doc().nodes[3].data.outputs;
+  try {
+    await select();
+    if (scenario==="shared") {
+      await expect(page.getByText("其他成员正在生成")).toBeVisible();
+      await expect(generate).toBeDisabled();
+      await expect(button(page,"取消任务")).toHaveCount(0);
+      settle("complete");
+      await expect(generate).toBeEnabled();
+      expect(doc().nodes[3].data.outputs.video.value.resultId).toBe("new-film");
+      expect(submits).toHaveLength(0);
+      expect(errors).toEqual([]);
+      return;
+    }
+    await expect(generate).toBeEnabled();
+    await generate.click();
+    await expect.poll(()=>submits.length).toBe(1);
+    if (scenario==="retry") {
+      const retry = button(page,"按原请求重试");
+      await expect(retry).toBeEnabled({timeout:10000});
+      await expect(generate).toBeDisabled();
+      expect(submits).toHaveLength(1);
+      await retry.click();
+      await expect.poll(()=>submits.length).toBe(2);
+      expect(submits[1]).toEqual(submits[0]);
+      await expect(page.getByText(/生成中 60%/)).toBeVisible();
+      expect(errors).toEqual([]);
+      return;
+    }
+    await expect(page.getByText(/生成中 60%/)).toBeVisible();
+    expect(doc().nodes[3].data.outputs).toEqual(old);
+    await shot(page,theme,"generating");
+    await page.reload();
+    await select();
+    await expect(page.getByText(/生成中 60%/)).toBeVisible();
+    if (scenario === "race") {
+      const input = page.getByRole("textbox",{name:"创作提示词"});
+      settle("complete");
+      await page.waitForResponse(response => response.url().includes("/tasks/by-key"));
+      await input.fill("交付时保留的新提示");
+      await expect.poll(()=>doc().nodes[3].data.prompt).toBe("交付时保留的新提示");
+      await expect(generate).toBeEnabled();
+      expect(doc().nodes[3].data.outputs.video.value.resultId).toBe("new-film");
+      expect(submits.length).toBe(1);
+      expect(errors).toEqual([]);
+      return;
+    }
+    if (scenario === "cancel") await button(page,"取消任务").click();
+    else settle("fail");
+    const message = scenario === "cancel" ? "生成已取消" : media.fail.response.body.data.errorMessage;
+    await expect(page.getByText(message,{exact:true})).toBeVisible();
+    await page.reload();
+    await select();
+    await expect(page.getByText(message,{exact:true})).toBeVisible();
+    await expect(generate).toBeEnabled();
+    const count = lookups.length;
+    await expect.poll(()=>doc().nodes[3].data.outputs).toEqual(old);
+    await shot(page,theme,"terminal");
+    expect(submits.length).toBe(1);
+    expect(lookups.length).toBe(count);
+    settle("recover");
+    await generate.click();
+    await expect.poll(()=>submits.length).toBe(2);
+    expect(submits[1].idempotencyKey).not.toBe(submits[0].idempotencyKey);
+    await expect(page.getByText(/生成中 60%/)).toBeVisible();
+    const input = page.getByRole("textbox",{name:"创作提示词"});
+    await input.fill("下次生成使用新提示");
+    await expect.poll(()=>doc().nodes[3].data.prompt).toBe("下次生成使用新提示");
+    const writes = calls.filter(x=>x.endsWith("/files/write")).length;
+    settle("complete");
+    await expect.poll(()=>doc().nodes[3].data.outputs.video.value.resultId).toBe("new-film");
+    await expect(generate).toBeEnabled();
+    await expect(input).toHaveValue("下次生成使用新提示");
+    expect(calls.filter(x=>x.endsWith("/files/write"))).toHaveLength(writes);
+    expect(submits.length).toBe(2);
+    expect(errors).toEqual([]);
+  } finally { if(errors.length) console.error(errors); }
+}
+
+async function branchCheck(page,baseUrl,theme,scenario) {
+  const {doc,errors,submits} = await openCreation(page,baseUrl,theme,scenario);
+  const original = doc().nodes[1];
+  for (const [command,type] of [["创作图片","imageNode"],["生成视频","videoNode"]]) {
+    if (type === "videoNode") await button(page,"适应画布").click();
+    await heading(page,"海").click();
+    await button(page,command).click();
+    await expect(page.getByRole("textbox",{name:"创作提示词"})).toHaveValue("@海");
+    await expect.poll(()=>doc().nodes.at(-1).type).toBe(type);
+    const target = doc().nodes.at(-1);
+    expect(target.data.mentions).toEqual([{sourceId:"img",start:0,end:2}]);
+    expect(doc().edges.at(-1)).toMatchObject({source:"img",target:target.id});
+    for (const n of doc().nodes.slice(0,-1)) {
+      const p = n.position,q = target.position;
+      expect(p.x+n.width<=q.x || q.x+target.width<=p.x || p.y+n.height<=q.y || q.y+target.height<=p.y).toBe(true);
+    }
+    expect(doc().nodes[1]).toEqual(original);
+    await shot(page,theme,"branch-"+type);
+    await page.getByRole("textbox",{name:"创作提示词"}).press("Escape");
+  }
+  expect(submits.length).toBe(0);
+  expect(errors).toEqual([]);
+}
+
+async function historyCheck(page,baseUrl,theme,scenario) {
+  const {errors,submits,doc}=await openCreation(page,baseUrl,theme,scenario);
+  try {
+    await button(page,"素材库").click();
+    await button(page,"查看 镜头1").click();
+    const detail = page.getByRole("dialog",{name:"生成详情"});
+    await expect(detail.getByLabel("提示词原文")).toHaveJSProperty("textContent",media.history.response.body.data.originalPrompt);
+    await detail.getByLabel("直接参考").getByText("海",{exact:true}).click();
+    await expect(detail.getByText("参考图 · 图 1",{exact:true})).toBeVisible();
+    await expect(detail.getByText(/提及 2 次/)).toBeVisible();
+    await shot(page,theme,"snapshot");
+    await detail.getByRole("button",{name:"添加到画布",exact:true}).click();
+    await button(page,"确认添加").click();
+    await expect(heading(page,"镜头1 副本")).toBeVisible();
+    expect(doc().nodes[3].data.outputs.video.value.resultId).toBe("film1");
+    expect(doc().nodes.at(-1).data.outputs.video.value.resultId).toBe("new-film");
+    expect(submits.length).toBe(0);
+    expect(errors).toEqual([]);
+  } finally { if(errors.length) console.error(errors); }
+}
+
+async function main() {
+  mkdirSync(out,{recursive:true});
+  const {server,baseUrl} = await startStaticServer();
+  const browser = await launchBrowser();
+  try {
+    const cases = { full:writingCheck,shared:generationCheck,retry:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
+      for (const [name,check] of Object.entries(cases)) {
+        if (process.argv[3] && (!process.argv[3].split(",").includes(name) || w !== 1280 || theme !== "dark")) continue;
+        const page = await browser.newPage(pageOptions(w,h,theme));
+        try {
+          await check(page,baseUrl,theme,name);
+          console.log(w,theme,name,"通过");
+        } catch (error) {
+          await shot(page,theme,name+"-failed");
+          throw error;
+        } finally { await page.close(); }
+      }
+    }
+  } finally { await browser.close(); server.close(); }
+}
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) await main();

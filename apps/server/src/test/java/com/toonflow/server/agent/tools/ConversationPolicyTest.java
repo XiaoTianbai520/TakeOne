@@ -61,7 +61,7 @@ class ConversationPolicyTest {
     @Test
     void exportAndExportRetryCannotAuthorizePaidGeneration() {
         for (String instruction : List.of("重试导出视频", "重试视频导出", "请把当前剪辑导出", "合成视频",
-                "网络恢复后请重试导出成片", "请把当前剪辑导出成片", "只导出当前剪辑器的成片", "请将时间轴导出为 MP4",
+                "网络恢复后请重试导出成片", "请把当前剪辑导出成片", "请拼接视频", "请把这三段视频拼接成片", "重试拼接视频",
                 "Please export the video", "Retry export video")) {
             var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
                     new CompletableFuture<>(), () -> {}, Set.of("video"));
@@ -86,7 +86,7 @@ class ConversationPolicyTest {
 
     @Test
     void exportWaitsForConfirmationButDoesNotRequireVideoGeneration() {
-        for (var instruction : List.of("等我确认后再导出成片到画布", "先等我同意，然后再导出视频", "如果我批准，再导出成片")) {
+        for (var instruction : List.of("只导出当前剪辑器的成片", "请将时间轴导出为 MP4", "先别拼接视频", "如何拼接视频", "等我确认后再导出成片到画布", "先等我同意，然后再导出视频", "如果我批准，再导出成片")) {
             var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
                     new CompletableFuture<>(), () -> {});
             assertThatThrownBy(policy::requireExport).as(instruction).isInstanceOf(IllegalStateException.class);

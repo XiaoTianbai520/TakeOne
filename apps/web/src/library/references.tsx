@@ -46,7 +46,7 @@ export function References({ item }: { item: Work }) {
             {ref.description && <p className="col-span-2 max-h-24 overflow-auto text-xs leading-5 whitespace-pre-wrap text-muted wrap-anywhere">{ref.description}</p>}
             {ref.parts.map((part, index) => {
               const url = referenceUrl(item, ordinal, index);
-              const sent = part.inputIndex == null ? "未发送" : numbers[part.kind] + " " + part.inputIndex;
+              const sent = part.inputIndex == null ? "未发送" : numbers[part.kind] + " " + (part.inputIndex + 1);
               const name = ref.name + " · " + part.role;
               return <figure key={url} className={part.kind === "image" && ref.parts.filter(p => p.kind === "image").length > 1
                 ? "min-w-0" : "col-span-2 min-w-0"}>

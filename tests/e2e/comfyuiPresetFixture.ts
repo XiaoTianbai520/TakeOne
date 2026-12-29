@@ -54,9 +54,9 @@ export async function installCreatorPresets(page: Page, endpointUrl: string, fam
   return instanceId;
 }
 
-export async function openGenerator(page: Page, type: string, label: string, index = 0) {
-  await page.getByRole("button", { name: "编辑" + type + "生成", exact: true }).nth(index).click();
-  const dialog = page.getByRole("dialog", { name: type + "生成" });
-  await expect(dialog.getByRole("button", { name: /生成模型/ })).toContainText(label);
-  return dialog;
+export async function openGenerator(page: Page, title: string, label: string) {
+  await page.getByRole("heading", { name:title, exact:true }).click();
+  const panel = page.getByRole("region", {name:/提示词面板/});
+  await expect(panel.getByRole("button", {name:/模型/})).toContainText(label);
+  return panel;
 }
