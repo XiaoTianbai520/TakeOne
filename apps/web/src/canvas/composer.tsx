@@ -80,7 +80,10 @@ export function Composer({ node: rendered, task, onSubmit }: {
   const form = selected ? modelParameters(selected.type, selected, parameters, change =>
     patch({ parameters: { ...parameters, ...change } })) : undefined;
   const refs = useReferenceInput(node, selected, parameters);
-  const problem = form?.problems.length ? form.problems.join("。") + "。请调整参数或切换模型。"
+  const unsupported = k === "text" ? sources.filter(source => source.type !== "textNode") : [];
+  const problem = unsupported.length
+    ? "写作只支持文本参考，请移除" + unsupported.map(source => nameOf(source) + "「" + label(source) + "」").join("、") + "。"
+    : form?.problems.length ? form.problems.join("。") + "。请调整参数或切换模型。"
     : selected ? refs.problem : model || !node.data?.modelId ? "" : "当前模型不可用，请更换模型。";
   function insert(a: CanvasNode) {
     const el = ref.current!,

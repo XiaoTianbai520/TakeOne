@@ -666,6 +666,26 @@ async function editFocusCheck(page, baseUrl, theme) {
   await expect(action).toBeFocused();
   expect(errors).toEqual([]);
 }
+async function textMediaCheck(page,baseUrl,theme) {
+  const {errors,suggestions} = await openCreation(page,baseUrl,theme,"textMedia");
+  await heading(page,"剧本").click();
+  const panel = page.getByRole("region",{name:/提示词面板/});
+  const write = button(page,"写作");
+  await expect(write).toBeEnabled();
+  for (const [type,name] of [["图片","海"],["视频","镜头1"]]) {
+    await button(page,"添加参考").click();
+    await button(page,type+" · "+name).click();
+    await expect(write).toBeDisabled();
+    await expect(panel.getByRole("alert")).toContainText(name);
+    await expect(panel.getByRole("alert")).toContainText("移除");
+    await page.getByRole("textbox",{name:"创作提示词"}).press("Control+Enter");
+    await button(page,"移除参考 "+name).click();
+    await expect(write).toBeEnabled();
+  }
+  expect(suggestions).toHaveLength(0);
+  expect(errors).toEqual([]);
+}
+
 async function main() {
   mkdirSync(out,{recursive:true});
   const {server,baseUrl} = await startStaticServer();
@@ -673,7 +693,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;
