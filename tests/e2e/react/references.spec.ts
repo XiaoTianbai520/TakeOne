@@ -8,7 +8,7 @@ import { configuredMember } from "./account";
 
 const historyUrl = "/api/asset-library/generation-history";
 
-test("同名复制按副本身份提及，重复出现只取一份，普通手写同名不绑定",async ({page})=>{
+test("同名复制先拒绝冲突，改名后按副本身份提及，重复出现只取一份，普通手写同名不绑定",async ({page})=>{
   const provider = await recordingProvider();
   try {
     const {projectId,path,read,write,ids} = await dressScene(page,"explicit_97",provider.baseUrl);
@@ -16,8 +16,11 @@ test("同名复制按副本身份提及，重复出现只取一份，普通手�
     const doc = await read();
     const copy = {...doc.nodes[0],id:"independent",position:{x:800,y:540}};
     doc.nodes.push(copy);
-    const prompt = "@夏禾和@夏禾，手写 @夏禾";
-    const mentions = [{sourceId:copy.id,start:0,end:3},{sourceId:copy.id,start:4,end:7}];
+    const conflict = await editableCanvas(page, projectId, path);
+    expect(await conflict.writeStatus(doc)).toBe(400);
+    copy.data = { ...copy.data, label: "夏禾 1" };
+    const prompt = "@夏禾 1和@夏禾 1，手写 @夏禾";
+    const mentions = [{sourceId:copy.id,start:0,end:5},{sourceId:copy.id,start:6,end:11}];
     Object.assign(doc.nodes.at(-2).data,{providerId:"atelier",modelId:"color",parameters:{ratio:"4:3"},prompt,mentions});
     doc.edges = [{id:"copy-reference",source:copy.id,target:"shot"}];
     await write(doc);
@@ -130,7 +133,11 @@ test("生成快照只保留直接的上一件成品，删除上游历史和逻�
     current.doc.nodes = current.doc.nodes.filter((n:{id:string})=>n.id==="final");
     current.doc.edges = [];
     current.doc.nodes[0].data.mentions = [];
-    await current.write(current.doc);
+    const remaining = await current.write(current.doc);
+    // 删除节点后的撤销期仍需可读。删除整个隔离画布后才应拒绝原逻辑路径。
+    await expect(await page.request.delete("/api/workspaces/files/remove", {
+      data: { projectId, path, expectedFileId: remaining.fileId, expectedRevision: remaining.revision },
+    })).toBeOK();
     expect((await page.request.get("/api/workspaces/files/read",{params:{projectId,path:previous.url}})).status()).toBe(404);
     expect((await page.request.get(source+"/raw")).status()).toBe(404);
     const detail = (await (await page.request.get(historyUrl+"/"+final.assetId)).json()).data;
@@ -228,7 +235,29 @@ test("选中直接导出与历史重新添加的合成视频均显示提示词�
   for (const reopened of [false, true]) {
     await page.reload();
     for (const title of titles) {
-      await page.getByRole("heading", { name: title, exact: true }).click();
+      const heading = page.getByRole("heading", { name: title, exact: true });
+      await expect(heading).toBeInViewport({ ratio: 1 });
+      if (reopened && title === titles[1]) {
+        await page.getByLabel("创作提示词").press("Escape");
+        await expect(page.getByLabel("创作提示词")).toHaveCount(0);
+      }
+      if (!reopened && title === titles[1]) {
+        // 第一张卡的提示词仍有焦点时，直接从第二张卡的可见标题切换，再回到第一张。
+        const first = page.getByRole("heading",{name:titles[0],exact:true});
+        await heading.click({position:{x:10,y:8}});
+        await expect(page.getByRole("region",{name:titles[1]+" 视频提示词面板"})).toBeVisible();
+        await first.click({position:{x:10,y:8}});
+        const field = page.getByLabel("创作提示词");
+        await field.focus();
+        await expect(field).toHaveValue("续写 "+titles[0]);
+        await heading.click({ modifiers: ["Control"], position: { x: 10, y: 8 } });
+        await expect(page.getByRole("button", { name: "拼接视频", exact:true })).toBeVisible();
+        await expect(page.getByLabel("创作提示词")).toHaveCount(0);
+        for (const name of titles) {
+          await expect(page.getByRole("group", { name, exact:true }).locator("video")).toHaveJSProperty("paused", true);
+        }
+      }
+      await heading.click(reopened ? {} : { position: { x: 10, y: 8 } });
       const panel = page.getByRole("region", { name: `${title} 视频提示词面板`, exact: true });
       await expect(panel).toBeVisible();
       await expect(panel.getByRole("button",{name:"重新生成",exact:true})).toBeDisabled();

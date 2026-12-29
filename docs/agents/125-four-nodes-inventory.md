@@ -5,6 +5,7 @@
 | 对象 | 需配对的身份和内容 | 切换影响和保留要求 |
 | --- | --- | --- |
 | 画布与正文 | 按项目、文件 ID、修订行 ID、版本核对 workspace_file、workspace_file_revision 和 RustFS 原文。以 canvas_text_binding 核对节点、角色和正文或原件 ID，另列 private_markdown | 旧节点、端口、组装字段、候选数组、剪辑草稿可能只存在于历史 JSON。四类节点接口拒绝旧结构，禁止按路径重建或用空画布覆盖。私人附件、正文与导入原件分别保护。 |
+| 旧分组 | 按每个文件及历史版本列出 `canvasGroup`、成员 `parentNode`、组内相对坐标、嵌套关系和跨组引用 | 四类节点格式不接受旧分组。移除分组或直接套用相对坐标会破坏编排和定位。保留原文件、历史、正文和媒体持有关系，不自动展平或覆盖。 |
 | 主体 | personal_subject、personal_subject_part 按本人、主体 ID 和序号，canvas_subject_pin 按文件、媒体、来源，canvas_media.embedded_subject 与 asset_delete_confirmation.subject_id | 退休的保存、搜索、放入和删除入口不再操作主体。主体引用的内容可能被原素材、作品和其他人的已授权副本共同持有。旧确认令牌不能改作删除素材。 |
 | 多候选与生成 | canvas_candidate_pin 的文件、节点、媒体、任务、output_index，画布的 candidates 和 selectedCandidateIndex，media_generation_task 的请求及结果、asset_item 的任务及输出序号，generation_reference 的任务或作品、ordinal、category 和 part_index | 单项、未选中项、已失去上游的参考快照均需逐一核对。不能依据下标或同名文件选出当前结果。保留生成任务、原文、作品及个人另存的授权快照。 |
 | 剪辑与成片 | 逐版检查剪辑器、时间轴和草稿。核对 canvas_timeline_pin、canvas_timeline_empty_undo、canvas_media 的 timeline 字段、composition_job、composition_input、composition_output_attempt 及已发布 asset_item | 分开统计采用版本、撤销期、排队和执行中任务、失败暂存、成功作品与已交付节点。即使原片或编辑节点已删除，仍需保留作业输入、可授权成片、历史和独立副本。不能按文件名重新定位。 |

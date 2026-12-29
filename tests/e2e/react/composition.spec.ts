@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 import { placeFixtures } from "./placement";
-import { completed, edit, history, jobs, path, prepare, read, write, type Shot } from "./spliceFixture";
+import { completed, edit, history, jobs, path, prepare, query, read, write, type Shot } from "./spliceFixture";
 
 test("助手仅凭本轮授权拼接，交付重开、撤权隔离与私人保存的独立成片", async ({page,browser})=>{
   test.setTimeout(180_000);
@@ -138,6 +138,54 @@ test("多选排序、裁剪和预览不写入原片，版本冲突不能追加�
   expect((await listed.json()).data.total).toBe(0);
 });
 
+async function replayWithoutOutput(canvas:Awaited<ReturnType<typeof prepare>>,receipt:import("@playwright/test").Response,status:"failed"|"cancelled") {
+  const {page,projectId} = canvas;
+  const {id} = (await receipt.json()).data;
+  const request = receipt.request();
+  const replay = await page.request.post(jobs,{
+    headers:{"Idempotency-Key":(await request.headerValue("idempotency-key"))!},
+    data:request.postDataJSON(),
+  });
+  await expect(replay).toBeOK();
+  const job = (await replay.json()).data;
+  expect(job).toMatchObject({id,replayed:true,status});
+  expect(job.result ?? null).toBeNull();
+  expect(job.outputAssetId ?? null).toBeNull();
+  const listed = await page.request.get(history,{params:{projectId,origin:"composed"}});
+  await expect(listed).toBeOK();
+  expect((await listed.json()).data).toMatchObject({total:0,items:[]});
+}
+
+test("拼接受理后移除并同名重建画布，交付失败且重放不能写入替身",async ({page})=>{
+  test.setTimeout(180_000);
+  await configuredMember(page,"splice_failed_130");
+  const canvas = await prepare(page);
+  const {projectId,payload} = canvas;
+  const modal = await edit(page);
+  const submission = page.waitForResponse(r=>new URL(r.url()).pathname===jobs && r.request().method()==="POST");
+  await modal.getByRole("button",{name:"开始拼接"}).click();
+  const receipt = await submission;
+  expect(receipt.status()).toBe(200);
+  const {id,status} = (await receipt.json()).data;
+  expect(["queued","running"]).toContain(status);
+  await expect(await page.request.delete("/api/workspaces/files/remove",{data:{
+    projectId,path,expectedFileId:payload.canvasFileId,expectedRevision:payload.canvasRevision,
+  }})).toBeOK();
+  const blank = {toonflowCanvas:true,nodes:[],edges:[],viewport:{x:0,y:0,zoom:1}};
+  await expect(await page.request.put("/api/workspaces/files/write",{
+    params:{projectId,path,exclusive:true},data:Buffer.from(JSON.stringify(blank)),
+  })).toBeOK();
+  const replacement = await read(canvas);
+  expect(replacement.fileId).not.toBe(payload.canvasFileId);
+  expect(JSON.parse(replacement.text)).toEqual(blank);
+  await expect.poll(async()=> (await query(canvas,id)).status,{timeout:120_000}).toBe("failed");
+  const failed = await query(canvas,id);
+  expect(failed.errorCode).toBe("WRITE_FAILED");
+  await expect(modal.getByRole("alert")).toContainText(failed.errorMessage);
+  await replayWithoutOutput(canvas,receipt,"failed");
+  expect(await read(canvas)).toEqual(replacement);
+});
+
 test("拼接取消以服务端终态为准，失败或取消不新增交付，主动重做换键",async ({page})=>{
   test.setTimeout(180_000);
   await configuredMember(page,"splice_cancel_128");
@@ -155,8 +203,7 @@ test("拼接取消以服务端终态为准，失败或取消不新增交付，�
   if (terminal.status==="cancelled") {
     await expect(modal).toContainText("拼接已取消");
     expect(JSON.parse((await read(canvas)).text).nodes).toEqual(canvas.nodes);
-    const listed = await page.request.get(history,{params:{projectId:canvas.projectId,origin:"composed"}});
-    expect((await listed.json()).data.total).toBe(0);
+    await replayWithoutOutput(canvas,receipt,"cancelled");
     const second = submit();
     await modal.getByRole("button",{name:"开始拼接"}).click();
     const retry = await second;

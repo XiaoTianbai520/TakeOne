@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
 import { completed, dialog, edit, history, jobs, path, prepare, read, withMovie, write, type Canvas, type Shot } from "./spliceFixture";
@@ -26,6 +27,7 @@ function inspect(bytes: Buffer, muted: boolean) {
     expect(colors).toEqual(["green","green","red","red","blue","blue"]);
     expect(frame(8,24)).toBe("black");
     expect(frame(8,video.height-24)).toBe("black");
+    const soundHz: number[] = [];
     if (!muted) {
       const bytes = execFileSync("ffmpeg",["-v","error","-i",file,"-map","0:a:0","-ac","1","-ar","8000","-f","s16le","pipe:1"]);
       const pcm = new Int16Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/2);
@@ -34,10 +36,16 @@ function inspect(bytes: Buffer, muted: boolean) {
       for (const [at,freq] of [[6.04,440],[9.75,440],[10.04,880],[15.75,880]]) {
         const slice = pcm.slice(Math.round(at*8000),Math.round((at+0.2)*8000));
         const crossings = slice.filter((sample,i)=>i>0 && slice[i-1]<0 && sample>=0).length;
+        soundHz.push(crossings*5);
         expect(Math.abs(crossings*5-freq)).toBeLessThanOrEqual(10);
       }
     }
-    console.log("[paired-export]",{video,colors,muted});
+    const directory = process.env.PAIRED_WITNESS;
+    if (directory) {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "probe-" + video.height + ".json"),
+        JSON.stringify({ streams, colors, muted, soundHz }, null, 2));
+    }
   });
 }
 
@@ -144,7 +152,11 @@ async function openHistory(page:Page, movie:Awaited<ReturnType<typeof delivered>
   await expect(video).toHaveJSProperty("paused",false);
   const download = page.waitForEvent("download");
   await detail.getByRole("link",{name:"下载",exact:true}).click();
-  expect(readFileSync(await (await download).path()).equals(movie.bytes)).toBe(true);
+  const file = await download;
+  expect(readFileSync(await file.path()).equals(movie.bytes)).toBe(true);
+  if (process.env.PAIRED_WITNESS) {
+    await file.saveAs(join(process.env.PAIRED_WITNESS, "download-" + movie.result.height + ".mp4"));
+  }
   return detail;
 }
 
@@ -159,10 +171,12 @@ test("拼接真实三段视频，裁头后交付 16 秒，移除原片后从历�
     if(req.method()==="POST" && [jobs,"/api/ai/media/tasks"].includes(pathname)) actions.push(pathname);
   });
   const modal = await edit(page);
+  const start = Date.now();
   await modal.getByRole("button",{name:"播放预览"}).click();
   const video = modal.getByLabel("拼接预览");
   for(const width of [180,320,240]) await expect(video).toHaveJSProperty("videoWidth",width,{timeout:9000});
   await expect(modal.getByRole("button",{name:"播放预览"})).toBeVisible({timeout:9000});
+  expect(Math.abs(Date.now() - start - 16_000)).toBeLessThan(1500);
   expect(actions).toEqual([]);
   const submit = page.waitForResponse(r=>new URL(r.url()).pathname===jobs);
   await modal.getByRole("button",{name:"开始拼接"}).click();
@@ -221,9 +235,15 @@ test("静音方形成片丢失受理响应，等待已交付后按原键原包�
   await modal.getByText("保留原声",{exact:true}).click();
   const lost = await loseReceipt(canvas);
   expect(lost.payload).toEqual({...canvas.payload,keepOriginalAudio:false,aspectRatio:"1:1"});
+  const snapshot = await read(canvas);
+  expect(snapshot.revision).toBe(lost.payload.canvasRevision);
+  const moved = JSON.parse(snapshot.text);
+  moved.nodes[0].position.x += 20;
+  await write(canvas,snapshot,moved);
   const movie = await retryAfterDelivery(canvas,lost);
   const doc = JSON.parse((await read(canvas)).text);
   expect(doc.nodes.filter((n:Shot)=>n.data.origin==="composed")).toEqual([movie.node]);
+  expect(doc.nodes.filter((n:Shot)=>n.id!==movie.node.id)).toEqual(moved.nodes);
   const params = {projectId:canvas.projectId,mediaType:"video"};
   const generated = await page.request.get(history,{params:{...params,origin:"generated"}});
   expect((await generated.json()).data).toMatchObject({total:0,items:[]});

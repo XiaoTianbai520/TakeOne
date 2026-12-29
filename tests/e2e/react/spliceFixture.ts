@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, unlinkSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page } from "../browserTest";
@@ -33,7 +33,7 @@ export async function write({page,projectId}: Canvas, snapshot:Snapshot, doc:obj
 
 export function withMovie<T>(run:(file:string)=>T) {
   const file = join(tmpdir(),crypto.randomUUID()+".mp4");
-  try { return run(file); } finally { unlinkSync(file); }
+  try { return run(file); } finally { rmSync(file,{force:true}); }
 }
 
 // 红片头两秒为黄色，只有裁剪生效后红色才会直接接在绿段之后。
@@ -41,13 +41,10 @@ const samples = [
   ["红","red","320x180","24","440"], ["绿","lime","180x320","30",""], ["蓝","blue","240x240","25","880"],
 ];
 function video([,color,size,rate,tone]:string[]) {
-  return withMovie(file => {
-    execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","color=c="+color+":size="+size+":rate="+rate,
-      ...(tone ? ["-f","lavfi","-i","sine=frequency="+tone+":sample_rate=48000","-c:a","aac"] : []),
+  return execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","color=c="+color+":size="+size+":rate="+rate,
+      ...(tone ? ["-f","lavfi","-i","sine=frequency="+tone+":sample_rate=48000:duration=5.96","-c:a","aac"] : []),
       ...(color === "red" ? ["-vf","drawbox=color=yellow:t=fill:enable='lt(t,2)'"] : []),
-      "-t","6","-c:v","libx264","-pix_fmt","yuv420p","-bf","0","-movflags","+faststart",file]);
-    return readFileSync(file);
-  });
+      "-t","6","-c:v","libx264","-pix_fmt","yuv420p","-bf","0","-movflags","+frag_keyframe+delay_moov","-f","mp4","pipe:1"]);
 }
 
 export async function prepare(page:Page) {

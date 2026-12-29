@@ -25,7 +25,7 @@ export async function waitForCompletedTask(request: APIRequestContext, identity:
     const response = await request.get(lookup, { params: identity, timeout });
     const task = checkTask(response.status(), await response.json());
     if (activeStatuses.has(task.status)) return false;
-    if (task.status !== "completed" || !task.resultFiles?.length || !task.resultAssets?.length) {
+    if (task.status !== "completed" || task.resultFiles?.length !== 1 || task.resultAssets?.length !== 1) {
       throw new Error("生成任务查询未返回完成的产物");
     }
     completed = task;

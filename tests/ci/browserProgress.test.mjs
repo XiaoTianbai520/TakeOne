@@ -77,6 +77,11 @@ test("主动查询只按项目与幂等键等待已提交任务，返回首次�
     } };
   }
   assert.deepEqual(await waitForCompletedTask(requests(response(running)), identity), done);
+  for (const invalid of [{ resultFiles: [] }, { resultAssets: [] }, { resultFiles: ["a", "b"] },
+    { resultAssets: [{ assetId: "a" }, { assetId: "b" }] }]) {
+    const malformed = response({ code: 200, data: { ...done, ...invalid } });
+    await assert.rejects(waitForCompletedTask(requests(malformed), identity), /生成任务查询未返回完成的产物/);
+  }
   await assert.rejects(waitForCompletedTask(requests(response(missing, 404)), identity), /404/);
   await assert.rejects(waitForCompletedTask(requests(response({ code: 200, data: null })), identity), /任务查询/);
 });
