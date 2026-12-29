@@ -7,7 +7,7 @@ export type Navigate = (
   path: string,
   nodeId?: string,
   script?: boolean | OpenNodeMode,
-  expected?: { canvasFileId?: string; fileId?: string },
+  expected?: { canvasFileId?: string; fileId?: string; composed?: boolean; exportJobId?: string },
 ) => Promise<boolean>;
 
 type Opener = {

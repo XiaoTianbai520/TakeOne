@@ -172,11 +172,11 @@ function Composition({ projectId, jobId }: { projectId: number; jobId: string })
   if (deliveryItem && deliveryItem.projectId !== projectId) {
     return <p role="alert">未找到交付成片，请在素材库中查看。</p>;
   }
-  const canvasPath = deliveryItem?.path ?? result?.canvasPath;
-  const canvasFileId = deliveryItem?.fileId ?? result?.canvasFileId;
-  const exportedNodeId = deliveryItem?.exportedNodeId ?? deliveryItem?.nodeId ?? result?.exportedNodeId;
+  const canvasPath = result?.canvasPath;
+  const canvasFileId = result?.canvasFileId;
+  const exportedNodeId = result?.exportedNodeId;
 
-  if (!canvasPath || !canvasFileId || !exportedNodeId) {
+  if (!canvasPath || !canvasFileId || !result?.canvasRevision || !exportedNodeId) {
     return <p role="alert">未找到交付成片，请在素材库中查看。</p>;
   }
   return (
@@ -184,7 +184,7 @@ function Composition({ projectId, jobId }: { projectId: number; jobId: string })
       variant="secondary"
       className="max-w-full"
       isDisabled={busy}
-      onPress={() => void openNode(canvasPath, exportedNodeId, "locate", { canvasFileId })}>
+      onPress={() => void openNode(canvasPath, exportedNodeId, "locate", { canvasFileId, exportJobId:job.id })}>
       <Film size={16} />
       <span className="truncate" title={canvasPath}>在画布查看成片</span>
     </Button>

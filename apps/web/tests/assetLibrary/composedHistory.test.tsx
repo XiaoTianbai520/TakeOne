@@ -142,9 +142,7 @@ const composedDetail60s: GenerationHistoryDetail = {
   canvasPath: "ep1.json",
   canvasFileId: "canvas-file-10",
   exportedNodeId: "node-60s",
-  sourceEditorNodeId: "ed-1",
   canLocateOnCanvas: true,
-  canOpenEditor: true,
 };
 
 function wrapWithProviders(
@@ -267,7 +265,7 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     const countBefore = editor.store.getState().document.nodes.length;
     // 点击定位到画布 -> 定位原 60s 节点，不创建副本
     fireEvent.click(screen.getByRole("button", { name: "定位到画布" }));
-    expect(openNode).toHaveBeenCalledWith("ep1.json", "node-60s", "locate", { canvasFileId: "canvas-file-10" });
+    await waitFor(() => expect(openNode).toHaveBeenCalledWith("ep1.json", "node-60s", "locate", { canvasFileId: "canvas-file-10", composed:true }));
     await waitFor(() => {
       expect(close).toHaveBeenCalled();
       expect(closeLibrary).toHaveBeenCalled();
@@ -292,8 +290,27 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     expect(screen.getByRole("button", { name: "添加到画布" })).toBeTruthy();
   });
 
+  it("历史打开后原成片被替换，不再定位同 ID 的新作品", async () => {
+    const editor = makeCanvasEditor();
+    mockRequest.mockResolvedValue(composedDetail60s);
+    render(wrapWithProviders(
+      <MediaDetail id="hist-60s" generated close={vi.fn()} onEdited={vi.fn()} />,
+      { editor },
+    ));
+    expect(await screen.findByRole("button", {name:"定位到画布"})).toBeTruthy();
+    editor.edit(doc => ({ ...doc, nodes:doc.nodes.map(n => ({...n, data:{
+      ...n.data, origin:undefined, exportJobId:undefined,
+      outputs:{video:{dataType:"VIDEO", value:{resultId:"other",version:1,mimeType:"video/mp4",
+        durationMs:2000,url:"assets/canvas-media/other"}}},
+    }})) }),true);
+    await editor.flush();
+    await waitFor(() => expect(screen.queryByRole("button", {name:"定位到画布"})).toBeNull());
+    expect(screen.getByRole("link",{name:"下载"})).toBeTruthy();
+    expect(screen.getByRole("button",{name:"添加到画布"})).toBeTruthy();
+  });
+
   it("「添加到画布」仅提交 sources=[{id, version}]，绝不传 draft 恢复时间轴或生成快照", async () => {
-    const editor = makeCanvasEditor({ includeVideoNode: false, includeEditorNode: false });
+    const editor = makeCanvasEditor({ includeVideoNode: false });
     const prepareCalls: Array<Record<string, unknown>> = [];
     mockRequest.mockImplementation(async (cfg: { method?: string; url: string; data?: Record<string, unknown> }) => {
       if (cfg.url === "/api/asset-library/generation-history/hist-60s") {
@@ -409,13 +426,13 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "定位到画布" }));
-    expect(close).toHaveBeenCalled();
+    await waitFor(() => expect(close).toHaveBeenCalled());
     expect(closeLibrary).toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith("/workspace?projectId=10", {
       state: {
         path: "ep1.json",
         canvasFileId: "canvas-file-10",
-        locateNodeId: "node-60s",
+        composed:true, locateNodeId: "node-60s",
       },
     });
   });

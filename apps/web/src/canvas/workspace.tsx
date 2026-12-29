@@ -23,6 +23,17 @@ import { useStore } from "zustand";
 
 const homeCanvas = "未命名画布.json";
 
+function locate(editor: CanvasEditor, nodeId: string, expected?: { composed?: boolean; exportJobId?: string }) {
+  if (expected?.composed || expected?.exportJobId) {
+    const target = editor.store.getState().document.nodes.find(node => node.id === nodeId);
+    if (target?.type !== "videoNode" || target.data?.origin !== "composed" || !target.data.exportJobId ||
+        (expected.exportJobId && target.data.exportJobId !== expected.exportJobId)) {
+      throw new Error("原成片已被移除或替换，请从历史查看");
+    }
+  }
+  editor.locate(nodeId);
+}
+
 export default function CanvasWorkspace({ project }: { project: Project }) {
   const user = useUser();
   const navigate = useNavigate();
@@ -58,7 +69,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
       const current = await load(targetPath, expectedFileId);
       if (state?.locateNodeId && state.path === current.path) {
         navigate(workspacePath(project.id), { replace: true, state: null });
-        current.locate(state.locateNodeId);
+        locate(current, state.locateNodeId, state);
       }
     }
     void start().catch(reason => {
@@ -167,7 +178,7 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
           const mode = script === true || script === "script" ? "script" : "locate";
           if (nodeId) {
             if (mode === "script") current.openScript(nodeId, expected?.fileId);
-            else current.locate(nodeId);
+            else locate(current, nodeId, expected);
           }
         })}>
         <AssistantDock manager={editor && <ManagerPanel />} projectId={project.id} canSendCreation={!initialLoadFailed && editor?.path === homeCanvas}>

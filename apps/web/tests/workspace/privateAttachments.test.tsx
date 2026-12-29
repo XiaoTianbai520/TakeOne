@@ -337,7 +337,7 @@ describe("私人 Markdown 附件、分享确认与助手交付", () => {
 
     const locateBtn = await screen.findByRole("button", { name: /在画布查看成片/ });
     fireEvent.click(locateBtn);
-    expect(openNode).toHaveBeenCalledWith("book.json", "video-out-1", "locate", { canvasFileId: "canvas-8" });
+    expect(openNode).toHaveBeenCalledWith("book.json", "video-out-1", "locate", { canvasFileId: "canvas-8", exportJobId: "11111111-1111-4111-8111-111111111111" });
     expect(openFile).not.toHaveBeenCalled();
   });
 
