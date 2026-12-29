@@ -240,6 +240,12 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(doc.at("/nodes/0/data/outputs/video/value")).isEqualTo(result);
             assertThat(doc.at("/nodes/0/data/prompt").asText()).isEqualTo("新设置");
             assertThat(doc.at("/nodes/0/data").has("generation")).isFalse();
+            var savedWork = peer.request("POST", "/api/asset-library/saved/from-canvas", Map.of(
+                    "canvas", Map.of("projectId", project, "path", "book.json", "fileId", fileId,
+                            "revision", read(peer, project).dataText("revision")),
+                    "nodeId", "v1", "resultId", result.get("resultId"), "version", result.get("version"),
+                    "idempotencyKey", UUID.randomUUID().toString()));
+            assertThat(savedWork.status()).as(savedWork.raw()).isEqualTo(200);
             var copy = ((ObjectNode) doc.at("/nodes/0")).deepCopy().put("id", "copy");
             ((ObjectNode) copy.get("data")).put("label", "副本");
             doc.withArray("nodes").add(copy);
@@ -248,6 +254,16 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
             doc.withArray("nodes").remove(0);
             assertThat(peer.putBytes(CanvasFiles.writeUrl(peer, project, "book.json"), json.writeValueAsBytes(doc)).status()).isEqualTo(200);
             assertThat(peer.request("GET", shared, null).status()).isEqualTo(404);
+            assertThat(user.request("DELETE", "/api/workspaces/projects/" + project + "/members/" + userId(peer), null)
+                    .status()).isEqualTo(200);
+            String personal = "/api/asset-library/saved/" + savedWork.dataText("id");
+            assertThat(user.request("GET", personal, null).status()).isEqualTo(404);
+            var detail = peer.request("GET", personal, null);
+            assertThat(detail.status()).as(detail.raw()).isEqualTo(200);
+            for (String field : List.of("originalPrompt", "mentions", "parameters", "modelLabel", "references")) {
+                assertThat(detail.data().get(field)).as(field).isEqualTo(history.data().get(field));
+            }
+            assertThat(detail.raw()).doesNotContain("objectKey", "taskId", "canvasInput", "apiKey");
         } finally {
             release.countDown();
             provider.stop(0);

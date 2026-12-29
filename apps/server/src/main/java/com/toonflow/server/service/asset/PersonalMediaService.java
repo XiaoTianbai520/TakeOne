@@ -175,11 +175,39 @@ public class PersonalMediaService {
                 FROM canvas_media WHERE file_id=? AND media_id=? AND result_version=? AND undo_until IS NULL
                 """, id, user, name, user, canvas.fileId(), request.resultId(), request.version());
         if (written != 1) throw changed();
+        copyVisibleSnapshot(user, request, id);
         jdbc.update("""
                 INSERT INTO personal_save_operation (user_id,operation_key,request_body,saved_ids)
                 VALUES (:user,:key,:body,:ids)
                 """, params.addValue("ids", id));
         return item(user, id);
+    }
+
+    // 画布副本本身不授予历史读取权。仅当前项目仍可见、身份与版本一致的生成作品携带公开快照。
+    private void copyVisibleSnapshot(long user, SaveCanvas request, String target) throws IOException {
+        var canvas = request.canvas();
+        var results = jdbc.query("SELECT a.id, coalesce(a.generation_metadata,'{}'::jsonb) AS metadata "
+                + GenerationHistoryService.VISIBLE + """
+                AND a.project_id=:project AND a.origin='generated' AND a.version=:version
+                AND EXISTS (
+                    SELECT 1 FROM canvas_media c
+                    WHERE c.file_id=:file AND c.media_id=:result AND c.undo_until IS NULL
+                      AND c.source_asset_id=a.id AND c.result_version=a.version
+                      AND c.object_key=a.object_key AND c.sha256=a.sha256
+                ) FOR SHARE OF a,m
+                """, Map.of("userId", user, "project", canvas.projectId(), "version", request.version(),
+                "file", canvas.fileId(), "result", request.resultId()),
+                (rs, row) -> Map.entry(rs.getString("id"), rs.getString("metadata")));
+        if (results.isEmpty()) return;
+        var source = results.getFirst();
+        var metadata = mapper.readTree(source.getValue());
+        var snapshot = mapper.createObjectNode();
+        for (String field : List.of("originalPrompt", "modelLabel", "mentions")) {
+            if (metadata.has(field)) snapshot.set(field, metadata.get(field));
+        }
+        snapshot.set("params", GenerationHistoryService.publicParameters(metadata.path("params")));
+        jdbc.getJdbcTemplate().update("UPDATE asset_item SET generation_metadata=?::jsonb WHERE id=?", snapshot.toString(), target);
+        references.copyToPersonal(user, source.getKey(), request.version(), target);
     }
 
     public List<Item> save(long user, Save request) {
