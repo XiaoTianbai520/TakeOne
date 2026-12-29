@@ -92,57 +92,59 @@ async function scene(page: Page, account: string) {
     close:()=>{model.closeAllConnections();model.close();}};
 }
 
-for (const mode of ["需审批","自主模式"] as const) test("助手按剧本编排后编辑并按"+mode+"并行生成，每节点仅一份结果",async ({page})=>{
-  test.setTimeout(90000);
-  const run = await scene(page,mode==="需审批"?"plan_review126":"plan_auto126");
-  let release!:()=>void;
-  run.delays.set("/image",new Promise<void>(resolve=>{release=resolve;}));
-  try {
-    const shots = ["01","02"].map(shotNumber=>({shotNumber,image:{
-      providerId:"studio",modelId:"photo",prompt:"海面 "+shotNumber,parameters:{},
-    }}));
-    run.actions.push(()=>({name:"arrangeStoryboard",args:{shots}}));
-    const ack = page.waitForRequest(req=>req.url().endsWith("/api/agent/canvasResult") && typeof req.postDataJSON().result==="string");
-    await run.start();
-    await expect(run.button("停止执行")).toBeHidden({timeout:30000});
-    const receipt = (await ack).postDataJSON();
-    expect(receipt).toMatchObject({projectId:run.projectId,callId:expect.any(String),result:expect.stringMatching(/^\d+$/)});
-    const doc = await run.read();
-    const images = doc.nodes.slice(-2);
-    expect(images).toMatchObject(shots.map(shot=>({type:"imageNode",data:shot.image})));
-    expect(run.sent).toEqual([]);
-    await expect(page.getByRole("region",{name:"生成确认"})).toHaveCount(0);
-    await run.button("收起助手").click();
-    await run.button("适应画布").click();
-    await page.getByRole("heading",{name:images[1].data.label,exact:true}).click();
-    const prompt = page.getByRole("textbox",{name:"创作提示词"});
-    await prompt.fill("海面 02 月夜");
-    await prompt.press("Escape");
-    await expect.poll(async()=> (await run.read()).nodes.at(-1).data.prompt).toBe("海面 02 月夜");
-    await run.button("打开助手").click();
-    await switchApprovalMode(page,mode);
-    // 第一轮最终回复已消费一个序号，第二轮单独请求执行已检查的节点。
-    run.actions[4]=()=>({name:"generateStoryboard",args:{nodeIds:images.map((n:{id:string})=>n.id)}});
-    await page.getByRole("textbox",{name:"消息",exact:true}).fill("请生成这两个镜头的图片");
-    await run.button("发送消息").click();
-    const card = page.getByRole("region",{name:"生成确认"});
-    if(mode==="需审批"){
-      await expect(card).toContainText("海面 02 月夜");
-      await expect(card.getByText("图片 · 请求 1 张",{exact:true})).toHaveCount(2);
+for (const mode of ["需审批","自主模式"] as const) {
+  test("助手按剧本编排后编辑并按"+mode+"并行生成，每节点仅一份结果",async ({page})=>{
+    test.setTimeout(90000);
+    const run = await scene(page,mode==="需审批"?"plan_review126":"plan_auto126");
+    let release!:()=>void;
+    run.delays.set("/image",new Promise<void>(resolve=>{release=resolve;}));
+    try {
+      const shots = ["01","02"].map(shotNumber=>({shotNumber,image:{
+        providerId:"studio",modelId:"photo",prompt:"海面 "+shotNumber,parameters:{},
+      }}));
+      run.actions.push(()=>({name:"arrangeStoryboard",args:{shots}}));
+      const ack = page.waitForRequest(req=>req.url().endsWith("/api/agent/canvasResult") && typeof req.postDataJSON().result==="string");
+      await run.start();
+      await expect(run.button("停止执行")).toBeHidden({timeout:30000});
+      const receipt = (await ack).postDataJSON();
+      expect(receipt).toMatchObject({projectId:run.projectId,callId:expect.any(String),result:expect.stringMatching(/^\d+$/)});
+      const doc = await run.read();
+      const images = doc.nodes.slice(-2);
+      expect(images).toMatchObject(shots.map(shot=>({type:"imageNode",data:shot.image})));
       expect(run.sent).toEqual([]);
-      await run.button("确认生成").click();
-    }
-    await expect.poll(()=>run.sent,{timeout:30000}).toEqual(["/image","/image"]);
-    expect((await run.read()).nodes.slice(-2).map((node:{data:{generation:{key:string}}})=>node.data.generation.key))
-      .toEqual([expect.any(String),expect.any(String)]);
-    release();
-    await expect(run.button("停止执行")).toBeHidden({timeout:30000});
-    const result = await run.read();
-    expect(result.nodes.slice(0,-2)).toEqual(doc.nodes.slice(0,-2));
-    for(const node of result.nodes.slice(-2)) {
-      expect(node.data.outputs.image.value.resultId).toBeTruthy();
-      expect(node.data.generation).toBeUndefined();
-    }
-    expect(run.sent).toHaveLength(2);
-  } finally {release();run.close();}
-});
+      await expect(page.getByRole("region",{name:"生成确认"})).toHaveCount(0);
+      await run.button("收起助手").click();
+      await run.button("适应画布").click();
+      await page.getByRole("heading",{name:images[1].data.label,exact:true}).click();
+      const prompt = page.getByRole("textbox",{name:"创作提示词"});
+      await prompt.fill("海面 02 月夜");
+      await prompt.press("Escape");
+      await expect.poll(async()=> (await run.read()).nodes.at(-1).data.prompt).toBe("海面 02 月夜");
+      await run.button("打开助手").click();
+      await switchApprovalMode(page,mode);
+      // 第一轮最终回复已消费一个序号，第二轮单独请求执行已检查的节点。
+      run.actions[4]=()=>({name:"generateStoryboard",args:{nodeIds:images.map((n:{id:string})=>n.id)}});
+      await page.getByRole("textbox",{name:"消息",exact:true}).fill("请生成这两个镜头的图片");
+      await run.button("发送消息").click();
+      const card = page.getByRole("region",{name:"生成确认"});
+      if(mode==="需审批"){
+        await expect(card).toContainText("海面 02 月夜");
+        await expect(card.getByText("图片 · 请求 1 张",{exact:true})).toHaveCount(2);
+        expect(run.sent).toEqual([]);
+        await run.button("确认生成").click();
+      }
+      await expect.poll(()=>run.sent,{timeout:30000}).toEqual(["/image","/image"]);
+      expect((await run.read()).nodes.slice(-2).map((node:{data:{generation:{key:string}}})=>node.data.generation.key))
+        .toEqual([expect.any(String),expect.any(String)]);
+      release();
+      await expect(run.button("停止执行")).toBeHidden({timeout:30000});
+      const result = await run.read();
+      expect(result.nodes.slice(0,-2)).toEqual(doc.nodes.slice(0,-2));
+      for(const node of result.nodes.slice(-2)) {
+        expect(node.data.outputs.image.value.resultId).toBeTruthy();
+        expect(node.data.generation).toBeUndefined();
+      }
+      expect(run.sent).toHaveLength(2);
+    } finally {release();run.close();}
+  });
+}
