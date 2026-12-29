@@ -212,17 +212,25 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   }
 
   useEffect(() => {
+    const classes = window.document.documentElement.classList;
     const modifier = (event: KeyboardEvent) => {
-      window.document.documentElement.classList.toggle("nc-selecting", event.ctrlKey || event.metaKey || event.shiftKey);
+      classes.toggle("nc-selecting", event.ctrlKey || event.metaKey || event.shiftKey);
+      classes.remove("nc-pointing-card");
     };
-    const clear = () => window.document.documentElement.classList.remove("nc-selecting");
+    const point = (event: PointerEvent) => {
+      if (!classes.contains("nc-selecting")) return;
+      classes.toggle("nc-pointing-card", event.target instanceof Element && !!event.target.closest(".nc-card"));
+    };
+    const clear = () => classes.remove("nc-selecting", "nc-pointing-card");
     window.addEventListener("keydown", modifier);
     window.addEventListener("keyup", modifier);
+    window.addEventListener("pointermove", point);
     window.addEventListener("blur", clear);
     return () => {
       clear();
       window.removeEventListener("keydown", modifier);
       window.removeEventListener("keyup", modifier);
+      window.removeEventListener("pointermove", point);
       window.removeEventListener("blur", clear);
     };
   }, []);

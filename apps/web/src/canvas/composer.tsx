@@ -96,7 +96,6 @@ export function Composer({ node: rendered, task, onSubmit }: {
       className="ws-prompt nc nc-composer nodrag nopan nowheel"
       aria-label={label(node) + " " + nameOf(node) + "提示词面板"}
       onKeyDown={(e) => {
-        e.stopPropagation();
         if (e.key === "Escape") {
           if (open) pick(false);
           else if (more) toggle(false);
