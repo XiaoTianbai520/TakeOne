@@ -7,10 +7,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-final class MediaTestTools {
+public final class MediaTestTools {
     private MediaTestTools() {}
 
-    static void install(FfmpegCatalog catalog) throws IOException {
+    public static void install(FfmpegCatalog catalog) throws IOException {
         Path bundledSource = locateBundledFfmpeg(catalog.target());
         Path installDir = catalog.installDirectory();
         Files.createDirectories(installDir);

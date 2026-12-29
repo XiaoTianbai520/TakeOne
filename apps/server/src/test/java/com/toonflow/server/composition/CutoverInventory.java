@@ -23,11 +23,15 @@ record CutoverInventory(Map<String, Map<String, String>> rows, Map<String, Conte
         var identities = Map.of("workspace_project_member", "project_id || '/' || user_id",
                 "canvas_text_binding", "file_id || '/' || node_id || '/' || role",
                 "canvas_media", "file_id || '/' || media_id",
+                "canvas_result_binding", "file_id || '/' || node_id || '/' || media_id",
+                "canvas_subject_pin", "file_id || '/' || media_id || '/' || source_id",
+                "personal_subject_part", "subject_id || '/' || ordinal",
                 "canvas_candidate_pin", "file_id || '/' || node_id || '/' || media_id",
                 "canvas_timeline_empty_undo", "file_id || '/' || editor_id || '/' || edge_id || '/' || source_id",
                 "composition_output_attempt", "job_id || '/' || role");
         for (var table : List.of("workspace_project", "workspace_project_member", "workspace_file",
                 "workspace_file_revision", "canvas_text_binding", "private_markdown", "asset_item", "canvas_media",
+                "canvas_result_binding", "canvas_subject_pin", "personal_subject", "personal_subject_part",
                 "canvas_candidate_pin", "canvas_timeline_pin", "canvas_timeline_empty_undo",
                 "composition_input", "composition_job", "composition_output_attempt",
                 "generation_reference", "media_generation_task")) {

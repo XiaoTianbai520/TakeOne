@@ -335,11 +335,15 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         return actor.request("PATCH", ASSETS + "/" + assetId, body);
     }
 
-    private void putCanvas(TestHttp actor, long pid, String path, String content) throws Exception {
-        TestHttp.Response response = actor.putBytes(
-                "/api/workspaces/files/write?projectId=" + pid + "&path=" + enc(path),
-                content.getBytes(StandardCharsets.UTF_8));
-        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+    private List<String> placeCopies(TestHttp actor, long project, String path, String id) throws Exception {
+        var url = "/api/asset-library/placements";
+        var source = Map.of("id", id, "version", 1);
+        var plan = actor.request("POST", url + "/prepare", Map.of("projectId", project, "path", path,
+                "create", true, "idempotencyKey", marker(), "sources", List.of(source, source)));
+        assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
+        var result = actor.request("POST", url, Map.of("token", plan.dataText("token"), "confirm", true));
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        return result.data().path("nodeIds").valueStream().map(JsonNode::textValue).toList();
     }
 
     private TestHttp.Response readFile(TestHttp actor, long pid, String path) throws IOException {
@@ -416,16 +420,6 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         exec("DELETE FROM composition_job WHERE id = '" + q(jobId) + "'");
     }
 
-    private String canvasJson(String assetId) {
-        return "{\"toonflowCanvas\":true,\"nodes\":["
-                + "{\"id\":\"node-ref-1\",\"type\":\"imageNode\",\"position\":{\"x\":0,\"y\":0},\"data\":{\"label\":\"主视觉节点\",\"provenance\":{\"kind\":\"asset-library\",\"assetId\":\""
-                + assetId + "\",\"scope\":\"project\"}}},"
-                + "{\"id\":\"node-ref-2\",\"type\":\"imageNode\",\"position\":{\"x\":10,\"y\":0},\"data\":{\"label\":\"引用节点\",\"source\":{\"assetId\":\""
-                + assetId + "\"}}},"
-                + "{\"id\":\"node-plain-1\",\"type\":\"textNode\",\"position\":{\"x\":20,\"y\":0},\"data\":{\"label\":\"无引用节点\"}}"
-                + "],\"edges\":[],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}";
-    }
-
     // ------------------------------------------------------------------ tests
 
     @Test
@@ -444,7 +438,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         String copyId = copied.data().path("id").asText();
 
         String canvasName = "分镜-" + m + ".json";
-        putCanvas(alice, p1, "canvases/" + canvasName, canvasJson(aid));
+        var placed = placeCopies(alice, p1, "canvases/" + canvasName, aid);
 
         String profileId = seedExistingProfile(p1, "私密角色档案-" + m);
         seedExistingLink(profileId, aid);
@@ -497,7 +491,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         assertThat(canvases.path("items").get(0).path("nodeCount").asLong()).isEqualTo(2L);
         List<String> nodeIds = new ArrayList<>();
         canvases.path("items").get(0).path("nodeIds").forEach(node -> nodeIds.add(node.asText()));
-        assertThat(nodeIds).containsExactlyInAnyOrder("node-ref-1", "node-ref-2");
+        assertThat(nodeIds).containsExactlyInAnyOrderElementsOf(placed);
         JsonNode conversations = data.path("references").path("conversations");
         assertThat(conversations.path("sessionCount").asLong()).isEqualTo(2L);
         assertThat(conversations.path("messageCount").asLong()).isEqualTo(2L);
@@ -556,7 +550,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         JsonNode asset = uploadPng(alice, "project", p, "取消保留-" + m + ".png");
         String aid = asset.path("id").asText();
         String path = "canvases/取消画布-" + m + ".json";
-        putCanvas(alice, p, path, canvasJson(aid));
+        var placed = placeCopies(alice, p, path, aid);
         TestHttp.Response copied = alice.request("POST", ASSETS + "/" + aid + "/copy", alice.confirmedCopy(aid, p2));
         assertThat(copied.status()).as(copied.raw()).isEqualTo(200);
         String copyId = copied.data().path("id").asText();
@@ -582,7 +576,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         assertThat(alice.request("GET", ASSETS + "/" + copyId, null).status()).isEqualTo(200);
         TestHttp.Response canvas = readFile(alice, p, path);
         assertThat(canvas.status()).as(canvas.raw()).isEqualTo(200);
-        assertThat(canvas.raw()).contains(aid);
+        assertThat(canvas.raw()).contains(placed.getFirst(), placed.getLast()).doesNotContain(aid);
 
         // 已取消的 token 不能再删除
         TestHttp.Response stale = delete(alice, aid, version, true, token);
@@ -613,7 +607,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         String copyId = copied.data().path("id").asText();
         assertThat(copied.data().path("sourceAssetId").asText()).isEqualTo(sourceId);
         String canvasPath = "canvases/原件副本画布-" + m + ".json";
-        putCanvas(alice, p, canvasPath, canvasJson(copyId));
+        var placed = placeCopies(alice, p, canvasPath, copyId);
 
         TestHttp.Response pre = preflight(alice, sourceId);
         assertThat(pre.status()).as(pre.raw()).isEqualTo(200);
@@ -635,7 +629,7 @@ class AssetDeleteConfirmationIntegrationTest extends AbstractServerIntegrationTe
         // 画布仍可用
         TestHttp.Response canvas = readFile(alice, p, canvasPath);
         assertThat(canvas.status()).as(canvas.raw()).isEqualTo(200);
-        assertThat(canvas.raw()).contains(copyId);
+        assertThat(canvas.raw()).contains(placed.getFirst(), placed.getLast()).doesNotContain(copyId);
         // 重开项目（重新登录 + 读取项目与画布清单）仍可用
         TestHttp reopened = client();
         TestHttp.Response login = reopened.request("POST", "/api/auth/login",

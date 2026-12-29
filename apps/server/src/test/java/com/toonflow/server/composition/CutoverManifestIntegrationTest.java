@@ -1,6 +1,5 @@
 package com.toonflow.server.composition;
 
-import static com.toonflow.server.composition.ExportCanvas.ok;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -10,6 +9,7 @@ import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.storage.StorageProperties;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
+import com.toonflow.server.support.CanvasFiles;
 import com.toonflow.server.support.TestHttp;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -33,6 +33,22 @@ class CutoverManifestIntegrationTest extends AbstractServerIntegrationTest {
     private RetirementRehearsal rehearsal;
     private JdbcTemplate db;
     private ObjectStorage storage;
+
+    private static com.fasterxml.jackson.databind.JsonNode ok(TestHttp.Response result) {
+        assertThat(result.status()).as(result.raw()).isEqualTo(200);
+        return result.data();
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode open(long scope, String path) throws Exception {
+        var snapshot = ok(owner.request("GET", "/api/workspaces/files/read?projectId=" + scope
+                + "&path=" + path + "&snapshot=true", null));
+        return bean(com.fasterxml.jackson.databind.ObjectMapper.class).readTree(snapshot.get("text").asText());
+    }
+
+    private String newCanvas(String path) throws Exception {
+        return ok(owner.putBytes(CanvasFiles.writeUrl(owner, project, path),
+                CanvasFiles.document("演练").getBytes(StandardCharsets.UTF_8))).get("id").asText();
+    }
 
     @BeforeAll
     void prepare() throws Exception {
@@ -64,12 +80,12 @@ class CutoverManifestIntegrationTest extends AbstractServerIntegrationTest {
                 bytes.length, true, null, "utf-8");
         var canvas = rehearsal.seedExistingCanvas(bean(WorkspaceFileRepository.class), scope, user, "existing.json", "novel", false);
         var approved = rehearsal.inspect(scope, body.id());
-        var existing = ExportCanvas.open(owner, scope, "existing.json");
+        var existing = open(scope, "existing.json");
         var read = "/api/workspaces/files/read?projectId=" + scope + "&snapshot=true&path=" + path;
         assertThat(owner.request("GET", read, null).status()).isEqualTo(404);
         var write = "/api/workspaces/files/write?projectId=" + scope + "&path=existing.json&expectedRevision=1&expectedFileId=" + canvas;
-        ((com.fasterxml.jackson.databind.node.ObjectNode) existing.document().at("/nodes/0/position")).put("x", 25);
-        assertThat(owner.putBytes(write, existing.document().toString().getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(409);
+        ((com.fasterxml.jackson.databind.node.ObjectNode) existing.at("/nodes/0/position")).put("x", 25);
+        assertThat(owner.putBytes(write, existing.toString().getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(409);
         assertThatThrownBy(() -> rehearsal.release(List.of(approved))).isInstanceOf(IllegalStateException.class);
         assertThat(rehearsal.inspect(scope, body.id())).isEqualTo(approved);
         var review = new RetirementRehearsal.ReviewedText(rehearsal.inspectCanvas(scope, canvas), "novel", approved, null);
@@ -78,9 +94,9 @@ class CutoverManifestIntegrationTest extends AbstractServerIntegrationTest {
         var opened = ok(owner.request("GET", read, null));
         assertThat(opened.path("fileId").asText()).isEqualTo(body.id());
         assertThat(opened.path("text").asText()).isEqualTo("画布已采用");
-        assertThat(ok(owner.putBytes(write, existing.document().toString().getBytes(StandardCharsets.UTF_8)))
+        assertThat(ok(owner.putBytes(write, existing.toString().getBytes(StandardCharsets.UTF_8)))
                 .get("revision").asText()).isEqualTo("2");
-        assertThat(ExportCanvas.open(owner, scope, "existing.json").document().at("/nodes/0/position/x").asInt()).isEqualTo(25);
+        assertThat(open(scope, "existing.json").at("/nodes/0/position/x").asInt()).isEqualTo(25);
         assertThatThrownBy(() -> rehearsal.release(List.of(approved))).isInstanceOf(IllegalStateException.class);
     }
 
@@ -125,16 +141,29 @@ class CutoverManifestIntegrationTest extends AbstractServerIntegrationTest {
     @Test
     void inventoryDetectsAChangedCandidateOrMissingAdoptionEvenWhenMediaAndCanvasAreIntact() throws Exception {
         var blue = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("../../tests/e2e/react/fixtures/blue.mp4"));
-        var asset = ExportCanvas.generated(owner, user, project, bean(com.toonflow.server.service.asset.AssetRepository.class),
-                storage, java.util.UUID.randomUUID().toString(), 0, blue, 1000);
-        var canvas = ExportCanvas.create(owner, project).connect(asset);
+        // 直接准备历史关联记录。运行时不再接受剪辑节点、候选或旧版放入参数。
+        var canvas = newCanvas("retired.json");
+        var key = "projects/" + project + "/retired.mp4";
+        storage.putBytes(key, blue, "video/mp4");
+        db.update("""
+                INSERT INTO canvas_media(file_id,media_id,object_key,mime_type,size_bytes,sha256,duration_ms)
+                VALUES (?, 'old', ?, 'video/mp4', ?, ?, 1000)
+                """, canvas, key, blue.length, WorkspaceFileService.sha256(blue));
+        db.update("""
+                INSERT INTO canvas_candidate_pin(file_id,node_id,media_id,output_index)
+                VALUES (?, 'shot', 'old', 0)
+                """, canvas);
+        db.update("""
+                INSERT INTO canvas_timeline_pin(file_id,media_id,editor_id,source_id,edge_id,adopted_version)
+                VALUES (?, 'old', 'cut', 'shot', 'v', 1)
+                """, canvas);
         var before = CutoverInventory.capture(db, storage);
         var tx = new TransactionTemplate(bean(PlatformTransactionManager.class));
         for (String change : List.of("UPDATE canvas_candidate_pin SET output_index=output_index+1 WHERE file_id=?",
                 "DELETE FROM canvas_timeline_pin WHERE file_id=?")) {
             tx.executeWithoutResult(status -> {
                 status.setRollbackOnly();
-                assertThat(db.update(change, canvas.fileId())).isOne();
+                assertThat(db.update(change, canvas)).isOne();
                 var changed = CutoverInventory.capture(db, storage);
                 assertThatThrownBy(() -> before.checkChanges(changed, List.of(), List.of()))
                         .as(change).isInstanceOf(AssertionError.class);
@@ -162,7 +191,7 @@ class CutoverManifestIntegrationTest extends AbstractServerIntegrationTest {
 
     @Test
     void rechecksTheBoundIdentityEvenIfTheNodeWasRemovedAfterReview() throws Exception {
-        var canvas = ExportCanvas.create(owner, project);
+        var canvas = newCanvas("review.json");
         var entry = rehearsal.inspect(project, seed("candidate/content.md", "撤销中"));
         try (var writer = bean(DataSource.class).getConnection()) {
             writer.setAutoCommit(false);
@@ -170,7 +199,7 @@ class CutoverManifestIntegrationTest extends AbstractServerIntegrationTest {
                     INSERT INTO canvas_text_binding(file_id,node_id,role,document_id)
                     VALUES(?, 'previous', 'textPath', ?)
                     """)) {
-                bind.setString(1, canvas.fileId());
+                bind.setString(1, canvas);
                 bind.setString(2, entry.file());
                 assertThat(bind.executeUpdate()).isOne();
             }

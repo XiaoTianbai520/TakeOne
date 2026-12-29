@@ -1,5 +1,6 @@
 package com.toonflow.server.controller.asset;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.service.asset.PersonalLibraryMoves;
 import com.toonflow.server.service.asset.PersonalMediaService;
@@ -20,13 +21,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/asset-library/saved")
 public class PersonalMediaController {
+    private final CanvasAssetRequest canvas;
     private final UserIdentity identity;
     private final PersonalMediaService media;
 
     private final PersonalLibraryMoves moves;
 
-    public PersonalMediaController(UserIdentity identity, PersonalMediaService media, PersonalLibraryMoves moves) {
+    public PersonalMediaController(UserIdentity identity, PersonalMediaService media, PersonalLibraryMoves moves,
+                                   CanvasAssetRequest canvas) {
         this.moves = moves;
+        this.canvas = canvas;
         this.identity = identity;
         this.media = media;
     }
@@ -48,6 +52,12 @@ public class PersonalMediaController {
     public ApiResponse<Void> move(HttpServletRequest request, @RequestBody PersonalLibraryMoves.Move body) {
         moves.move(identity.resolve(request), body);
         return ApiResponse.success(null);
+    }
+
+    @PostMapping("/from-canvas")
+    public ApiResponse<Item> saveCanvas(HttpServletRequest request,
+            @RequestBody JsonNode body) throws java.io.IOException {
+        return ApiResponse.success(media.saveCanvas(identity.resolve(request), canvas.save(body)));
     }
 
     @PostMapping("/from-reference")

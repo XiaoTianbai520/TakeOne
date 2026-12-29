@@ -52,8 +52,7 @@ public class GenerationHistoryService {
 
     public record Snapshot(String originalPrompt, String modelLabel, JsonNode parameters,
             JsonNode mentions, List<GenerationReferences.Reference> references, boolean canRestore) {}
-    public record Anchors(String canvasPath, String canvasFileId, String exportedNodeId, String sourceEditorNodeId,
-                          boolean canLocateOnCanvas, boolean canOpenEditor) {}
+    public record Anchors(String canvasPath, String canvasFileId, String exportedNodeId, boolean canLocateOnCanvas) {}
     public record Detail(@JsonUnwrapped Item item, @JsonUnwrapped Snapshot snapshot, boolean canDelete,
                          @JsonUnwrapped Anchors anchors) {}
 
@@ -95,7 +94,7 @@ public class GenerationHistoryService {
         var params = new MapSqlParameterSource("userId", userId);
         String where = VISIBLE;
         if (projectId != null) {
-            projects.authorize(projectId, userId);
+            projects.authorizeCanvas(projectId, userId);
             where += " AND a.project_id = :projectId";
             params.addValue("projectId", projectId);
         }
@@ -114,14 +113,8 @@ public class GenerationHistoryService {
             params.addValue("origin", origin);
         }
         if (canvasFileId != null || subjectId != null) {
-            if (AssetLibraryCodec.normalizeUuidOrNull(canvasFileId) == null || subjectId == null || subjectId.isBlank()) {
-                throw be(400, "请选择画布和主体", "INVALID_SUBJECT");
-            }
-            where += """
-                     AND EXISTS (SELECT 1 FROM generation_reference r WHERE r.asset_id=a.id
-                        AND r.canvas_file_id=:file AND r.source_id=:subject AND r.category IS NOT NULL)
-                    """;
-            params.addValue("file", canvasFileId).addValue("subject", subjectId);
+            throw new com.toonflow.server.common.BusinessException(400, "请选择媒体类型和项目筛选历史",
+                    Map.of("code", "UNSUPPORTED_FIELD", "field", subjectId == null ? "canvasFileId" : "subjectId"));
         }
         where += AssetLibraryCodec.filterName(params, "a.display_name", q);
         Long total = jdbc.queryForObject("SELECT count(*) " + where, params, Long.class);
@@ -146,7 +139,7 @@ public class GenerationHistoryService {
 
     private Detail detail(long userId, Item item, String metadata, long creatorId) {
         boolean canDelete = AssetDeleteService.canDeleteProjectItem(item.origin(), creatorId, userId,
-                projects.authorize(item.projectId(), userId).canManage());
+                projects.authorizeCanvas(item.projectId(), userId).canManage());
         if ("composed".equals(item.origin())) {
             var empty = new Snapshot(null, null, mapper.createObjectNode(), null, List.of(), false);
             return new Detail(item, empty, canDelete, anchors(userId, item, metadata));
@@ -157,7 +150,7 @@ public class GenerationHistoryService {
     private Anchors anchors(long userId, Item item, String metadata) {
         long project = item.projectId();
         // 定位既不依赖旧路径，也不能把同名替代画布或新放入的副本当作原视频。
-        var unavailable = new Anchors(null, null, null, null, false, false);
+        var unavailable = new Anchors(null, null, null, false);
         if (metadata == null) return unavailable;
         try {
             var meta = mapper.readTree(metadata);
@@ -167,31 +160,33 @@ public class GenerationHistoryService {
             if (file == null) return unavailable;
             var opened = files.readSnapshot(project, file.logicalPath(), null, userId, fileId, null);
             String video = meta.path("exportedNodeId").asText("");
-            String editor = meta.path("sourceEditorNodeId").asText("");
             var nodes = mapper.readTree(opened.text()).path("nodes");
             boolean locate = nodes.valueStream().anyMatch(node -> video.equals(node.path("id").textValue())
                     && "videoNode".equals(node.path("type").textValue())
                     && "composed".equals(node.at("/data/origin").textValue())
                     && meta.path("jobId").asText("").equals(node.at("/data/exportJobId").textValue())
-                    && holdsVideo(item, fileId, node.at("/data/outputs/video/value/url").asText("")));
-            boolean edit = nodes.valueStream().anyMatch(node -> editor.equals(node.path("id").textValue())
-                    && "videoEditorNode".equals(node.path("type").textValue()));
-            return new Anchors(file.logicalPath(), fileId, locate ? video : null, edit ? editor : null, locate, edit);
+                    && holdsVideo(item, fileId, node));
+            return new Anchors(file.logicalPath(), fileId, locate ? video : null, locate);
         } catch (IOException invalid) {
             return unavailable;
         }
     }
 
-    private boolean holdsVideo(Item item, String fileId, String path) {
-        if (!path.startsWith(CanvasMedia.PREFIX)) return false;
+    private boolean holdsVideo(Item item, String fileId, JsonNode node) {
+        var value = node.at("/data/outputs/video/value");
+        String result = value.path("resultId").asText("");
+        if (!(CanvasMedia.PREFIX + result).equals(value.path("url").textValue())) return false;
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (
-                    SELECT 1 FROM canvas_media m JOIN asset_item a ON a.object_key=m.object_key
-                    WHERE m.file_id=:file AND m.media_id=:media AND m.composed AND m.undo_until IS NULL
+                    SELECT 1 FROM canvas_result_binding b JOIN canvas_media m USING (file_id,media_id)
+                    JOIN asset_item a ON a.object_key=m.object_key
+                    WHERE b.file_id=:file AND b.node_id=:node AND b.media_id=:media AND b.export_job_id=:job
+                      AND b.undo_until IS NULL AND m.undo_until IS NULL AND m.composed AND m.result_version=:version
                       AND a.id=:asset AND a.scope='project' AND a.project_id=:project
                       AND a.origin='composed' AND a.status='ready' AND a.deleted_at IS NULL
                 )
-                """, Map.of("file", fileId, "media", path.substring(CanvasMedia.PREFIX.length()),
+                """, Map.of("file", fileId, "node", node.path("id").textValue(), "media", result,
+                        "version", value.path("version").asLong(), "job", node.at("/data/exportJobId").asText(""),
                         "asset", item.id(), "project", item.projectId()), Boolean.class));
     }
 
@@ -200,7 +195,7 @@ public class GenerationHistoryService {
             JsonNode meta = metadata == null ? mapper.createObjectNode() : mapper.readTree(metadata);
             return new Snapshot(meta.path("originalPrompt").textValue(), meta.path("modelLabel").textValue(),
                     publicParameters(meta.path("params")),
-                    meta.get("mentions"), references.list(userId, id, version), DraftPlacement.available(meta));
+                    meta.get("mentions"), references.list(userId, id, version), false);
         } catch (JsonProcessingException e) {
             throw be(500, "无法读取生成信息", "INVALID_GENERATION_METADATA");
         }
@@ -208,7 +203,7 @@ public class GenerationHistoryService {
 
     static ObjectNode publicParameters(JsonNode parameters) {
         var result = JsonNodeFactory.instance.objectNode();
-        for (String field : List.of("size", "ratio", "n", "duration", "resolution", "generateAudio", "voice",
+        for (String field : List.of("size", "ratio", "duration", "resolution", "generateAudio", "voice",
                 "speed", "volume", "pitch", "language", "format", "sampleRate", "referenceAudioTranscript", "negativePrompt", "seed", "steps")) {
             JsonNode value = parameters.path(field);
             if (value.isTextual() || value.isNumber() || value.isBoolean()) result.set(field, value);

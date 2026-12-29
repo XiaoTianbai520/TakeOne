@@ -11,13 +11,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeSet;
-import java.util.UUID;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 个人库按所选版本整体移动，媒体与主体共享一次事务。 */
+/** 个人库按所选版本整体移动。 */
 @Service
 public class PersonalLibraryMoves {
     public record Selection(String kind, String id, JsonNode expectedVersion) implements AssetDtos.StrictAssetRequest {}
@@ -39,21 +38,15 @@ public class PersonalLibraryMoves {
         if (body == null || (!"root".equals(body.folderId()) && !validId(body.folderId()))
                 || body.items() == null || body.items().isEmpty() || body.items().size() > 100) throw invalid();
         var media = new HashMap<String, Long>();
-        var subjects = new HashMap<UUID, Long>();
         for (Selection item : body.items()) {
             if (item == null || !validId(item.id()) || item.expectedVersion() == null
                     || !item.expectedVersion().isIntegralNumber() || !item.expectedVersion().canConvertToLong()
                     || item.expectedVersion().longValue() < 1) throw invalid();
             long version = item.expectedVersion().longValue();
-            if ("subject".equals(item.kind())) {
-                if (subjects.put(UUID.fromString(item.id()), version) != null) throw invalid();
-            } else if ("media".equals(item.kind())) {
-                if (media.put(item.id(), version) != null) throw invalid();
-            } else throw invalid();
+            if (!"media".equals(item.kind()) || media.put(item.id(), version) != null) throw invalid();
         }
         String folder = personal.lockFolder(user, body.folderId());
         if (!media.isEmpty()) moveMedia(user, folder, media);
-        if (!subjects.isEmpty()) moveSubjects(user, folder, subjects);
     }
 
     private void moveMedia(long user, String folder, Map<String, Long> versions) {
@@ -89,27 +82,12 @@ public class PersonalLibraryMoves {
         return items;
     }
 
-    private void moveSubjects(long user, String folder, Map<UUID, Long> versions) {
-        var params = new MapSqlParameterSource("user", user).addValue("ids", versions.keySet()).addValue("folder", folder);
-        var rows = jdbc.query("""
-                SELECT id, version FROM personal_subject WHERE owner_user_id=:user AND id IN (:ids)
-                ORDER BY id FOR UPDATE
-                """, params, (rs, i) -> Map.entry(rs.getObject(1, UUID.class), rs.getLong(2)));
-        if (rows.size() != versions.size()) throw be(404, "个人主体不存在", "SUBJECT_NOT_FOUND");
-        for (var item : rows) if (!item.getValue().equals(versions.get(item.getKey()))) throw changed();
-        // 主体名称在本人所有目录内唯一，移动不改变其名称及组成。
-        jdbc.update("""
-                UPDATE personal_subject SET folder_id=:folder, version=version+1
-                WHERE owner_user_id=:user AND id IN (:ids) AND folder_id IS DISTINCT FROM CAST(:folder AS varchar)
-                """, params);
-    }
-
     private static boolean validId(String id) {
         return id != null && id.equals(AssetLibraryCodec.normalizeUuidOrNull(id));
     }
 
     private static BusinessException invalid() {
-        return be(400, "请选择有效文件夹和 1 至 100 个不同的个人素材或主体", "INVALID_MOVE");
+        return be(400, "请选择有效文件夹和 1 至 100 个不同的个人素材", "INVALID_MOVE");
     }
 
     private static BusinessException changed() {

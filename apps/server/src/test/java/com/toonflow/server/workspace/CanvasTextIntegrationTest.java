@@ -41,7 +41,7 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
     private static final String BOOK = FIRST + LAST;
     private static final String CANVAS = """
             {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-             {"id":"story","type":"textNode","position":{"x":0,"y":0},"data":{"label":"小说"}}],"edges":[]}
+             {"id":"story","type":"textNode","position":{"x":0,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"小说"}}],"edges":[]}
             """;
     private TestHttp author;
     private TestHttp editor;

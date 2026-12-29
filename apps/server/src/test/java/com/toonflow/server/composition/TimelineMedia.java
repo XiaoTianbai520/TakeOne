@@ -17,8 +17,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /** 可同时用于草稿与实际导出验证。指定 @TempDir，不连接外部媒体供应商。 */
-record TimelineMedia(Path ffmpeg, Path directory) {
-    byte[] video(String color, int seconds, int hz) throws Exception {
+public record TimelineMedia(Path ffmpeg, Path directory) {
+    public byte[] video(String color, int seconds, int hz) throws Exception {
         var args = new ArrayList<>(List.of("-f", "lavfi", "-i", "color=c=" + color + ":size=320x180:rate=25"));
         if (hz > 0) args.addAll(List.of("-f", "lavfi", "-i", "sine=frequency=" + hz + ":sample_rate=48000",
                 "-c:a", "aac", "-b:a", "64k"));
@@ -46,7 +46,7 @@ record TimelineMedia(Path ffmpeg, Path directory) {
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"));
     }
 
-    byte[] audio(int seconds, int hz) throws Exception {
+    public byte[] audio(int seconds, int hz) throws Exception {
         return generate(".wav", List.of("-f", "lavfi", "-i", "sine=frequency=" + hz + ":sample_rate=48000",
                 "-t", String.valueOf(seconds), "-c:a", "pcm_s16le"));
     }
@@ -65,7 +65,7 @@ record TimelineMedia(Path ffmpeg, Path directory) {
         return Files.readAllBytes(output);
     }
 
-    static JsonNode upload(TestHttp user, long project, String name, String mime, byte[] bytes) throws Exception {
+    public static JsonNode upload(TestHttp user, long project, String name, String mime, byte[] bytes) throws Exception {
         var session = user.request("POST", "/api/asset-library/my-uploads", Map.of("scope", "project",
                 "projectId", project, "fileName", name, "mimeType", mime, "sizeBytes", bytes.length));
         assertThat(session.status()).isEqualTo(200);

@@ -15,18 +15,11 @@ final class CanvasScripts {
         return WorkspacePaths.requireFile("assets/" + id + "/original.md");
     }
 
-    static String attach(ObjectNode document, String nodeId, String text) {
+    static String attach(ObjectNode document, String nodeId) {
         for (var node : document.path("nodes")) {
             if (!nodeId.equals(node.path("id").textValue()) || !"textNode".equals(node.path("type").textValue())) continue;
             ObjectNode data = ((ObjectNode) node).withObjectProperty("data");
             if (data.has("textPath")) throw conflict();
-            // 手动打开含内联正文的节点时，只允许将完全一样的文字转入正文文件。
-            var output = data.at("/outputs/text");
-            if (data.has("textSnapshot") && !text.equals(data.path("textSnapshot").textValue())
-                    || !output.isMissingNode() && (!"STRING".equals(output.path("dataType").textValue())
-                    || !text.equals(output.path("value").textValue()))) throw conflict();
-            data.remove("textSnapshot");
-            if (data.get("outputs") instanceof ObjectNode outputs) outputs.remove("text");
             String path = path(nodeId);
             data.put("textPath", path);
             return path;
@@ -39,8 +32,10 @@ final class CanvasScripts {
         var ids = new java.util.HashMap<String, String>();
         boolean detached = false;
         for (var node : document.path("nodes")) {
-            if (node.get("data") instanceof ObjectNode data && data.remove("generation") != null) detached = true;
-            if (!"textNode".equals(node.path("type").textValue())) continue;
+            if (node.get("data") instanceof ObjectNode data) {
+                if (data.remove("generation") != null) detached = true;
+                if (data.remove("exportJobId") != null) detached = true;
+            }
             String old = node.path("id").textValue();
             String id = java.util.UUID.randomUUID().toString();
             ids.put(old, id);
@@ -62,9 +57,7 @@ final class CanvasScripts {
             remap(edge, "target", ids);
         }
         for (var node : document.path("nodes")) {
-            remap(node, "parentNode", ids);
             for (var mention : node.at("/data/mentions")) remap(mention, "sourceId", ids);
-            for (var input : node.at("/data/fileInputs")) remap(input, "sourceId", ids);
         }
         return true;
     }

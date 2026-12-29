@@ -81,7 +81,8 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
     @Test
     void onlyMediaCanEnterOrLeaveTheTemporaryWorkspace() throws Exception {
         var canvas = owner.putBytes("/api/workspaces/files/write?projectId=" + projectId + "&path=scene.json", """
-                {"toonflowCanvas":true,"nodes":[{"id":"n","type":"textNode","position":{"x":0,"y":0}}],
+                {"toonflowCanvas":true,"nodes":[{"id":"n","type":"textNode","position":{"x":0,"y":0},"width":300,"height":200,
+                "data":{"label":"文本","prompt":"","mentions":[],"parameters":{}}}],
                  "edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
                 """.getBytes(StandardCharsets.UTF_8));
         var ref = Map.of("projectId", projectId, "fileId", canvas.dataText("id"), "path", "scene.json", "revision", "1");

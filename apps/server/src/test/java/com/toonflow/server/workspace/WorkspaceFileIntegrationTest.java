@@ -13,6 +13,12 @@ import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
+import com.toonflow.server.support.CanvasFiles;
+import com.toonflow.server.composition.MediaTestTools;
+import com.toonflow.server.composition.TimelineMedia;
+import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
+import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.support.TestHttp;
 import com.toonflow.server.support.TestStorage;
 import java.io.ByteArrayInputStream;
@@ -228,9 +234,10 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         String original = "assets/text-1/content.md";
         String doc = """
                 {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-                {"id":"text-1","type":"textNode","position":{"x":0,"y":0},"data":{"label":"剧本"}},
-                {"id":"v","type":"videoGenerationNode","position":{"x":0,"y":0},"data":{"prompt":"@剧本","mentions":[{"sourceId":"text-1","start":0,"end":3}]}}],
-                "edges":[{"id":"edge","source":"text-1","target":"v","sourceHandle":"text","targetHandle":"in"}]}
+                {"id":"text-1","type":"textNode","position":{"x":0,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"剧本"}},
+                {"id":"v","type":"videoNode","position":{"x":0,"y":0},"width":300,"height":200,
+                "data":{"label":"视频","parameters":{},"prompt":"@剧本","mentions":[{"sourceId":"text-1","start":0,"end":3}]}}],
+                "edges":[{"id":"edge","source":"text-1","target":"v"}]}
                 """;
         var created = put(admin, pid, "a/scene.json", doc);
         assertThat(created.status()).isEqualTo(200);
@@ -258,29 +265,28 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void addingMentionPreservesUnboundInputUntilExplicitlyResolved() throws Exception {
+    void unboundInputsMustBeRemovedBeforeSavingNewMentions() throws Exception {
         long pid = createProject(admin, "核对旧连线");
         String original = """
                 {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-                {"id":"story","type":"textNode","position":{"x":0,"y":0},"data":{"label":"开场"}},
-                {"id":"still","type":"imageNode","position":{"x":1,"y":0},"data":{"label":"夕阳"}},
-                {"id":"shot","type":"imageGenerationNode","position":{"x":2,"y":0},"data":{"label":"车站"}}],
-                "edges":[{"id":"e","source":"story","sourceHandle":"text","target":"shot","targetHandle":"in"}]}
+                {"id":"story","type":"textNode","position":{"x":0,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"开场"}},
+                {"id":"still","type":"imageNode","position":{"x":1,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"夕阳"}},
+                {"id":"shot","type":"imageNode","position":{"x":2,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"车站"}}],
+                "edges":[{"id":"e","source":"story","target":"shot"}]}
                 """;
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         var doc = mapper.readTree(original);
         var data = (com.fasterxml.jackson.databind.node.ObjectNode) doc.at("/nodes/2/data");
         data.put("prompt", "@夕阳").putArray("mentions").addObject().put("sourceId", "still").put("start", 0).put("end", 3);
         var edges = (com.fasterxml.jackson.databind.node.ArrayNode) doc.get("edges");
-        edges.addObject().put("id", "new").put("source", "still").put("sourceHandle", "image")
-                .put("target", "shot").put("targetHandle", "in");
-        assertThat(put(admin, pid, "scene.json", original).status()).isEqualTo(200);
-        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "1").status()).isEqualTo(200);
-        assertThat(readSnapshot(admin, pid, "scene.json").dataText("text")).isEqualTo(doc.toString());
+        edges.addObject().put("id", "new").put("source", "still").put("target", "shot");
+        assertThat(put(admin, pid, "scene.json", original).errorCode()).isEqualTo("INVALID_REFERENCE");
+        assertThat(put(admin, pid, "scene.json", doc.toString()).errorCode()).isEqualTo("INVALID_REFERENCE");
         edges.remove(0);
-        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "2").status()).isEqualTo(200);
+        assertThat(put(admin, pid, "scene.json", doc.toString()).status()).isEqualTo(200);
+        assertThat(readSnapshot(admin, pid, "scene.json").dataText("text")).isEqualTo(doc.toString());
         edges.removeAll();
-        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "3").status()).isEqualTo(400);
+        assertThat(writeWithRevision(admin, pid, "scene.json", doc.toString(), "1").errorCode()).isEqualTo("INVALID_REFERENCE");
     }
 
     private static String enc(String value) {
@@ -862,10 +868,100 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
 
     // ------------------------------------------------------------------ 画布 + 改名
 
+    private static JsonNode canvasCases() throws IOException {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                Path.of("../../docs/api/122/canvas.json").toFile());
+    }
+
+    @Test
+    void pairedCanvasRejectsRetiredInputsWithTheExactFieldPath() throws Exception {
+        long project = createProject(admin, "拒绝退役输入");
+        var cases = canvasCases();
+        var file = put(admin, project, "book.json", cases.at("/stale/request/body").asText());
+        assertThat(file.status()).as(file.raw()).isEqualTo(200);
+        for (String key : List.of("candidate", "subject")) {
+            var sample = cases.path(key);
+            var url = sample.at("/request/url").asText().replace("projectId=8", "projectId=" + project)
+                    .replace("canvas-id", file.dataText("id")).replace("Revision=8", "Revision=1");
+            var reply = admin.putBytes(url, sample.at("/request/body").asText().getBytes(StandardCharsets.UTF_8));
+            assertThat(reply.status()).as(key).isEqualTo(sample.at("/response/status").asInt());
+            assertThat(reply.data()).as(key).isEqualTo(sample.at("/response/body/data"));
+        }
+    }
+
+    @Test
+    void pairedCanvasSavesEmptySourcesAndPreservesBindingsThroughUndo() throws Exception {
+        long project = createProject(admin, "预连与撤销");
+        var cases = canvasCases();
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var canvas = mapper.readTree(cases.at("/save/request/body").textValue());
+        for (JsonNode node : canvas.path("nodes")) {
+            var data = (com.fasterxml.jackson.databind.node.ObjectNode) node.path("data");
+            data.remove(List.of("outputs", "textPath"));
+        }
+        String original = canvas.toString();
+        var first = put(admin, project, "book.json", original);
+        assertThat(first.status()).as(first.raw()).isEqualTo(200);
+        String read = cases.at("/reload/request/url").asText().replace("projectId=8", "projectId=" + project);
+        var opened = admin.request("GET", read, null);
+        assertThat(opened.dataText("fileId")).isEqualTo(first.dataText("id"));
+        assertThat(opened.dataText("text")).isEqualTo(original);
+        var image = (com.fasterxml.jackson.databind.node.ObjectNode) canvas.at("/nodes/1/data");
+        image.put("label", "改名");
+        var saved = writeWithRevision(admin, project, "book.json", canvas.toString(), "1");
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        var edges = (com.fasterxml.jackson.databind.node.ArrayNode) canvas.path("edges");
+        edges.add((JsonNode) edges.get(0).deepCopy());
+        assertThat(writeWithRevision(admin, project, "book.json", canvas.toString(), "2").errorCode())
+                .isEqualTo("INVALID_REFERENCE");
+        edges.removeAll();
+        assertThat(writeWithRevision(admin, project, "book.json", canvas.toString(), "2").errorCode())
+                .isEqualTo("INVALID_REFERENCE");
+        var target = (com.fasterxml.jackson.databind.node.ObjectNode) canvas.at("/nodes/3/data");
+        target.putArray("mentions");
+        target.put("prompt", "  回望 ");
+        assertThat(writeWithRevision(admin, project, "book.json", canvas.toString(), "2").status()).isEqualTo(200);
+        assertThat(writeWithRevision(admin, project, "book.json", original, "3").status()).isEqualTo(200);
+        assertThat(admin.request("GET", read, null).dataText("text")).isEqualTo(original);
+        for (String invalid : List.of(original.replace("海 回望", "🌊 回望"), original.replace("\"end\":4", "\"end\":9"),
+                original.replace("\"source\":\"img\"", "\"source\":\"v1\""))) {
+            assertThat(writeWithRevision(admin, project, "book.json", invalid, "4").errorCode())
+                    .isEqualTo("INVALID_REFERENCE");
+        }
+    }
+
+    @Test
+    void pairedCanvasRejectsInvalidSettingsAndForeignGenerationMarkers() throws Exception {
+        long project = createProject(admin, "核对设置");
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var doc = mapper.readTree(canvasCases().at("/candidate/request/body").textValue());
+        var node = (com.fasterxml.jackson.databind.node.ObjectNode) doc.at("/nodes/0");
+        var data = node.withObjectProperty("data");
+        data.remove("candidates");
+        for (String field : List.of("n", "batch", "selectedCandidateIndex", "draft")) {
+            data.withObjectProperty("parameters").put(field, 1);
+            var result = put(admin, project, "check.json", doc.toString());
+            assertThat(result.errorCode()).isEqualTo("UNSUPPORTED_FIELD");
+            assertThat(result.dataText("field")).isEqualTo("nodes[0].data.parameters." + field);
+            data.withObjectProperty("parameters").remove(field);
+        }
+        node.put("height", 0);
+        assertThat(put(admin, project, "check.json", doc.toString()).status()).isEqualTo(400);
+        node.put("height", 100);
+        data.put("providerId", "studio");
+        assertThat(put(admin, project, "check.json", doc.toString()).status()).isEqualTo(400);
+        data.put("modelId", "photo");
+        data.putObject("generation").put("owner", userId(admin) + 1).put("key", "foreign");
+        assertThat(put(admin, project, "check.json", doc.toString()).status()).isIn(400, 403);
+        data.remove("generation");
+        data.withObjectProperty("parameters").putObject("other").put("custom", 5);
+        assertThat(put(admin, project, "check.json", doc.toString()).status()).isEqualTo(200);
+    }
+
     private static String textCanvas(String label) {
         return """
                 {"toonflowCanvas":true,"nodes":[{"id":"text-1","type":"textNode","position":{"x":30,"y":-20},
-                "data":{"label":"%s"}}],"edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
+                "width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"%s"}}],"edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
                 """.formatted(label);
     }
 
@@ -940,7 +1036,8 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
     // ------------------------------------------------------------------ 画布节点文本 / 媒体 / 越权引用
 
     @Test
-    void canvasRestoresTextAndMediaFromObjectStorageAfterRestartAndRejectsForeignReferences() throws Exception {
+    void canvasRestoresTextAndMediaFromObjectStorageAfterRestartAndRejectsForeignReferences(
+            @org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
         Object[] ow = registerNamed("wfile_media_owner", PASSWORD);
         TestHttp owner = (TestHttp) ow[0];
         String ownerName = (String) ow[1];
@@ -967,7 +1064,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         String imagePath = "assets/image-1/storyboard.png";
         String videoPath = "assets/video-1/clip.mp4";
         String audioPath = "assets/audio-1/voice.mp3";
-        String textPath = "assets/text-1/content.md";
+        String textPath = "assets/story/content.md";
 
         // 1) 节点媒体与文本按工作区相对路径写入 RustFS，stat 返回媒体类型且不泄露对象地址。
         assertThat(putBytes(owner, projectId, imagePath, png, "").status()).isEqualTo(200);
@@ -980,31 +1077,72 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(stat(owner, projectId, videoPath).dataText("kind")).isEqualTo("video");
         assertThat(stat(owner, projectId, audioPath).dataText("kind")).isEqualTo("audio");
 
-        String initial = """
-                {
-                  "toonflowCanvas": true,
-                  "nodes": [
-                    {"id":"text-1","type":"textNode","position":{"x":320,"y":0},
-                     "data":{"label":"旁白","textPath":"%s"}},
-                    {"id":"image-1","type":"imageNode","position":{"x":0,"y":0},
-                     "data":{"label":"分镜","outputs":{"image":{"dataType":"IMAGE","value":{"url":"%s","mimeType":"image/png"}}}}},
-                    {"id":"video-1","type":"videoNode","position":{"x":640,"y":0},
-                     "data":{"label":"成片","outputs":{"video":{"dataType":"VIDEO","value":{"url":"%s","mimeType":"video/mp4"}}}}},
-                    {"id":"audio-1","type":"audioNode","position":{"x":960,"y":0},
-                     "data":{"label":"配音","outputs":{"audio":{"dataType":"AUDIO","value":{"url":"%s","mimeType":"audio/mpeg"}}}}}
-                  ],
-                  "edges":[{"id":"e1","source":"image-1","sourceHandle":"image","target":"text-1","targetHandle":"in"}],
-                  "viewport":{"x":0,"y":0,"zoom":1}
-                }
-                """.formatted(textPath, imagePath, videoPath, audioPath);
-        // 画布 JSON 只持久化工作区相对路径，不包含会过期的预签名 URL 或对象存储地址。
-        assertThat(initial).doesNotContain("X-Amz", "Signature=", "http://", "https://", "192.168.1.102");
-        TestHttp.Response canvasWritten = put(owner, projectId, canvasPath, initial.replace(",\"textPath\":\"" + textPath + "\"", ""));
-        assertThat(canvasWritten.status()).as(canvasWritten.raw()).isEqualTo(200);
-        assertThat(canvasWritten.dataText("kind")).isEqualTo("canvas");
-        assertThat(canvasWritten.dataText("revision")).isEqualTo("1");
-        var textWritten = saveText(owner, projectId, canvasPath, "text-1", nodeText, null);
-        var canvasV1 = new com.fasterxml.jackson.databind.ObjectMapper().readTree(initial).toString();
+        MediaTestTools.install(bean(FfmpegCatalog.class));
+        var media = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), directory);
+        var cases = canvasCases();
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var history = mapper.readTree(Path.of("../../docs/api/122/history.json").toFile());
+        var initial = mapper.readTree(cases.at("/save/request/body").textValue());
+        for (var node : initial.path("nodes")) ((ObjectNode) node.path("data")).remove(List.of("outputs", "textPath"));
+        var created = put(owner, projectId, canvasPath, initial.toString());
+        assertThat(created.status()).as(created.raw()).isEqualTo(200);
+        var textWritten = saveText(owner, projectId, canvasPath, "story", nodeText, null);
+        ((ObjectNode) initial.at("/nodes/0/data")).put("textPath", textPath);
+        var image = TimelineMedia.upload(owner, projectId, "海.png", "image/png", png);
+        var audio = TimelineMedia.upload(owner, projectId, "旁白.wav", "audio/wav", media.audio(6, 460));
+        var film = media.video("red", 6, 0);
+        var video = TimelineMedia.upload(owner, projectId, "镜头.mp4", "video/mp4", film);
+        for (int i = 1; i < 6; i++) {
+            var node = initial.at("/nodes/" + i);
+            String id = node.path("id").textValue();
+            var source = switch (i) {
+                case 1 -> image;
+                case 2 -> audio;
+                default -> video;
+            };
+            var added = CanvasFiles.place(owner, projectId, canvasPath, id, source);
+            assertThat(added.data().at("/nodeIds/0").textValue()).isEqualTo(id);
+            var saved = mapper.readTree(readSnapshot(owner, projectId, canvasPath).dataText("text"));
+            var kind = node.path("type").textValue().replace("Node", "");
+            var outputs = saved.at("/nodes/" + i + "/data/outputs");
+            var value = outputs.at("/" + kind + "/value");
+            assertThat(value.path("version").asLong()).isPositive();
+            assertThat(value.path("resultId").textValue()).isNotBlank();
+            assertThat(value.path("url").textValue()).isEqualTo("assets/canvas-media/" + value.path("resultId").textValue());
+            if (i != 1) assertThat(value.path("durationMs").asLong()).isEqualTo(6000);
+            ((ObjectNode) node.path("data")).set("outputs", outputs);
+        }
+        var stage = writeWithRevision(owner, projectId, canvasPath, initial.toString(), "7");
+        assertThat(stage.dataText("revision")).isEqualTo("8");
+        var sample = cases.path("save");
+        var url = sample.at("/request/url").textValue().replace("projectId=8", "projectId=" + projectId)
+                .replace("book.json", enc(canvasPath)).replace("canvas-id", created.dataText("id"));
+        var canvasWritten = owner.putBytes(url, mapper.writeValueAsBytes(initial));
+        assertThat(canvasWritten.status()).as(canvasWritten.raw()).isEqualTo(sample.at("/response/status").asInt());
+        assertThat(canvasWritten.dataText("id")).isEqualTo(created.dataText("id"));
+        assertThat(canvasWritten.dataText("revision")).isEqualTo(sample.at("/response/body/data/revision").textValue());
+        var tide = media.video("blue", 4, 0);
+        var replacement = TimelineMedia.upload(owner, projectId, "潮汐.mp4", "video/mp4", tide);
+        var prepare = history.at("/targetPrepare/request");
+        var params = (ObjectNode) prepare.path("body");
+        params.put("projectId", projectId).put("expectedFileId", created.dataText("id")).put("path", canvasPath);
+        params.putArray("sources").add(replacement);
+        var plan = owner.request("POST", prepare.path("url").textValue(), params);
+        assertThat(plan.status()).as(plan.raw()).isEqualTo(history.at("/targetPrepare/response/status").asInt());
+        assertThat(plan.data().path("sharing").asBoolean()).isTrue();
+        var commit = history.at("/targetConfirm/request");
+        var confirmed = owner.request("POST", commit.path("url").textValue(),
+                ((ObjectNode) commit.path("body")).put("token", plan.dataText("token")));
+        assertThat(confirmed.status()).as(confirmed.raw()).isEqualTo(history.at("/targetConfirm/response/status").asInt());
+        assertThat(confirmed.data().path("nodeIds")).isEqualTo(history.at("/targetConfirm/response/body/data/nodeIds"));
+        var fresh = mapper.readTree(readSnapshot(owner, projectId, canvasPath).dataText("text"));
+        var current = fresh.at("/nodes/3/data/outputs/video/value");
+        assertThat(current.path("resultId")).isNotEqualTo(initial.at("/nodes/3/data/outputs/video/value/resultId"));
+        assertThat(current.path("durationMs").asLong()).isEqualTo(4000);
+        ((ObjectNode) initial.at("/nodes/3/data")).set("outputs", fresh.at("/nodes/3/data/outputs"));
+        assertThat(fresh).isEqualTo(initial);
+        var canvasV1 = initial.toString();
+        assertThat(canvasV1).doesNotContain("X-Amz", "Signature=", "http://", "https://", "192.168.1.102");
         TestHttp.Response canvasStat = stat(owner, projectId, canvasPath);
         assertThat(canvasStat.status()).as(canvasStat.raw()).isEqualTo(200);
         assertThat(canvasStat.raw()).doesNotContain("X-Amz", "Signature=", "192.168.1.102", "objectKey",
@@ -1014,28 +1152,28 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response editorRead = readSnapshot(editor, projectId, canvasPath);
         assertThat(editorRead.status()).as(editorRead.raw()).isEqualTo(200);
         assertThat(editorRead.dataText("text")).isEqualTo(canvasV1);
-        assertThat(editorRead.dataText("revision")).isEqualTo("2");
+        assertThat(editorRead.dataText("revision")).isEqualTo("10");
         assertThat(editorRead.dataText("sha256")).isEqualTo(canvasStat.dataText("sha256"));
 
-        String canvasV2 = canvasV1.replace("\"label\":\"旁白\"", "\"label\":\"旁白（修订）\"");
-        TestHttp.Response editorSave = writeWithRevision(editor, projectId, canvasPath, canvasV2, "2");
+        String canvasV2 = canvasV1.replace("\"label\":\"剧本\"", "\"label\":\"剧本（修订）\"");
+        TestHttp.Response editorSave = writeWithRevision(editor, projectId, canvasPath, canvasV2, "10");
         assertThat(editorSave.status()).as(editorSave.raw()).isEqualTo(200);
-        assertThat(editorSave.dataText("revision")).isEqualTo("3");
+        assertThat(editorSave.dataText("revision")).isEqualTo("11");
         assertThat(editorSave.dataText("sha256")).isNotEqualTo(canvasStat.dataText("sha256"));
         // 旧版本保存被拒且不静默覆盖；冲突携带当前版本与更新者，供前端向创作者展示。
         TestHttp.Response staleOwnerSave = writeWithRevision(owner, projectId, canvasPath,
-                canvasV1.replace("分镜", "旧版覆盖"), "2");
+                canvasV1.replace("剧本", "旧版覆盖"), "10");
         assertThat(staleOwnerSave.status()).isEqualTo(409);
         assertThat(staleOwnerSave.errorCode()).isEqualTo("FILE_VERSION_CONFLICT");
-        assertThat(staleOwnerSave.dataText("currentRevision")).isEqualTo("3");
+        assertThat(staleOwnerSave.dataText("currentRevision")).isEqualTo("11");
         assertThat(staleOwnerSave.dataText("updatedBy")).isEqualTo(Long.toString(editorId));
         TestHttp.Response ownerAfterConflict = readSnapshot(owner, projectId, canvasPath);
         assertThat(ownerAfterConflict.dataText("text")).isEqualTo(canvasV2);
-        assertThat(ownerAfterConflict.dataText("revision")).isEqualTo("3");
+        assertThat(ownerAfterConflict.dataText("revision")).isEqualTo("11");
 
         // 节点文本经文本快照保存：成员编辑后 revision 递增，旧内容被替换。
         String textV2 = nodeText + "\n第二行：剪映室还亮着灯。\n";
-        TestHttp.Response textSaved = saveText(editor, projectId, canvasPath, "text-1", textV2, textPath);
+        TestHttp.Response textSaved = saveText(editor, projectId, canvasPath, "story", textV2, textPath);
         assertThat(textSaved.dataText("kind")).isEqualTo("canvasText");
         assertThat(textSaved.dataText("fileId")).isEqualTo(textWritten.dataText("fileId"));
         assertThat(textSaved.dataText("revision")).isEqualTo("2");
@@ -1057,7 +1195,9 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                             + "&snapshot=true", null);
             assertThat(reopenedCanvas.status()).as(reopenedCanvas.raw()).isEqualTo(200);
             assertThat(reopenedCanvas.dataText("text")).isEqualTo(canvasV2);
-            assertThat(reopenedCanvas.dataText("revision")).isEqualTo("3");
+            assertThat(reopenedCanvas.dataText("revision")).isEqualTo("11");
+            assertThat(getBinary(secondPort, freshEditor, projectId, current.path("url").textValue(), Map.of())
+                    .body()).isEqualTo(tide);
             assertThat(reopenedCanvas.dataText("sha256")).isEqualTo(editorSave.dataText("sha256"));
 
             TestHttp.Response reopenedText = readSnapshot(freshEditor, projectId, textPath);
@@ -1126,15 +1266,13 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
                 + "&path=" + enc(imagePath), null).status()).isEqualTo(401);
 
         // 目标项目没有该文件时，不能保存指向其他项目同名素材的引用，也不能读取其字节。
-        String foreignCanvas = """
-                {"toonflowCanvas":true,"nodes":[{"id":"n1","position":{"x":0,"y":0},"type":"imageNode",
-                  "data":{"outputs":{"image":{"dataType":"IMAGE","value":{"url":"%s","mimeType":"image/png"}}}}}],
-                 "edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
-                """.formatted(imagePath);
+        var foreign = initial.deepCopy();
+        ((ObjectNode) foreign.at("/nodes/0/data")).remove("textPath");
+        String foreignCanvas = foreign.toString();
         String foreignPath = "canvases/引用他人素材.json";
         TestHttp.Response refused = put(other, otherProjectId, foreignPath, foreignCanvas);
-        assertThat(refused.status()).as(refused.raw()).isEqualTo(400);
-        assertThat(refused.errorCode()).isEqualTo("INVALID_CANVAS_SOURCE");
+        assertThat(refused.status()).as(refused.raw()).isEqualTo(409);
+        assertThat(refused.errorCode()).isEqualTo("RESULT_VERSION_CONFLICT");
         assertThat(stat(other, otherProjectId, foreignPath).status()).isEqualTo(404);
         assertThat(getBinary(port, other, otherProjectId, imagePath, Map.of()).status()).isEqualTo(404);
         // 路径穿越 / 绝对路径 / 反斜杠一律 400 INVALID_PATH，不能借此跨项目或读主机文件。
@@ -1149,7 +1287,7 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         byte[] otherPng = concat(png, "other".getBytes(StandardCharsets.UTF_8));
         assertThat(putBytes(other, otherProjectId, imagePath, otherPng, "").status()).isEqualTo(200);
         TestHttp.Response foreignWritten = put(other, otherProjectId, foreignPath, foreignCanvas);
-        assertThat(foreignWritten.status()).as(foreignWritten.raw()).isEqualTo(200);
+        assertThat(foreignWritten.errorCode()).isEqualTo("RESULT_VERSION_CONFLICT");
         RawBinary otherOwn = getBinary(port, other, otherProjectId, imagePath, Map.of());
         assertThat(otherOwn.status()).isEqualTo(200);
         assertThat(otherOwn.body()).isEqualTo(otherPng);
@@ -1161,6 +1299,9 @@ class WorkspaceFileIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response removed = owner.request("DELETE",
                 "/api/workspaces/projects/" + projectId + "/members/" + editorId, null);
         assertThat(removed.status()).as(removed.raw()).isEqualTo(200);
+        var denied = editor.putBytes(url, cases.at("/denied/request/body").textValue().getBytes(StandardCharsets.UTF_8));
+        assertThat(denied.status()).isEqualTo(cases.at("/denied/response/status").asInt());
+        assertThat(denied.errorCode()).isEqualTo(cases.at("/denied/response/body/data/code").textValue());
         assertThat(readSnapshot(editor, projectId, canvasPath).status()).isEqualTo(403);
         assertThat(getBinary(port, editor, projectId, imagePath, Map.of()).status()).isEqualTo(403);
         assertThat(readSnapshot(owner, projectId, canvasPath).dataText("text")).isEqualTo(canvasV2);

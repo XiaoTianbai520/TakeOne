@@ -328,6 +328,13 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         assertThat(count("SELECT count(*) FROM media_generation_task WHERE project_id=?", project)).isZero();
     }
 
+    private String bindCanvasImage(String fileId, String key, byte[] image) {
+        var node = CanvasMedia.addNode(MAPPER.createObjectNode(), "source", "image", "海", 0, 0);
+        var result = new CanvasMedia.Result(UUID.randomUUID().toString(), 1, key, "image/png", image.length,
+                com.toonflow.server.common.RevisionUtils.sha256(image), null);
+        return bean(CanvasMedia.class).attach(fileId, node, result, null).get("url").textValue();
+    }
+
     @Test
     void referenceOwnershipSurvivesSourceAndTaskDeletionUntilLastOutputOrUnsuccessfulTerminal() throws Exception {
         var files = bean(WorkspaceFileService.class);
@@ -343,8 +350,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
             var file = files.write(project, "scene.json", ownerId, new ByteArrayInputStream(doc), doc.length, true, null, null);
             String key = StorageObjectKeys.original("project", null, project, UUID.randomUUID(), 1);
             storage.putBytes(key, original, "image/png");
-            String path = tx.execute(s -> bean(CanvasMedia.class).hold(file.id(), key, "image/png",
-                    original.length, com.toonflow.server.common.RevisionUtils.sha256(original), null));
+            String path = tx.execute(s -> bindCanvasImage(file.id(), key, original));
             String id = UUID.randomUUID().toString();
             var payload = MAPPER.createObjectNode().put("prompt", "第二幕");
             payload.putArray("images").addObject().put("path", path);
@@ -396,8 +402,7 @@ class GeneratedAssetCaptureIntegrationTest extends AbstractServerIntegrationTest
         var file = files.write(project, "shot.json", ownerId, new ByteArrayInputStream(doc), doc.length, true, null, null);
         String key = StorageObjectKeys.original("project", null, project, UUID.randomUUID(), 1);
         storage.putBytes(key, original, "image/png");
-        String path = tx.execute(s -> bean(CanvasMedia.class).hold(file.id(), key, "image/png",
-                original.length, com.toonflow.server.common.RevisionUtils.sha256(original), null));
+        String path = tx.execute(s -> bindCanvasImage(file.id(), key, original));
         String taskId = UUID.randomUUID().toString();
         var payload = MAPPER.createObjectNode().put("prompt", "海边");
         payload.putArray("images").addObject().put("path", path);

@@ -130,10 +130,9 @@ public class CanvasTextService {
         var doc = files.canvasDocument(files.lockCanvas(canvas, user));
         String id = UUID.randomUUID().toString();
         String name = CanvasMedia.allocate(CanvasMedia.names(doc), label.strip());
-        var node = doc.withArray("nodes").addObject().put("id", id).put("type", "textNode");
-        node.putObject("position").put("x", position.x()).put("y", position.y());
+        var node = CanvasMedia.addNode(doc, id, "text", name, position.x(), position.y());
         String path = CanvasScripts.path(id);
-        var data = node.putObject("data").put("label", name).put("textPath", path);
+        var data = node.withObjectProperty("data").put("textPath", path);
         Original kept = null;
         if (original != null) {
             String originalPath = CanvasScripts.original(id);

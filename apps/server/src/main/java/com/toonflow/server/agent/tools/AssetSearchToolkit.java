@@ -14,7 +14,7 @@ public record AssetSearchToolkit(AssistantAssetSearch search, AssistantAssetSear
             @ToolParam(name = "scope", description = "canvas 当前画布、history 生成历史（默认）、uploads 我上传的、saved 我保存的", required = false) String scope,
             @ToolParam(name = "projectId", description = "仅在生成历史或上传中按项目缩小范围", required = false) Long projectId,
             @ToolParam(name = "query", description = "名称关键词，最多 200 字", required = false) String query,
-            @ToolParam(name = "mediaType", description = "image/video/audio/text/subject", required = false) String mediaType,
+            @ToolParam(name = "mediaType", description = "image/video/audio/text", required = false) String mediaType,
             @ToolParam(name = "page", description = "从 0 开始，hasMore 表示还有下一页", required = false) Integer page,
             @ToolParam(name = "limit", description = "默认 20，最多 50", required = false) Integer limit
     ) {

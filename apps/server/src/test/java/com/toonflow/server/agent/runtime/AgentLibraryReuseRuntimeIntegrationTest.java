@@ -101,25 +101,22 @@ class AgentLibraryReuseRuntimeIntegrationTest extends AbstractServerIntegrationT
     @Test
     void conversationMediaUsesTheActualFormatAndTheSelectedCanvasOutputVersion() throws Exception {
         long project = createProject(alice, "画布提及与附件");
-        String write = "/api/workspaces/files/write?projectId=" + project + "&path=";
-        byte[] photo = png(10, 10, Color.RED);
-        var saved = alice.putBytes(write + "photo.png", photo);
-        var canvas = alice.putBytes(write + "scene.json", """
-                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-                   {"id":"photo","type":"imageNode","position":{"x":0,"y":0},"data":{"label":"彩照",
-                    "outputs":{"image":{"dataType":"IMAGE","value":{"url":"photo.png","mimeType":"image/png"}}}}}
-                ],"edges":[]}
-                """.getBytes(StandardCharsets.UTF_8));
+        var photo = upload(alice, "project", project, "彩照.png", "image/png", png(10, 10, Color.RED), "image/png");
+        var placed = com.toonflow.server.support.CanvasFiles.place(alice, project, "scene.json", null, photo);
+        String nodeId = placed.data().at("/nodeIds/0").textValue();
+        var canvas = alice.request("GET", "/api/workspaces/files/read?projectId=" + project
+                + "&path=scene.json&snapshot=true", null);
         assertThat(canvas.status()).isEqualTo(200);
+        String resultId = MAPPER.readTree(canvas.dataText("text")).at("/nodes/0/data/outputs/image/value/resultId").textValue();
         var mentions = MAPPER.createArrayNode().add(MAPPER.<JsonNode>valueToTree(bean(MentionSourceService.class)
-                .query(aliceId, project, "selectCanvas", "scene.json", "photo", "image", null, null, null)));
+                .query(aliceId, project, "selectCanvas", "scene.json", nodeId, "image", null, null, null)));
         var service = bean(AgentExecutionService.class);
         assertThat(service.buildUserMsg(aliceId, project, "查看图片", null, mentions)
                 .getContentBlocks(ImageBlock.class)).hasSize(1);
-        assertThat(mentions.at("/0/source/fileId").textValue()).isEqualTo(saved.dataText("id"));
-        assertThat(mentions.at("/0/source/canvasFileId").textValue()).isEqualTo(canvas.dataText("id"));
-        assertThat(alice.putBytes(write + "photo.png&expectedRevision=1&expectedFileId=" + saved.dataText("id"),
-                png(10, 10, Color.BLUE)).status()).isEqualTo(200);
+        assertThat(mentions.at("/0/source/fileId").textValue()).isEqualTo(resultId);
+        assertThat(mentions.at("/0/source/canvasFileId").textValue()).isEqualTo(canvas.dataText("fileId"));
+        var next = upload(alice, "project", project, "蓝.png", "image/png", png(10, 10, Color.BLUE), "image/png");
+        com.toonflow.server.support.CanvasFiles.place(alice, project, "scene.json", nodeId, next);
         assertThatThrownBy(() -> service.buildUserMsg(aliceId, project, "查看图片", null, mentions))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("重新选择");
     }
