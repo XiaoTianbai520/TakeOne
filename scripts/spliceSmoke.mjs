@@ -323,11 +323,80 @@ export async function startSpliceServer() {
   return app;
 }
 
+async function selectionFromPrompt(page, baseUrl) {
+  const square = clip("blue","220x220",25,null,16);
+  const {errors,doc} = await openFourNodes(page,baseUrl,"dark",true,{
+    init(snapshot,doc) {
+      Object.assign(snapshot,history.restored.response.body.data);
+      const view = doc();
+      view.viewport = {x:0,y:0,zoom:1};
+      view.nodes.forEach((node,i)=>{ node.position={x:100+420*i,y:120}; });
+      snapshot.text = JSON.stringify(view);
+    },
+    async route({route,pathname,searchParams}) {
+      if (!pathname.endsWith("/files/read") || searchParams.get("path") !== "assets/canvas-media/joined") return;
+      await route.fulfill({contentType:"video/mp4",body:square});
+      return true;
+    },
+  });
+  const heading = i => page.getByRole("heading",{name:doc().nodes[i].data.label,exact:true});
+  const prompt = page.getByRole("textbox",{name:"创作提示词"});
+  const toolbar = page.getByRole("toolbar",{name:"多选操作"});
+  try {
+    await heading(0).click();
+    await prompt.fill("续写直接导出成片");
+    await expect(prompt).toBeFocused();
+    await prompt.press("Control+a");
+    await expect(prompt).toBeFocused();
+    await page.keyboard.press("Delete");
+    await expect(prompt).toHaveValue("");
+    await prompt.fill("续写直接导出成片");
+    await prompt.press("Shift+ArrowLeft");
+    await expect(prompt).toBeFocused();
+    await expect(prompt).toHaveJSProperty("selectionStart","续写直接导出成".length);
+    await expect(button(page,"重新生成")).toBeDisabled();
+    await prompt.press("Control+Enter");
+    await expect(prompt).toBeFocused();
+    await prompt.fill("续写直接导出成片");
+    await expect.poll(()=>doc().nodes[0].data.prompt).toBe("续写直接导出成片");
+    for (const modifier of ["Control","Meta","Shift"]) {
+      await prompt.focus();
+      await heading(1).click({position:{x:5,y:5},modifiers:[modifier]});
+      await expect(toolbar).toBeInViewport({ratio:1});
+      await expect(prompt).toHaveCount(0);
+      await heading(1).click({modifiers:[modifier]});
+      await expect(toolbar).toBeHidden();
+      await expect(prompt).toHaveValue("续写直接导出成片");
+      // 右卡与左卡提示词浮层相交，按住修饰键仍应能点到视频并保持暂停。
+      await prompt.focus();
+      await page.keyboard.down(modifier);
+      await page.mouse.click(645,200);
+      await page.keyboard.up(modifier);
+      await expect(toolbar).toBeInViewport({ratio:1});
+      await page.keyboard.down(modifier);
+      await page.mouse.click(220,200);
+      await page.keyboard.up(modifier);
+      await expect(prompt).toHaveValue("");
+      await heading(0).click();
+      await expect(prompt).toHaveValue("续写直接导出成片");
+      expect(await page.locator("video").evaluateAll(list=>list.every(v=>v.paused))).toBe(true);
+    }
+    expect(doc().nodes).toHaveLength(2);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.screenshot({path:join(out,"selection.png")});
+    await page.close();
+  }
+}
+
 async function main() {
   mkdirSync(out,{recursive:true});
   const {server,baseUrl} = await startSpliceServer();
   const browser = await launchBrowser();
   try {
+    await selectionFromPrompt(await browser.newPage(pageOptions(1280,720,"dark")),baseUrl);
+    console.log("提示词编辑、多选切换与播放隔离通过");
+    if (process.argv[3] === "selection") return;
     for (const mode of ["history","replay","cancel","lateCancel","fail","revoked","mute"]) {
       await branch(await browser.newPage(pageOptions(1280,720,"dark")),baseUrl,mode);
     }

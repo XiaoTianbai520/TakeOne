@@ -403,6 +403,7 @@
   font-size: 15px;
   line-height: 1.8;
 }
+.nc-selecting .react-flow__node-toolbar:has(.nc):not(:focus-within),
 .nc-selecting .nc-composer:not(:focus-within),
 .nc-selecting .nc-tools {
   visibility: hidden;
@@ -415,7 +416,6 @@
 }
 .nc-selecting .react-flow__node-toolbar:has(.nc) {
   pointer-events: none !important;
-  visibility: hidden;
 }
 .nc-selecting .react-flow__node-toolbar:has(.nc) * {
   pointer-events: none !important;
