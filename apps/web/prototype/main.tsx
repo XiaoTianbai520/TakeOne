@@ -1,0 +1,368 @@
+// 离线宿主只在内存内响应。正式页面没有任何预览选项。
+import "@/style.css";
+import { PrototypeNav, scene, start } from "./navigation";
+import { canvasCounts, focusKind, textRequest, previewPrompt } from "./canvas";
+import { useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { Button } from "@heroui/react";
+import { createHashRouter, RouterProvider, useLocation } from "react-router-dom";
+import { api, queryClient, setSession, useSession, type AuthUser } from "@/session";
+import { AccountSettings } from "@/settings/appearance";
+import { projectsUrl, type ListedProject as Project } from "@/projects";
+import type { Settings } from "@/settings/store";
+import { offlineLibrary } from "./library";
+import Workspace from "@/canvas/workspace";
+import { Login } from "@/login";
+import { Hello } from "@/hello";
+import { Home } from "@/home";
+const params = new URLSearchParams(location.search);
+const user: AuthUser = {
+  id: 1,
+  username: "demo",
+  nickname: "林禾",
+  helloCompleted: true,
+  role: "user",
+  status: "active",
+  createdAt: "2026-05-01",
+  lastLoginAt: null,
+};
+const initialTheme = params.get("theme") === "light" ? "light" : "dark";
+let settings: Settings = {
+  ui: { theme: initialTheme },
+  providers:
+    scene === "hello"
+      ? []
+      : [
+          { id: "gemini-main", label: "Google Gemini", models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
+          { id: "deepseek-cn", label: "DeepSeek", models: ["deepseek-chat", "deepseek-reasoner"] },
+        ].map((p) => ({
+          ...p,
+          enabled: true,
+          protocol: "openai-completions",
+          apiUrl: "https://example.invalid/v1",
+          apiKey: "",
+          models: p.models.map((id) => ({ id, label: id })),
+        })),
+  mediaProviders: { video: { enabled: true, config: {} }, image: { enabled: false, config: {} } },
+};
+const media = [
+  ["video", "MiniMax H3", "海岸 · H3"],
+  ["image", "Lib Image", "插画 · 1080P"],
+].map(([id, label, model]) => ({
+  id,
+  fileName: id + ".json",
+  label,
+  revision: "rev1",
+  enabled: id === "video",
+  models: [{ id, label: model, type: id, mode: ["text", "multiReference"] }],
+  capabilities: { [id]: { modes: ["text", "multiReference"], reason: "" } },
+  rules: [{ field: "apiKey", title: "API Key", type: "password" }],
+  supportsBalance: id === "video",
+}));
+const docs: Record<string, string> = { memory: "喜欢以分镜表整理镜头，保留环境音与对白。", agents: "先确认故事背景，再安排拍摄计划。" };
+const skills = [{ name: "storyboard", displayName: "分镜规划", scope: "builtin", enabled: true, description: "按场景、景别和时长整理镜头清单。" }];
+let registration = { allowRegistration: false };
+const titles = ["潮汐来信", "灯塔日记", "末班车广告片", "夏禾 · 角色设定", "海风经过的站台", "黄昏漫游"];
+
+const roles = ["owner", "manager", "editor"] as const;
+const recent = [0, 0, 1, 3, 6, 9].map((days, i) => {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  if (i === 1) date.setMinutes(date.getMinutes() - 10);
+  return date.toISOString();
+});
+let projects: Project[] = Array.from({ length: titles.length }, (_, i) => ({
+  id: i + 1,
+  canvasCount: canvasCounts[i],
+  role: roles[i % 3],
+  memberCount: [3, 2, 5, 1, 4, 3][i],
+  cover: { kind: "asset", id: "demo-" + [0, 3, 2, 1, 5, 4][i], version: 1, hasThumbnail: true },
+  name: titles[i],
+  ownerNickname: [user.nickname, "周屿", "陈叙", "林禾", "苏禾", "温宁"][i],
+  ownerUsername: "demo" + (i % 3 || ""),
+  lastOpenedAt: recent[i] ?? null,
+}));
+let uid = 100;
+let loggedIn = true;
+function mock(method: string, path: string, payload: any, args: any) {
+  if (path.startsWith("/api/workspaces/text/")) return textRequest(path, payload);
+  if (path === "/api/agent/list") return [];
+  if (path === "/api/ai/media/models")
+    return [
+      {
+        providerId: "image",
+        modelId: "i",
+        id: "i",
+        providerLabel: "示例",
+        label: "插画模型",
+        type: "image",
+        mode: ["text"],
+        imageSizes: ["1080P"],
+        imageRatios: ["16:9", "1:1"],
+      },
+      {
+        providerId: "audio",
+        modelId: "a",
+        id: "a",
+        providerLabel: "示例",
+        label: "配音模型",
+        type: "audio",
+        mode: ["text"],
+        voices: [{ voice: "demo", title: "女声" }],
+      },
+      {
+        providerId: "video",
+        providerLabel: "示例",
+        modelId: "m",
+        id: "m",
+        label: "视频模型 B",
+        mode: ["multiReference", "text"],
+        type: "video",
+        supportedRatios: ["16:9", "9:16"],
+        durationResolutionMap: [{ duration: [6, 10], resolution: ["720P", "1080P"] }],
+      },
+    ];
+  if (path === "/api/ai/media/preview") {
+    const prompt = previewPrompt(payload.projectId, payload.canvasInput);
+    return {
+      fields: { prompt, mode: prompt.includes("@") ? "multiReference" : "text" },
+      images: [],
+      audios: [],
+      videos: [],
+      frames: [],
+      text: prompt,
+      problem: "",
+    };
+  }
+  if (path === "/api/auth/bootstrap") return { hasUsers: true, allowRegistration: true };
+  if (path === "/api/auth/me") return loggedIn ? user : null;
+  if (path === "/api/auth/logout") {
+    loggedIn = false;
+    return null;
+  }
+  if (path === "/api/settings/get") return settings;
+  if (path === "/api/settings/save") {
+    settings = payload.settings;
+    return null;
+  }
+  if (path === "/api/auth/profile") {
+    user.nickname = payload.nickname;
+    return user;
+  }
+  if (path === "/api/settings/personalization/get") return { content: docs[args.document], revision: "1" };
+  if (path === "/api/settings/personalization/save") return { content: (docs[payload.document] = payload.content), revision: "2" };
+  if (path === "/api/skills/get") return skills;
+  if (path === "/api/skills/setEnabled") {
+    skills[0].enabled = payload.enabled;
+    return null;
+  }
+  if (path === "/api/skills/list") return { mainPath: "SKILL.md", files: ["SKILL.md"] };
+  if (path === "/api/skills/read") return { content: skills[0].description };
+  if (path === "/api/providers/media/list")
+    return scene === "empty"
+      ? []
+      : media.map((m) => ({ ...m, enabled: (settings.mediaProviders as Record<string, { enabled: boolean }>)[m.id].enabled }));
+  if (path === "/api/providers/media/save") {
+    const item = media.find((m) => m.fileName === payload.fileName);
+    if (!item) throw Error("未找到样例");
+    item.models = payload.models;
+    return item;
+  }
+  if (path === "/api/ai/media/balance") return { balance: null };
+  if (path === "/api/comfyui/instances") return [];
+  if (path === "/api/admin/settings") return method === "get" ? registration : (registration = payload);
+  if (path === "/api/admin/users") return { items: [{ ...user, ownedProjectCount: 2, joinedProjectCount: 4 }], total: 1 };
+  if (path === "/api/ffmpeg/status")
+    return {
+      ready: true,
+      platform: "win32",
+      arch: "x64",
+      target: "win-x64",
+      supported: false,
+      directory: "",
+      version: "",
+      sources: [],
+      config: { mode: "system", source: "" },
+      tools: { ffmpeg: { version: "离线演示" }, ffprobe: { version: "离线演示" } },
+      download: { phase: "idle", received: 0 },
+    };
+  if (path === projectsUrl && method === "get") {
+    return projects;
+  }
+  if (path === projectsUrl && method === "post") {
+    const project: Project = {
+      id: ++uid,
+      name: payload.name,
+      role: "owner",
+      canvasCount: 1,
+      cover: null,
+      ownerUsername: user.username,
+      ownerNickname: user.nickname,
+      memberCount: 1,
+      lastOpenedAt: new Date().toISOString(),
+    };
+    projects = [project, ...projects];
+    return project;
+  }
+  if (path.startsWith(projectsUrl + "/")) {
+    const [, id, op] = path.slice(projectsUrl.length).split("/");
+    const project = projects.find((p) => p.id === Number(id));
+    if (project && op === "members" && method === "get") {
+      const owner = {
+        userId: project.role === "owner" ? user.id : 2,
+        username: project.ownerUsername,
+        nickname: project.ownerNickname,
+        role: "owner",
+      };
+      const team = [owner];
+      if (project.role !== "owner") team.push({ userId: user.id, username: user.username, nickname: user.nickname, role: project.role });
+      for (let i = team.length; i < project.memberCount; i++) {
+        team.push({ userId: i + 1, username: "member" + i, nickname: ["周屿", "苏禾", "温宁", "夏晨"][i - 1], role: "editor" });
+      }
+      return team;
+    }
+    if (project && !op && method === "patch" && project.role !== "editor") {
+      const next = { ...project, name: payload.name };
+      projects = projects.map((p) => (p === project ? next : p));
+      return next;
+    }
+    if (project && !op && method === "delete" && project.role === "owner") {
+      projects = projects.filter((p) => p !== project);
+      return null;
+    }
+  }
+
+  throw new Error("离线预览不会发起实际请求。");
+}
+api.defaults.adapter = async (config) => {
+  const body = typeof config.data === "string" ? JSON.parse(config.data) : {};
+  const data = config.url?.startsWith("/api/asset-library/")
+    ? offlineLibrary(config.method!, config.url, body, config.params ?? {})
+    : await mock(config.method!, config.url!, body, config.params ?? {});
+  if (data?.origin === "composed")
+    Object.assign(data, {
+      width: 1280,
+      height: 720,
+      fps: 24,
+      canvasPath: "第一集.json",
+      canvasFileId: "demo",
+      sourceEditorNodeId: "e",
+      durationMs: 6000,
+    });
+  return { config, status: 200, statusText: "OK", headers: {}, data: { code: 200, data } };
+};
+// 场景之间不共享上次打开的画布或对话，避免从空白稿进入编辑场景时找不到节点。
+const memory = new Map<string, string>();
+Object.defineProperty(window, "sessionStorage", {
+  value: {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => memory.set(key, value),
+  },
+});
+// 动态表单和切换密码可见性时也不能接受真实凭据。
+const guard = new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (!(node instanceof HTMLElement)) continue;
+      for (const input of node instanceof HTMLInputElement ? [node] : node.querySelectorAll("input")) {
+        if (input.type === "password" || input.autocomplete.endsWith("-password")) {
+          input.disabled = true;
+          input.placeholder = "离线预览已禁用";
+        }
+      }
+    }
+  }
+});
+guard.observe(document.body, { childList: true, subtree: true });
+const fetchLocal = window.fetch.bind(window);
+window.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+  const url = input instanceof Request ? input.url : String(input);
+  if (/^(blob:|data:)/.test(url)) return fetchLocal(input, init);
+  return Promise.reject(new Error("离线原型不发送网络请求"));
+}, window.fetch);
+setSession(user, false);
+queryClient.setQueryDefaults(["projects"], { staleTime: Infinity, refetchOnWindowFocus: false });
+function Demo() {
+  const session = useSession();
+  const route = useLocation();
+  const prompt = useRef("");
+  const project = projects.find((p) => p.id === Number(new URLSearchParams(route.search).get("projectId"))) ?? projects[0];
+  if (!session.data)
+    return (
+      <main className="grid h-dvh place-content-center gap-5">
+        <p>已退出本次预览</p>
+        <Button onPress={() => location.reload()}>重新体验</Button>
+      </main>
+    );
+  return (
+    <AccountSettings>
+      {scene === "login" || scene === "register" ? (
+        <Login />
+      ) : scene === "hello" ? (
+        <Hello />
+      ) : route.pathname === "/workspace" ? (
+        <Workspace key={project.id} project={project} />
+      ) : (
+        <Home prompt={prompt} />
+      )}
+    </AccountSettings>
+  );
+}
+if (!location.hash) history.replaceState(null, "", "#" + start);
+const router = createHashRouter([{ path: "*", element: <Demo /> }]);
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={queryClient}>
+    <RouterProvider router={router} />
+    <PrototypeNav />
+  </QueryClientProvider>,
+);
+
+// 此处仅为预览入口，所有点击都调用组件自己的交互。
+async function demoJump() {
+  const wait = async <T,>(fn: () => T | null | undefined) => {
+    for (let i = 0; i < 150; i++) {
+      const el = fn();
+      if (el) return el;
+      await new Promise((r) => setTimeout(r, 35));
+    }
+    throw Error("未就绪 " + scene);
+  };
+  const click = async (label: string) => {
+    (
+      await wait(() => [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.innerText === label))
+    )?.click();
+  };
+  if (scene === "settings" || scene === "help") {
+    await click("设置");
+    if (scene === "help") await click("使用帮助");
+    return;
+  }
+  if (scene === "register") return click("创建账号");
+  if (["login", "hello"].includes(scene)) return;
+  await wait(() => document.querySelector(".react-flow__node"));
+  await new Promise((r) => setTimeout(r, 240));
+  if (scene === "search") await click("快速搜索");
+  if (scene === "panels") {
+    await click("画布管理");
+    await click("打开助手");
+    await new Promise((r) => setTimeout(r, 200));
+    await click("适应画布");
+  }
+  if (scene === "video-editor") await click("打开剪辑器");
+  if (scene === "subject") await click("主体设置");
+  if (scene === "text-toc") await click("编辑正文");
+  if (scene === "video-inline" || focusKind) {
+    const el = await wait(() => document.querySelector('[data-id="v"] h3'));
+    for (const type of ["mousedown", "mouseup", "click"])
+      el.dispatchEvent(new MouseEvent(type, { view: window, bubbles: true, cancelable: true, buttons: type === "mousedown" ? 1 : 0 }));
+  }
+  if (["library", "composed-detail"].includes(scene)) {
+    await click("素材库");
+    await click("生成历史");
+    if (scene === "composed-detail") {
+      (await wait(() => document.querySelector('[aria-label="来源：合成"]')?.closest("button"))).click();
+    }
+  }
+}
+if (location.hash === "#" + start && !["flow", "empty", "home", "projects", "home-library"].includes(scene)) void demoJump();

@@ -1,0 +1,130 @@
+.preview-launch {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 6px 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 6px #0001;
+  cursor: pointer;
+}
+.preview-launch:hover {
+  color: var(--foreground);
+  background: var(--default);
+}
+.preview-launch:focus-visible,
+.preview-map a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.preview-backdrop {
+  z-index: 1200;
+  background: #0008;
+  backdrop-filter: blur(5px);
+}
+.preview-map[role="dialog"] {
+  width: min(910px, 94vw);
+  max-width: none;
+  padding: 0;
+  gap: 0;
+  overflow: auto;
+  border-radius: 19px;
+  color: var(--foreground);
+  background: var(--surface);
+  box-shadow: 0 26px 90px #0004;
+}
+.preview-map header {
+  background-size:
+    cover,
+    72% auto;
+  background-position:
+    center,
+    right 42%;
+  background-repeat: no-repeat;
+  padding: 26px 32px;
+  color: white;
+}
+.preview-map header p {
+  font-size: 13px;
+  color: #efefef;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+.preview-map header h2 {
+  font-size: 25px;
+  font-weight: 600;
+  color: white;
+}
+.preview-map header button {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  color: white;
+  background: #12121280;
+  border-radius: 50%;
+}
+.preview-map nav {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: auto auto;
+  gap: 12px 20px;
+  padding: 24px;
+}
+.preview-map section:nth-child(-n + 3) {
+  grid-row: span 2;
+}
+.preview-map nav h2 {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 7px 10px;
+  font-weight: 500;
+}
+.preview-map nav a {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px;
+  font-size: 14px;
+  border-radius: 9px;
+  text-decoration: none;
+  color: inherit;
+}
+.preview-map a svg {
+  color: var(--muted);
+}
+.preview-map a svg:last-child {
+  margin-left: auto;
+  opacity: 0;
+}
+.preview-map a:is(:hover, :focus-visible) {
+  background: var(--default);
+}
+.preview-map a:is(:hover, :focus-visible) svg {
+  color: inherit;
+  opacity: 1;
+}
+.preview-map footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 24px 10px 34px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+body:has([role="dialog"]) .preview-launch {
+  visibility: hidden;
+}
+body:has(#agentPanel:not([hidden]), #canvasManager) .preview-launch {
+  top: 60px;
+}

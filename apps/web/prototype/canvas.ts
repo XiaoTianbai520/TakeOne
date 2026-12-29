@@ -1,0 +1,215 @@
+import { clips } from "./media";
+import { scene } from "./navigation";
+const bodyText =
+  "# 潮汐来信\n\n第一集 · 海边车站\n\n## 01 外景 / 灯塔 / 黄昏\n\n潮水退去，白色灯塔下长长的影子。远处，最后一班列车的汽笛声顺着海风飘来。\n\n## 02 外景 / 站台 / 日落\n\n夏禾走到黄线外，停下来。\n\n### 近景 · 旧信封\n\n水汽把信封的边角浸成了浅灰色。";
+const pic = (id: string, label: string, n: number, x: number, y: number) => ({
+  id,
+  type: "imageNode",
+  position: { x, y },
+  data: { label, outputs: { image: { dataType: "IMAGE", value: { url: "assets/canvas-media/scene" + n + ".jpg", mimeType: "image/jpeg" } } } },
+});
+const sample: Record<string, any>[] = [
+  {
+    id: "t",
+    type: "textNode",
+    position: { x: 0, y: 99 },
+    data: {
+      textPath: "assets/t/content.md",
+      label: "第 1 集 · 剧本",
+      outputs: {
+        text: {
+          dataType: "STRING",
+          value:
+            "潮汐来信\n\n第一集 · 海边车站\n\n01  外景 / 灯塔 / 黄昏\n\n潮水退去，白色灯塔下长长的影子。远处，最后一班列车的汽笛声顺着海风飘来。",
+        },
+      },
+    },
+  },
+  pic("a", "海岬灯塔", 0, 398, 0),
+  pic("b", "夏禾 · 角色参考", 1, 398, 285),
+  {
+    id: "v",
+    type: "videoGenerationNode",
+    position: { x: 822, y: 48 },
+    data: {
+      label: "镜头 01 · 站台",
+      model: JSON.stringify(["video", "m"]),
+      mentions: [
+        { sourceId: "a", start: 0, end: 5 },
+        { sourceId: "b", start: 8, end: 18 },
+      ],
+      prompt: "@海岬灯塔 远处@夏禾 · 角色参考 站在海边的月台上，列车缓缓驶入。",
+      outputs: { video: { dataType: "VIDEO", value: { url: "clip2.mp4", mimeType: "video/mp4", durationMs: 6000 } } },
+    },
+  },
+  { id: "e", type: "videoEditorNode", position: { x: 822, y: 429 }, data: { label: "第一集 · 剪辑器" } },
+  {
+    id: "s",
+    type: "audioNode",
+    position: { x: 398, y: 562 },
+    data: { label: "潮声与海风", outputs: { audio: { dataType: "AUDIO", value: { url: "sea.wav", mimeType: "audio/wav", durationMs: 4000 } } } },
+  },
+];
+if (scene === "subject") {
+  sample[0] = {
+    id: "t",
+    type: "subjectNode",
+    position: { x: 10, y: 120 },
+    data: {
+      label: "夏禾",
+      subject: {
+        category: "角色",
+        description: "海边长大的女孩，短发，穿一件橙色的外套。",
+        images: [{ sourceId: "b", file: { url: "assets/canvas-media/scene1.jpg", mimeType: "image/jpeg" } }],
+      },
+    },
+  };
+}
+export const focusKind = scene === "image-inline" ? "image" : scene === "audio-inline" ? "audio" : null;
+if (focusKind)
+  sample[3] = {
+    id: "v",
+    type: focusKind + "GenerationNode",
+    position: { x: 822, y: 48 },
+    data: {
+      label: focusKind === "image" ? "镜头 02 · 月台" : "旁白",
+      model: JSON.stringify([focusKind, focusKind[0]]),
+      prompt: focusKind === "image" ? "海边的车站，逆光。" : "在黄昏的海边等最后一班车。",
+    },
+  };
+const z = Math.min((innerWidth - 185) / 1240, (innerHeight - 162) / 935, 1.25);
+const doc = {
+  toonflowCanvas: true,
+  nodes: scene === "empty" ? [] : sample,
+  edges:
+    scene === "empty" || focusKind
+      ? []
+      : [
+          ["t", "a"],
+          ["a", "v"],
+          ["b", "v"],
+          ["v", "e"],
+          ["s", "e"],
+        ].map(([source, target], i) => ({ source, target, id: "edge" + i })),
+  viewport: focusKind
+    ? { x: innerWidth / 2 - 974 * 0.73, y: 84, zoom: 0.73 }
+    : scene === "video-inline"
+      ? { x: innerWidth / 2 - 1010 * 0.73, y: 69, zoom: 0.73 }
+      : { x: (innerWidth - 1202 * z) / 2 + 22, y: (innerHeight - 930 * z) / 2 + 8, zoom: z },
+};
+// 仅在离线原型中使用，刷新后重置。每个项目各自保留画布，正文按节点读取。
+type RecordFile = { id: string; revision: number; doc: any };
+export const canvasCounts = [3, 2, 2, 4, 1, 5];
+const stores = new Map<number, ReturnType<typeof createStore>>();
+function createStore(projectId: number) {
+  const canvases = new Map<string, RecordFile>();
+  const texts = new Map<string, string>();
+  const find = (path: string) => {
+    const record = canvases.get(path);
+    if (!record) throw Error("样例画布不存在");
+    return record;
+  };
+  function add(path: string, data: any) {
+    if (canvases.has(path)) throw Error("画布名称已存在");
+    const entry: RecordFile = { id: crypto.randomUUID(), revision: 1, doc: structuredClone(data) };
+    canvases.set(path, entry);
+    return entry;
+  }
+  if (projectId <= canvasCounts.length) {
+    const entry = add("第一集.json", doc);
+    entry.id = "demo";
+    for (let i = 2; i <= canvasCounts[projectId - 1]; i++) add("分镜草稿 " + i + ".json", { ...doc, nodes: [], edges: [] });
+    texts.set("assets/t/content.md", bodyText);
+  }
+  const files = {
+    projectId,
+    list: async () => ({
+      entries: [...canvases].map(([path, item]) => ({
+        path,
+        name: path,
+        type: "file",
+        kind: "canvas",
+        id: item.id,
+        revision: String(item.revision),
+      })),
+    }),
+    readText: async (p: string) => texts.get(p) ?? JSON.stringify(find(p).doc),
+    readTextSnapshot: async (p: string) => {
+      if (texts.has(p)) return { text: texts.get(p), fileId: p, revision: "1" };
+      const file = find(p);
+      return { text: JSON.stringify(file.doc), revision: String(file.revision), fileId: file.id };
+    },
+    write: async (p: string, text: string) => {
+      texts.set(p, text);
+    },
+    writeJson: async (p: string, d: any) => {
+      add(p, d);
+    },
+    writeJsonSnapshot: async (p: string, d: any) => {
+      const file = find(p);
+      file.doc = structuredClone(d);
+      return String(++file.revision);
+    },
+    isRevisionConflict: () => false,
+    stat: async (p: string) => ({ id: find(p).id, revision: String(find(p).revision) }),
+    acquireUrl: (path: string) => ({ release() {}, url: Promise.resolve(clips[path.split("/").pop()!] ?? "") }),
+  };
+  return { files, texts, find, add };
+}
+function projectStore(id: number) {
+  if (!stores.has(id)) stores.set(id, createStore(id));
+  return stores.get(id)!;
+}
+export const demoFiles = (id: number) => projectStore(id).files;
+export function textRequest(path: string, payload: any) {
+  const { projectId, path: canvasPath } = payload.canvas;
+  const { texts, find, add } = projectStore(projectId);
+  const file = find(canvasPath);
+  if (path.endsWith("/duplicate")) {
+    const copy = structuredClone(file.doc);
+    const ids = new Map<string, string>(copy.nodes.map((n: { id: string }) => [n.id, crypto.randomUUID()]));
+    for (const n of copy.nodes) {
+      n.id = ids.get(n.id);
+      if (n.data?.textPath) {
+        const newPath = "assets/" + n.id + "/content.md";
+        texts.set(newPath, texts.get(n.data.textPath) ?? "");
+        n.data.textPath = newPath;
+      }
+    }
+    for (const edge of copy.edges) {
+      edge.source = ids.get(edge.source) ?? edge.source;
+      edge.target = ids.get(edge.target) ?? edge.target;
+    }
+    // 节点名、提示词、正文即使恰好等于旧 ID，也必须原样保留。
+    const refs = new Set(["parentId", "sourceId", "sourceNodeId", "nodeId"]);
+    const next = add(
+      payload.target,
+      JSON.parse(JSON.stringify(copy, (key, value) => (refs.has(key) && typeof value === "string" ? (ids.get(value) ?? value) : value))),
+    );
+    return { projectId, path: payload.target, fileId: next.id, revision: "1" };
+  }
+  const node = file.doc.nodes.find((n: { id: string }) => n.id === payload.nodeId);
+  if (!node) throw Error("当前画布没有该文本节点");
+  const p = "assets/" + node.id + "/content.md";
+  if (path.endsWith("/save")) {
+    if (!node.data.textPath) {
+      node.data.textPath = p;
+      file.revision++;
+    }
+    texts.set(p, payload.text);
+  }
+  const source = {
+    kind: "canvasText",
+    nodeId: node.id,
+    canvas: { projectId, path: canvasPath, fileId: file.id, revision: String(file.revision) },
+    revision: String(file.revision),
+    fileId: p,
+  };
+  return path.endsWith("/save") ? source : { text: texts.get(p) ?? "", source };
+}
+
+export function previewPrompt(projectId: number, input: { path: string; fileId: string; nodeId: string }) {
+  const file = projectStore(projectId).find(input.path);
+  if (file.id !== input.fileId) throw Error("样例画布已变更");
+  return file.doc.nodes.find((n: { id: string }) => n.id === input.nodeId)?.data.prompt || "";
+}
