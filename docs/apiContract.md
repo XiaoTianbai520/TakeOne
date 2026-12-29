@@ -229,6 +229,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `settings` | `Record<string, JSONValue>` | 是 | 顶层设置对象 |
+  | `settings.providers[].models[].writingInputs` | `string[]` | 否 | 个人语言模型的写作媒体输入。省略或空数组仅支持文字。按协议选择 `image`、`video`，非数组、未知值、重复或不支持的组合返回 400。本人读取设置时保留声明，详见[协议矩阵及样例](api/122-four-nodes.md#写作模型与直接参考)。 |
   | `settings.helloCompleted` | `boolean` | 否 | 首次置为 `true` 时须有启用且含可用模型的文本供应商。已完成或保存前已有可用模型的账号会保留完成状态，包括移除模型、遗漏字段或传入 `false` 时。 |
   | `settings.agentSystemPrompt` | `string` | 否 | 最大长度 `50000` 字符（超出返回 400 `"系统提示词不能超过 50000 字"`） |
   | `settings.personalization.assetSearch` | `object` | 否 | 四类搜索偏好，字段含义见 3.5.11 |
@@ -240,11 +241,12 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
     models?: Array<{
       providerId: string;
       providerLabel: string;
-      protocol: "openai-completions" | "openai-responses" | "anthropic-messages";
+      protocol: "openai-completions" | "openai-responses" | "anthropic-messages" | "dashscope" | "dashscope-compatible";
       modelId: string;
       label: string;
       contextWindow: number;
       maxOutputTokens: number;
+      writingInputs?: Array<"image" | "video">;
     }>;
     nodeMenu: JSONValue | null;
   }
@@ -413,6 +415,8 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - 参数冲突返回 `400`，权限不足返回 `403`，冲突返回 `409`，超限返回 `413`。独立文档及不受支持的媒体返回 `415`。
 
 正文创建和保存走 `POST /api/workspaces/text/save`。导入 Markdown、选段、与原件分别读取、跨画布复制和分享见[正文契约](api/111-text.md)。
+
+画布文本写作用 `POST /api/workspaces/text/suggest`，只传 `{source,providerId,modelId,prompt}`，返回 `{source,text}` 建议。服务端按画布与正文版本解析直接提及，依本人模型声明发送授权图片与视频原件，去重后原始字节合计不超过 32 MiB。音频不支持。未就绪、能力不符及超限均在调用前拦截。接受建议时沿用原绑定和选区保存。见[写作与直接参考](api/122-four-nodes.md#写作模型与直接参考)。
 
 从作品恢复草稿时，显式项目文件参考按原顺序存入生成节点的 `data.fileInputs: {sourceId,role}[]`。每项绑定一份独立副本及对应入线，保留参考图、参考视频、参考音频、首帧或尾帧用途，不改变提示词。断开入线同时解除该项。
 
@@ -772,11 +776,12 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   }
   type FetchModelsData = UpstreamModelItem[];
   ```
+- 探测结果不附加或推断 `writingInputs`。刷新模型时保留个人已有声明。
 - **错误处理**：`400` URL 格式错误；`502` 请求上游模型列表超时、状态码非 2xx 或响应结构不含 `data` 数组。
 
 #### 3.4.2 `GET /api/ai/models`
 - **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：读取全局设置中所有**已启用且配置了有效 `apiKey` / `apiUrl`** 的语言模型列表（供前端 Agent 模型选择器与文本生成节点使用）。
+- 读取当前账号已启用且配置了有效 `apiKey` 和 `apiUrl` 的语言模型，供助手选择模型与文本节点写作使用。写作输入能力按本人设置返回。
 - **请求参数**：无。
 - **响应结构（`200 OK`）**：
   ```ts
@@ -788,6 +793,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
     label: string;
     contextWindow: number; // 默认 128000
     maxOutputTokens: number; // 默认 16384
+    writingInputs?: Array<"image" | "video">;
   }
   type AiModelsData = ConfiguredLanguageModel[];
   ```

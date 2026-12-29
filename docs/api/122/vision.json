@@ -1,0 +1,544 @@
+{
+  "saveSettings": {
+    "request": {
+      "method": "PUT",
+      "url": "/api/settings/save",
+      "body": {
+        "settings": {
+          "providers": [
+            {
+              "id": "studio",
+              "label": "测试",
+              "enabled": true,
+              "protocol": "openai-completions",
+              "apiUrl": "https://example.invalid/v1",
+              "apiKey": "<TEST_ONLY>",
+              "models": [
+                {
+                  "id": "write",
+                  "label": "写作",
+                  "writingInputs": [
+                    "image",
+                    "video"
+                  ]
+                },
+                {
+                  "id": "plain",
+                  "label": "纯文本"
+                },
+                {
+                  "id": "empty",
+                  "label": "未启用媒体",
+                  "writingInputs": []
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "models": [
+            {
+              "providerId": "studio",
+              "providerLabel": "测试",
+              "protocol": "openai-completions",
+              "modelId": "write",
+              "label": "写作",
+              "contextWindow": 128000,
+              "maxOutputTokens": 16384,
+              "writingInputs": [
+                "image",
+                "video"
+              ]
+            },
+            {
+              "providerId": "studio",
+              "providerLabel": "测试",
+              "protocol": "openai-completions",
+              "modelId": "plain",
+              "label": "纯文本",
+              "contextWindow": 128000,
+              "maxOutputTokens": 16384
+            },
+            {
+              "providerId": "studio",
+              "providerLabel": "测试",
+              "protocol": "openai-completions",
+              "modelId": "empty",
+              "label": "未启用媒体",
+              "contextWindow": 128000,
+              "maxOutputTokens": 16384,
+              "writingInputs": []
+            }
+          ],
+          "nodeMenu": null
+        },
+        "message": "设置已保存"
+      }
+    }
+  },
+  "settings": {
+    "request": {
+      "method": "GET",
+      "url": "/api/settings/get"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "providers": [
+            {
+              "id": "studio",
+              "label": "测试",
+              "enabled": true,
+              "protocol": "openai-completions",
+              "apiUrl": "https://example.invalid/v1",
+              "apiKey": "<TEST_ONLY>",
+              "models": [
+                {
+                  "id": "write",
+                  "label": "写作",
+                  "writingInputs": [
+                    "image",
+                    "video"
+                  ]
+                },
+                {
+                  "id": "plain",
+                  "label": "纯文本"
+                },
+                {
+                  "id": "empty",
+                  "label": "未启用媒体",
+                  "writingInputs": []
+                }
+              ]
+            }
+          ]
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "catalog": {
+    "request": {
+      "method": "GET",
+      "url": "/api/ai/models"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": [
+          {
+            "providerId": "studio",
+            "providerLabel": "测试",
+            "protocol": "openai-completions",
+            "modelId": "write",
+            "label": "写作",
+            "contextWindow": 128000,
+            "maxOutputTokens": 16384,
+            "writingInputs": [
+              "image",
+              "video"
+            ]
+          },
+          {
+            "providerId": "studio",
+            "providerLabel": "测试",
+            "protocol": "openai-completions",
+            "modelId": "plain",
+            "label": "纯文本",
+            "contextWindow": 128000,
+            "maxOutputTokens": 16384
+          },
+          {
+            "providerId": "studio",
+            "providerLabel": "测试",
+            "protocol": "openai-completions",
+            "modelId": "empty",
+            "label": "未启用媒体",
+            "contextWindow": 128000,
+            "maxOutputTokens": 16384,
+            "writingInputs": []
+          }
+        ],
+        "message": "成功"
+      }
+    }
+  },
+  "probe": {
+    "request": {
+      "method": "POST",
+      "url": "/api/providers/models",
+      "body": {
+        "protocol": "openai-completions",
+        "apiUrl": "https://example.invalid/v1",
+        "apiKey": "<TEST_ONLY>"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": [
+          {
+            "id": "write",
+            "label": "写作"
+          }
+        ],
+        "message": "成功"
+      }
+    }
+  },
+  "duplicate": {
+    "request": {
+      "method": "PUT",
+      "url": "/api/settings/save",
+      "body": {
+        "settings": {
+          "providers": [
+            {
+              "id": "studio",
+              "label": "测试",
+              "enabled": true,
+              "protocol": "openai-completions",
+              "apiUrl": "https://example.invalid/v1",
+              "apiKey": "<TEST_ONLY>",
+              "models": [
+                {
+                  "id": "write",
+                  "label": "写作",
+                  "writingInputs": [
+                    "image",
+                    "image"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": null,
+        "message": "写作输入类型与模型协议不匹配或声明无效"
+      }
+    }
+  },
+  "unknown": {
+    "request": {
+      "method": "PUT",
+      "url": "/api/settings/save",
+      "body": {
+        "settings": {
+          "providers": [
+            {
+              "id": "studio",
+              "label": "测试",
+              "enabled": true,
+              "protocol": "openai-completions",
+              "apiUrl": "https://example.invalid/v1",
+              "apiKey": "<TEST_ONLY>",
+              "models": [
+                {
+                  "id": "write",
+                  "label": "写作",
+                  "writingInputs": [
+                    "audio"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": null,
+        "message": "写作输入类型与模型协议不匹配或声明无效"
+      }
+    }
+  },
+  "protocol": {
+    "request": {
+      "method": "PUT",
+      "url": "/api/settings/save",
+      "body": {
+        "settings": {
+          "providers": [
+            {
+              "id": "studio",
+              "label": "测试",
+              "enabled": true,
+              "protocol": "openai-responses",
+              "apiUrl": "https://example.invalid/v1",
+              "apiKey": "<TEST_ONLY>",
+              "models": [
+                {
+                  "id": "write",
+                  "label": "写作",
+                  "writingInputs": [
+                    "video"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": null,
+        "message": "写作输入类型与模型协议不匹配或声明无效"
+      }
+    }
+  },
+  "reload": {
+    "request": {
+      "method": "GET",
+      "url": "/api/workspaces/files/read?projectId=8&path=book.json&snapshot=true"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "fileId": "canvas-id",
+          "text": "{\"toonflowCanvas\":true,\"nodes\":[{\"id\":\"story\",\"type\":\"textNode\",\"position\":{\"x\":0,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"剧本\",\"prompt\":\"结合@海、@镜头2和@镜头1，写出@海的夜色\",\"mentions\":[{\"sourceId\":\"img\",\"start\":2,\"end\":4},{\"sourceId\":\"v2\",\"start\":5,\"end\":9},{\"sourceId\":\"v1\",\"start\":10,\"end\":14},{\"sourceId\":\"img\",\"start\":17,\"end\":19}],\"parameters\":{},\"textPath\":\"assets/story/content.md\",\"providerId\":\"studio\",\"modelId\":\"write\"}},{\"id\":\"img\",\"type\":\"imageNode\",\"position\":{\"x\":350,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"海\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"image\":{\"dataType\":\"IMAGE\",\"value\":{\"resultId\":\"sea\",\"version\":2,\"url\":\"assets/canvas-media/sea\",\"mimeType\":\"image/png\"}}}}},{\"id\":\"song\",\"type\":\"audioNode\",\"position\":{\"x\":700,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"旁白\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"audio\":{\"dataType\":\"AUDIO\",\"value\":{\"resultId\":\"voice\",\"version\":1,\"url\":\"assets/canvas-media/voice\",\"mimeType\":\"audio/mpeg\",\"durationMs\":6000}}}}},{\"id\":\"v1\",\"type\":\"videoNode\",\"position\":{\"x\":1050,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头1\",\"prompt\":\"  @海 回望\\n@海 \",\"mentions\":[{\"sourceId\":\"img\",\"start\":2,\"end\":4},{\"sourceId\":\"img\",\"start\":8,\"end\":10}],\"parameters\":{\"ratio\":\"16:9\",\"duration\":6},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film1\",\"version\":1,\"url\":\"assets/canvas-media/film1\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}},\"providerId\":\"studio\",\"modelId\":\"clip\"}},{\"id\":\"v2\",\"type\":\"videoNode\",\"position\":{\"x\":1400,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头2\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film2\",\"version\":2,\"url\":\"assets/canvas-media/film2\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}}}},{\"id\":\"v3\",\"type\":\"videoNode\",\"position\":{\"x\":1750,\"y\":100},\"width\":300,\"height\":200,\"data\":{\"label\":\"镜头3\",\"prompt\":\"\",\"mentions\":[],\"parameters\":{},\"outputs\":{\"video\":{\"dataType\":\"VIDEO\",\"value\":{\"resultId\":\"film3\",\"version\":3,\"url\":\"assets/canvas-media/film3\",\"mimeType\":\"video/mp4\",\"durationMs\":6000}}}}}],\"edges\":[{\"id\":\"e1\",\"source\":\"img\",\"target\":\"v1\"},{\"id\":\"e2\",\"source\":\"img\",\"target\":\"story\"},{\"id\":\"e3\",\"source\":\"v1\",\"target\":\"story\"},{\"id\":\"e4\",\"source\":\"v2\",\"target\":\"story\"}],\"viewport\":{\"x\":0,\"y\":0,\"zoom\":1}}",
+          "encoding": "utf-8",
+          "revision": "9",
+          "sha256": "d958e55db2c4a3e656cb726571e32f21996417960c34ccc5128a986daf86b753"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "suggest": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3",
+          "range": {
+            "start": 1,
+            "end": 4
+          }
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "结合@海、@镜头2和@镜头1，写出@海的夜色"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "source": {
+            "kind": "canvasText",
+            "canvas": {
+              "projectId": 8,
+              "path": "book.json",
+              "fileId": "canvas-id",
+              "revision": "9"
+            },
+            "nodeId": "story",
+            "fileId": "body-id",
+            "revision": "3",
+            "range": {
+              "start": 1,
+              "end": 4
+            }
+          },
+          "text": "月夜"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "waiting": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3",
+          "range": {
+            "start": 1,
+            "end": 4
+          }
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "结合@海、@镜头2和@镜头1，写出@海的夜色"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "WAITING_FOR_INPUT",
+          "nodeId": "story",
+          "sourceId": "img"
+        },
+        "message": "等待输入，请先为「海」添加图片"
+      }
+    }
+  },
+  "incompatible": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3",
+          "range": {
+            "start": 1,
+            "end": 4
+          }
+        },
+        "providerId": "studio",
+        "modelId": "plain",
+        "prompt": "结合@海、@镜头2和@镜头1，写出@海的夜色"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "MODEL_INPUT_INVALID",
+          "nodeId": "story",
+          "sourceId": "img",
+          "field": "images"
+        },
+        "message": "该模型只支持文字，请更换模型或移除「海」"
+      }
+    }
+  },
+  "tooLarge": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3",
+          "range": {
+            "start": 1,
+            "end": 4
+          }
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "结合@海、@镜头2和@镜头1，写出@海的夜色"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "MODEL_INPUT_INVALID",
+          "nodeId": "story",
+          "sourceId": "v1",
+          "field": "videos"
+        },
+        "message": "添加「镜头1」后参考素材总大小超过 32 MiB，请缩小或移除素材"
+      }
+    }
+  },
+  "audio": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3",
+          "range": {
+            "start": 1,
+            "end": 4
+          }
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "参考@旁白"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "MODEL_INPUT_INVALID",
+          "nodeId": "story",
+          "sourceId": "song",
+          "field": "audios"
+        },
+        "message": "写作不支持音频，请移除「旁白」"
+      }
+    }
+  }
+}

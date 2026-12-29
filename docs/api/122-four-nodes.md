@@ -1,8 +1,10 @@
 # #122 四类节点与视频拼接配对契约
 
-[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.3**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
+[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.4**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
 
 ## 基线与使用
+
+122.4 在 `codex/122-integration@5d00f2aa5691186e74f3041ea65c25d9b8835d76` 的 122.3 样例树 `b34546c20127b2404635c8f107af155a11101db2` 上补充个人写作模型的图片和视频输入声明、原件解析与拒绝场景。正文接口和拼接提交格式保持不变。
 
 122.3 在 `codex/122-integration@57beb3285aa77aebd404cbedd34bcf608ac3e30f` 的 122.2 样例树 `f725dc26c748651d3691be6f55ee9448fc4c7e39` 上新增未受理标记撤回，保留原有提交、重放和取消语义。
 
@@ -50,6 +52,22 @@ bun run test:gate
 2. 接受时按 accept 将建议所带的原绑定与选区传给 save，原子复核画布和正文双版本，替换对应片段。after 读回整篇版本 "4"。再提交旧稿见 stale，409 保留原文、建议和本地输入，重新核对后才可再写。切换节点不得套用迟到建议。
 3. 独立场景 draft 预置未挂接正文的空节点 empty。起稿成功可直接 firstSave，返回新正文身份与更新后的画布版本。已绑定但正文为空仍用原正文身份和版本保存。
 
+### 写作模型与直接参考
+
+[图文与视频写作样例](122/vision.json) 的 saveSettings → settings → catalog 在隔离账号中执行。测试宿主将 `example.invalid` 和 `<TEST_ONLY>` 替换为受控供应商地址与测试占位值。保存个人设置时，`settings.providers[].models[].writingInputs` 是可选、不重复的字符串数组。文字始终可用，省略字段或传 `[]` 均表示仅文字。可选能力按模型显式声明，不能从名称、协议或上游探测结果推定。
+
+| 语言模型协议 | 允许声明的媒体输入 |
+| --- | --- |
+| `openai-completions` | `image`、`video`，可单选或同时声明 |
+| `openai-responses`、`anthropic-messages` | 仅 `image` |
+| 其他已支持的语言模型协议 | 无 |
+
+- PUT /api/settings/save 在写入前拒绝非数组、重复、未知值与协议不支持的组合，整份设置不变。duplicate、unknown、protocol 沿用设置参数错误 HTTP 400、data 为 null。GET /api/settings/get 保留本人逐个模型的声明。保存响应的 data.models 与 GET /api/ai/models 在各自可见的模型上同步返回 writingInputs，按 providerId 和 modelId 配对，不含密钥。probe 对应 POST /api/providers/models，不返回写作能力，刷新列表不得覆盖已有声明。
+- reload 是独立画布种子。suggest 沿用 writing.suggest 的正文、画布身份和选区，仍只传 source、providerId、modelId、原始 prompt。存在提及时 prompt 须与已保存节点一致。服务端复核项目授权、文件与正文双版本、节点绑定和本人可用模型，直接按当前画布的 mentions 解析，核对每份结果的身份、版本及持有关系后才读取原件。客户端不传能力声明、媒体地址、字节或独立参考列表。版本或提示词失配沿用 409 FILE_VERSION_CONFLICT，撤权沿用 403 ACCESS_DENIED。
+- 仅展开直接提及，文字来源按正文展开。图片和视频各自按 sourceId 首次提及顺序去重编号，重复位置复用原编号。样例展开为「结合图1、视频1和视频2，写出图1的夜色」。受控供应商应收到选区「🌙夜」、一份图片 sea 版本 2 和两份视频 film2 版本 2、film1 版本 1。按编号传入带实际 MIME 类型与完整原件内容的 SDK 图片块、视频块，不得用文件路径、外部链接、封面或抽帧代替。成功回传原 source 与建议 text，接受、放弃和冲突处理沿用 writing。
+- 按去重后的全部图片与视频原始字节累计，最大 **32 MiB**（33,554,432 字节，含上限），按原件大小计量，不计编码开销。分别用 1、15、16 MiB 验证可提交。tooLarge 在最后一份增加 1 字节，超限定位 v1 并提示缩小或移除素材。
+- 错误分支独立预置。waiting 移除 img 的输出并保留提及，返回 400 WAITING_FOR_INPUT，携带 nodeId 和 sourceId。incompatible 选择纯文字模型 plain。audio 将 story 的提示词改为「参考@旁白」，仅保留从 song 到 story 的提及 [2,5) 和对应入线。写作不支持音频。能力不符、音频或超限均返回 400 MODEL_INPUT_INVALID，携带 nodeId、sourceId 和 field（images、videos 或 audios）。所有预检失败均不调用模型、不写正文。恢复上游后由本人重新发起。
+
 ## 媒体与助手 · #126 / #127
 
 [媒体样例](122/media.json) 示例使用视频，图片、音频复用 mediaType=image/audio 和对应能力。沿用 [#115](115-storyboard.md) 的预览、恢复键与 canvasInput 身份。只允许一次一份作品，包括支持批量的模型。拒绝 n、batch 和候选下标，即使值为 1。模型 duration 单位为秒，媒体探测及裁剪统一使用毫秒。
@@ -76,7 +94,7 @@ bun run test:gate
 | Idempotency-Key 请求头 | 必填，8–128 个 ASCII 字母、数字或 `_.:-`。正文不再传键。按提交人核对原请求，含项目、画布版本、有序数组和设置。 |
 | projectId、canvasPath、canvasFileId、canvasRevision | 项目正整数、相对路径、文件身份、十进制版本字符串。受理前校验成员和目标，失配 409 FILE_VERSION_CONFLICT。 |
 | clips | 至少两个不同视频节点。每项只传 nodeId、resultId、version、startMs、endMs。先按画布 x 再按 y 初始化，拖动后以数组为准。版本为正整数，过期 409 RESULT_VERSION_CONFLICT。只读该画布授权结果，禁止 URL、跨文件或缺失结果。 |
-| startMs、endMs | 源视频的整数毫秒区间 [startMs,endMs)，满足 0 ≤ startMs < endMs ≤ 服务端探测时长。失败 400 INVALID_TRIM，个数或类型无效 400 INVALID_CLIPS。核对现有 maxClips、maxDurationMs，默认 32 段和 600000 毫秒，超限在入队前拒绝。 |
+| startMs、endMs | 源视频的整数毫秒区间 [startMs,endMs)，满足 0 ≤ startMs < endMs ≤ 服务端探测时长。界面按 0.1 秒步进，手填精确到 0.001 秒，越界提示并阻止提交。服务端拒绝越界或小数毫秒，返回 400 INVALID_TRIM，个数或类型无效 400 INVALID_CLIPS。核对现有 maxClips、maxDurationMs，默认 32 段和 600000 毫秒，超限在入队前拒绝。 |
 | keepOriginalAudio | 必填布尔值。true 同步裁剪原声并为无声段补等长静音，false 全局静音。禁止外部音轨、音量和字幕。 |
 | aspectRatio | 必填。first 跟随排序后首段的显示比例，按旋转和像素宽高比校正，短边 1080，长边按比例取最近偶数。固定 16:9、9:16、1:1 分别为 1920×1080、1080×1920、1080×1080，重排不改固定选项。等比缩放、居中补黑，统一 MP4、30 fps。 |
 
@@ -105,7 +123,7 @@ node --input-type=module -e "import {readFileSync} from 'node:fs'; const cases=J
 | 工单 | 配对验证 |
 | --- | --- |
 | #124 / #125 | canvas 往返、预连空节点、引用删除与撤销、同名替换、私人素材和跨项目确认。断言零任务。 |
-| #126 / #127 | writing、media、agent。验证选区冲突、原键恢复、共享脱敏、快照和过期写回。受控供应商核对仅授权节点各调用一次，编排、放弃、等待和拒绝均零次。 |
+| #126 / #127 | writing、vision、media、agent。验证选区冲突、个人能力声明、原件内容与顺序、大小边界、原键恢复、共享脱敏、快照和过期写回。受控供应商核对仅授权节点各调用一次，编排、放弃、等待和拒绝均零次。 |
 | #128 / #129 | splice、history。覆盖非法边界、三种固定比例及跟随首段、撤权、取消竞态、失败清理、原件 Range、重复提交与放回。按同一作业统计实际节点、历史与对象数。 |
 | #130 | 构建后工作台连接 Java、真实 FFmpeg、受控模型和远程 PostgreSQL 隔离 Schema。执行 #122 的三个联合场景，记录版本、解码和历史复用证据。 |
 

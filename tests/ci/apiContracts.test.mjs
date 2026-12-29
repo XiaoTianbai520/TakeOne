@@ -161,6 +161,88 @@ test("#122 建议不改稿，接受沿用原正文版本和 UTF-16 选区，过�
   assert.equal(exchange(firstSave, "POST", base + "save").revision, "1");
 });
 
+test("#122 个人写作能力按模型保存，目录与设置一致，探测不猜测能力", () => {
+  assert.match(read(contract122), /122\/vision.json/);
+  const { saveSettings, settings, catalog, probe } = samples("vision");
+  const saved = exchange(saveSettings, "PUT", "/api/settings/save");
+  const personal = exchange(settings, "GET", "/api/settings/get");
+  assert.deepEqual(personal.providers, saveSettings.request.body.settings.providers);
+  const [provider] = personal.providers;
+  assert.equal(provider.protocol, "openai-completions");
+  assert.deepEqual(provider.models.map(m => [m.id, m.writingInputs]), [
+    ["write", ["image", "video"]], ["plain", undefined], ["empty", []],
+  ]);
+  const configured = exchange(catalog, "GET", "/api/ai/models");
+  assert.deepEqual(saved.models, configured);
+  assert.deepEqual(configured, provider.models.map(({ id, label, writingInputs }) => ({
+    providerId: provider.id, providerLabel: provider.label, protocol: provider.protocol,
+    modelId: id, label, contextWindow: 128000, maxOutputTokens: 16384,
+    ...(writingInputs && { writingInputs }),
+  })));
+  const { apiUrl, protocol, apiKey } = provider;
+  assert.deepEqual(probe.request.body, { apiUrl, protocol, apiKey });
+  assert.deepEqual(exchange(probe, "POST", "/api/providers/models"), [{ id: "write", label: "写作" }]);
+});
+
+test("#122 拒绝重复、未知与当前协议不支持的写作能力", () => {
+  const vision = samples("vision");
+  for (const [name, protocol, inputs] of [
+    ["duplicate", "openai-completions", ["image", "image"]],
+    ["unknown", "openai-completions", ["audio"]],
+    ["protocol", "openai-responses", ["video"]],
+  ]) {
+    const { request, response } = vision[name];
+    const invalid = structuredClone(vision.saveSettings.request);
+    const provider = invalid.body.settings.providers[0];
+    provider.protocol = protocol;
+    provider.models = [{ ...provider.models[0], writingInputs: inputs }];
+    assert.deepEqual(request, invalid);
+    assert.equal(response.status, 400);
+    assert.equal(response.body.code, 400);
+    assert.equal(response.body.data, null);
+    assert.ok(response.body.message.trim());
+  }
+});
+
+test("#122 写作请求只传原提示词与身份，直接提及按类型首次出现编号", () => {
+  const { reload, suggest, catalog } = samples("vision");
+  const snapshot = exchange(reload, "GET", samples("canvas").reload.request.url);
+  const { nodes, edges } = JSON.parse(snapshot.text);
+  const { source } = samples("writing").suggest.request.body;
+  assert.deepEqual([snapshot.fileId, snapshot.revision], [source.canvas.fileId, source.canvas.revision]);
+  const story = nodes.find(n => n.id === source.nodeId).data;
+  const model = dataOf(catalog).find(m => m.modelId === story.modelId && m.providerId === story.providerId);
+  assert.deepEqual(model.writingInputs, ["image", "video"]);
+  assert.deepEqual(suggest.request.body, { source, providerId: "studio", modelId: "write", prompt: story.prompt });
+  assert.deepEqual(exchange(suggest, "POST", "/api/workspaces/text/suggest"), { source, text: "月夜" });
+  assert.deepEqual(story.mentions.map(({ sourceId, start, end }) => [sourceId, story.prompt.slice(start, end)]),
+    [["img", "@海"], ["v2", "@镜头2"], ["v1", "@镜头1"], ["img", "@海"]]);
+  const ids = [...new Set(story.mentions.map(m => m.sourceId))];
+  assert.deepEqual(edges.filter(e => e.target === source.nodeId).map(e => e.source).sort(), [...ids].sort());
+  const media = ids.map(id => nodes.find(n => n.id === id).data.outputs);
+  assert.deepEqual([media[0].image, media[1].video, media[2].video].map(({ value }) => [value.resultId, value.version]),
+    [["sea", 2], ["film2", 2], ["film1", 1]]);
+});
+
+test("#122 写作参考未就绪、能力不符、原件过大和音频不支持均定位到来源", () => {
+  const v = samples("vision");
+  const url = "/api/workspaces/text/suggest";
+  const body = v.suggest.request.body;
+  assert.deepEqual(v.waiting.request.body, body);
+  assert.deepEqual(exchange(v.waiting, "POST", url, 400, "WAITING_FOR_INPUT"),
+    { code: "WAITING_FOR_INPUT", nodeId: "story", sourceId: "img" });
+  for (const [name, sourceId, field, change] of [
+    ["incompatible", "img", "images", { modelId: "plain" }],
+    ["tooLarge", "v1", "videos", {}],
+    ["audio", "song", "audios", { prompt: "参考@旁白" }],
+  ]) {
+    assert.deepEqual(v[name].request.body, { ...body, ...change });
+    assert.deepEqual(exchange(v[name], "POST", url, 400, "MODEL_INPUT_INVALID"),
+      { code: "MODEL_INPUT_INVALID", nodeId: "story", sourceId, field });
+  }
+  assert.match(v.tooLarge.response.body.message, /32 MiB/);
+});
+
 test("#122 预连等待，正式提交冻结原文和参考，恢复与重放只交付一个结果", () => {
   const m = samples("media");
   const preview = "/api/ai/media/preview", tasks = "/api/ai/media/tasks";
