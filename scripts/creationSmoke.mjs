@@ -476,6 +476,56 @@ async function historyCheck(page,baseUrl,theme,scenario) {
   } finally { if(errors.length) console.error(errors); }
 }
 
+async function editFocusCheck(page, baseUrl, theme) {
+  let source;
+  let text = "";
+  const {errors} = await openFourNodes(page,baseUrl,theme,true,{
+    init(snapshot, doc) {
+      snapshot.text = JSON.stringify({...doc(),nodes:[],edges:[]});
+    },
+    async route({req, route, pathname, searchParams, ok, snapshot, doc}) {
+      if (pathname === writing.firstSave.request.url) {
+        const data = req.postDataJSON();
+        const scene = doc();
+        expect(data.nodeId).toBe(scene.nodes[0].id);
+        if (!source) {
+          scene.nodes[0].data.textPath = "assets/"+data.nodeId+"/content.md";
+          snapshot.text = JSON.stringify(scene);
+          snapshot.revision = String(Number(snapshot.revision)+1);
+          source = {...writing.firstSave.response.body.data,nodeId:data.nodeId,canvas:{...data.canvas,revision:snapshot.revision}};
+        } else source = {...source,revision:String(Number(source.revision)+1)};
+        text = data.text;
+        await ok(source);
+        return true;
+      }
+      if (source && pathname === writing.readBody.request.url) {
+        await ok({source,text});
+        return true;
+      }
+      if (source && pathname.endsWith("/files/read") && searchParams.get("path") === "assets/"+source.nodeId+"/content.md") {
+        await route.fulfill({body:text});
+        return true;
+      }
+    },
+  });
+  const edit = button(page.getByRole("article"),"编辑正文");
+  const body = page.getByRole("textbox",{name:"编辑文本内容"});
+  await page.mouse.dblclick(340,340);
+  await page.getByRole("menuitem",{name:"文本",exact:true}).click();
+  await edit.click();
+  await expect(body).toBeFocused();
+  await page.keyboard.insertText("第一幕");
+  await button(page,"关闭编辑器").click();
+  await expect(body).toBeHidden();
+  expect(text).toBe("第一幕");
+  await expect(edit).toBeFocused();
+  const action = button(page.getByRole("toolbar",{name:"作品操作"}),"编辑正文");
+  await action.press("Enter");
+  await expect(body).toHaveText("第一幕");
+  await page.keyboard.press("Escape");
+  await expect(action).toBeFocused();
+  expect(errors).toEqual([]);
+}
 async function main() {
   mkdirSync(out,{recursive:true});
   const {server,baseUrl} = await startStaticServer();
@@ -483,7 +533,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { full:writingCheck,shared:generationCheck,retry:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,history:historyCheck,draft:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

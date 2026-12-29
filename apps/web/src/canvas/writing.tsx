@@ -138,6 +138,11 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     clearRange();
     editor.openScript(node.id);
   }
+  // 画布可能拦截按下时的默认聚焦。让弹窗记录实际入口，关闭后回到同一个按钮。
+  const editFromButton: React.ComponentProps<typeof Button>["onClick"] = event => {
+    event.currentTarget.focus({ preventScroll: true });
+    edit();
+  };
   const part = proposal?.source.range;
   return <>
     <div className="nc-body" onDoubleClick={edit}>
@@ -145,13 +150,13 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         {failed ? "正文读取失败" : path && !visible && (active ? body.isPending : preview.isPending)
           ? "加载中…" : visible || "双击编辑正文，或使用 AI 写作"}
       </p>
-      <Button variant="ghost" className="nodrag" aria-label="编辑正文" onClick={edit}>
+      <Button variant="ghost" className="nodrag" aria-label="编辑正文" onClick={editFromButton}>
         <NotebookPen size={15} />
       </Button>
     </div>
     {single && <PromptToolbar actions={
       <div role="toolbar" aria-label="作品操作" className="nc nc-tools nodrag">
-        <Button variant="ghost" onClick={edit}>编辑正文</Button>
+        <Button variant="ghost" onClick={editFromButton}>编辑正文</Button>
       </div>
     }>
       <Composer node={node} onSubmit={busy || proposal || (path && !body.isSuccess) ? undefined : () => void run()} />
