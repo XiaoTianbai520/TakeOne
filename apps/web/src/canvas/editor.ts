@@ -77,6 +77,23 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     redoHistory.length = 0;
   }
 
+  // 只有同一个已保存的节点、输出和标记才能继续接收结果。撤销不能复活已失效的标记。
+  function restore(document: CanvasDocument) {
+    const current = new Map(saved.nodes.map(node => [node.id,node]));
+    let changed = false;
+    const nodes = document.nodes.map(node => {
+      if (!node.data?.generation) return node;
+      const prior = current.get(node.id);
+      if (prior?.type === node.type &&
+          hashKey([prior?.data?.generation,prior?.data?.outputs]) === hashKey([node.data.generation,node.data.outputs])) return node;
+      changed = true;
+      const data = { ...node.data };
+      delete data.generation;
+      return { ...node, data };
+    });
+    return changed ? { ...document, nodes } : document;
+  }
+
   async function drain() {
     try {
       while (saved !== store.getState().document) {
@@ -84,6 +101,12 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
         store.setState({ status: "saving", error: "" });
         revision = await writeCanvasDocument(files, path, current, revision, snapshot.fileId);
         saved = current;
+        // 删除的写回尚未返回时，用户也可能已经撤销。
+        const latest = store.getState().document;
+        if (latest !== saved) {
+          const restored = restore(latest);
+          if (restored !== latest) store.setState({ document:restored });
+        }
       }
       store.setState({ status: "saved" });
       return true;
@@ -207,7 +230,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
     if (redoHistory.length >= 50) redoHistory.shift();
     redoHistory.push({ document: store.getState().document, until: Date.now() + 29 * 60_000 });
-    apply({ ...item.document, viewport: store.getState().document.viewport });
+    apply({ ...restore(item.document), viewport: store.getState().document.viewport });
     return flush();
   }
 
@@ -221,7 +244,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     }
     if (history.length >= 50) history.shift();
     history.push({ document: store.getState().document, until: Date.now() + 29 * 60_000 });
-    apply({ ...item.document, viewport: store.getState().document.viewport });
+    apply({ ...restore(item.document), viewport: store.getState().document.viewport });
     return flush();
   }
 

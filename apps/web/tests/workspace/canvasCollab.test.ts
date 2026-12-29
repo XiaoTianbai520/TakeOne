@@ -44,6 +44,19 @@ it.each(["同名替换", "本地修改"])("服务端放入回执不覆盖%s", as
   await editor.flush();
 });
 
+it.each([true, false])("撤销删除只在已落盘时丢弃失效的恢复键，删除已保存 %s", async persisted => {
+  const { editor, state, document } = setup();
+  const job = {owner:12,key:"make-1"};
+  document.nodes[3].data.generation = job;
+  editor.edit(doc => ({ ...doc, nodes:doc.nodes.filter(node => node.id !== "v1"),
+    edges:doc.edges.filter(edge => edge.target !== "v1") }),true);
+  if (persisted) await editor.flush();
+  await editor.undo();
+  const restored = state().document.nodes.find(node => node.id === "v1")!;
+  expect(restored.data?.outputs).toEqual(document.nodes[3].data.outputs);
+  expect(restored.data?.generation).toEqual(persisted ? undefined : job);
+});
+
 it.each([true, false])("助手写入失败不污染撤销栈或移除已有绑定，冲突 %s", async conflicted => {
   const { editor, document, write, conflict, state } = setup();
   write.mockRejectedValueOnce(conflicted ? conflict : new Error("离线"));
