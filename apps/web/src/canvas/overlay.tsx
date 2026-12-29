@@ -14,7 +14,10 @@ export function Overlay({ title, close, children }: { title: string; close: () =
     <dialog
       ref={el}
       aria-label={title}
-      onCancel={close}
+      onCancel={event => {
+        event.preventDefault();
+        close();
+      }}
       onKeyDown={(e) => e.stopPropagation()}
       className="nc-modal nc"
       onClick={(e) => {

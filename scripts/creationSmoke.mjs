@@ -26,6 +26,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
   let body = structuredClone(writing.readBody.response.body.data);
   const writes = [], suggestions = [], submits = [], lookups = [];
   let outcome = "recover";
+  const saving = Promise.withResolvers();
   if (scenario === "bound") body.text = "";
   const fixture = {
     endpoints:{"/api/ai/media/models":models},
@@ -191,12 +192,14 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         writes.push(data);
         body = structuredClone(writing.after.response.body.data);
         if (!chosen) body.text = data.text;
+        if (scenario === "stale") await saving.promise;
         await replay(scenario === "stale" ? writing.stale : writing.accept);
       }
       return true;
     },
   };
-  return {...await openFourNodes(page,baseUrl,theme,true,fixture), writes, suggestions, submits, lookups, settle:value=>{outcome=value;}};
+  return {...await openFourNodes(page,baseUrl,theme,true,fixture), writes, suggestions, submits, lookups,
+    finishSave:saving.resolve, settle:value=>{outcome=value;}};
 }
 
 const selectedText = page => page.evaluate(() => window.getSelection().toString());
@@ -217,7 +220,7 @@ async function selectNight(page) {
 }
 
 async function writingCheck(page, baseUrl, theme, scenario) {
-  const { errors, writes, suggestions } = await openCreation(page,baseUrl,theme,scenario);
+  const { errors, writes, suggestions, finishSave } = await openCreation(page,baseUrl,theme,scenario);
   try {
     const write = button(page,"写作");
     await heading(page,"剧本").click();
@@ -296,6 +299,9 @@ async function writingCheck(page, baseUrl, theme, scenario) {
       undefined, undefined, writing.suggest.request.body.source.range,
     ]);
     if (scenario === "stale") {
+      await expect.poll(() => writes.length).toBe(1);
+      await page.keyboard.press("Escape");
+      finishSave();
       await expect(proposal.getByRole("alert")).toContainText("冲突");
       await expect(button(page,"接受")).toBeDisabled();
       await expect(proposal).toContainText("海月夜归");
