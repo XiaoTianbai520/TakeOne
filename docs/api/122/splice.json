@@ -1,0 +1,730 @@
+{
+  "submit": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "queued",
+          "replayed": false,
+          "idempotencyKey": "join-001",
+          "errorCode": null,
+          "errorMessage": null,
+          "outputAssetId": null,
+          "result": null
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "poll": {
+    "request": {
+      "method": "GET",
+      "url": "/api/compositions/00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "running",
+          "replayed": false,
+          "idempotencyKey": "join-001",
+          "errorCode": null,
+          "errorMessage": null,
+          "outputAssetId": null,
+          "result": null
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "complete": {
+    "request": {
+      "method": "GET",
+      "url": "/api/compositions/00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "succeeded",
+          "replayed": false,
+          "idempotencyKey": "join-001",
+          "errorCode": null,
+          "errorMessage": null,
+          "outputAssetId": "00000000-0000-4000-8000-000000000002",
+          "result": {
+            "assetId": "00000000-0000-4000-8000-000000000002",
+            "exportedNodeId": "out",
+            "canvasRevision": "11",
+            "canvasPath": "book.json",
+            "canvasFileId": "canvas-id",
+            "durationMs": 16000,
+            "width": 1080,
+            "height": 1920,
+            "fps": 30,
+            "format": "mp4"
+          }
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "replay": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "succeeded",
+          "replayed": true,
+          "idempotencyKey": "join-001",
+          "errorCode": null,
+          "errorMessage": null,
+          "outputAssetId": "00000000-0000-4000-8000-000000000002",
+          "result": {
+            "assetId": "00000000-0000-4000-8000-000000000002",
+            "exportedNodeId": "out",
+            "canvasRevision": "11",
+            "canvasPath": "book.json",
+            "canvasFileId": "canvas-id",
+            "durationMs": 16000,
+            "width": 1080,
+            "height": 1920,
+            "fps": 30,
+            "format": "mp4"
+          }
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "changed": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": false,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 409,
+      "body": {
+        "code": 409,
+        "data": {
+          "code": "IDEMPOTENCY_CONFLICT"
+        },
+        "message": "原键已用于不同请求，请核对后使用新键"
+      }
+    }
+  },
+  "cancel": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions/00000000-0000-4000-8000-000000000001/cancel"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "cancelled",
+          "replayed": false,
+          "idempotencyKey": "join-001",
+          "errorCode": null,
+          "errorMessage": null,
+          "outputAssetId": null,
+          "result": null
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "lateCancel": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions/00000000-0000-4000-8000-000000000001/cancel"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "succeeded",
+          "replayed": false,
+          "idempotencyKey": "join-001",
+          "errorCode": null,
+          "errorMessage": null,
+          "outputAssetId": "00000000-0000-4000-8000-000000000002",
+          "result": {
+            "assetId": "00000000-0000-4000-8000-000000000002",
+            "exportedNodeId": "out",
+            "canvasRevision": "11",
+            "canvasPath": "book.json",
+            "canvasFileId": "canvas-id",
+            "durationMs": 16000,
+            "width": 1080,
+            "height": 1920,
+            "fps": 30,
+            "format": "mp4"
+          }
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "fail": {
+    "request": {
+      "method": "GET",
+      "url": "/api/compositions/00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "failed",
+          "replayed": false,
+          "idempotencyKey": "join-001",
+          "errorCode": "INVALID_MEDIA",
+          "errorMessage": "无法解码片段，请更换源视频",
+          "outputAssetId": null,
+          "result": null
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "revoked": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 403,
+      "body": {
+        "code": 403,
+        "data": {
+          "code": "ACCESS_DENIED"
+        },
+        "message": "无项目访问权限"
+      }
+    }
+  },
+  "stale": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 1,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 409,
+      "body": {
+        "code": 409,
+        "data": {
+          "code": "RESULT_VERSION_CONFLICT",
+          "field": "clips[0].version"
+        },
+        "message": "请重新选择第一个视频"
+      }
+    }
+  },
+  "badRange": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6001
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "INVALID_TRIM",
+          "field": "clips[0].endMs"
+        },
+        "message": "裁剪须在视频整数毫秒范围内"
+      }
+    }
+  },
+  "fraction": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 5000.5
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "INVALID_TRIM",
+          "field": "clips[0].endMs"
+        },
+        "message": "裁剪须在视频整数毫秒范围内"
+      }
+    }
+  },
+  "one": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "INVALID_CLIPS"
+        },
+        "message": "请至少选择两个视频"
+      }
+    }
+  },
+  "editor": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first",
+        "editorNodeId": "cut"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "UNSUPPORTED_FIELD",
+          "field": "editorNodeId"
+        },
+        "message": "不支持该字段，请移除后重新提交"
+      }
+    }
+  },
+  "tracks": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-001"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": true,
+        "aspectRatio": "first",
+        "audio": []
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "UNSUPPORTED_FIELD",
+          "field": "audio"
+        },
+        "message": "不支持该字段，请移除后重新提交"
+      }
+    }
+  },
+  "mute": {
+    "request": {
+      "method": "POST",
+      "url": "/api/compositions",
+      "headers": {
+        "Idempotency-Key": "join-002"
+      },
+      "body": {
+        "projectId": 8,
+        "canvasPath": "book.json",
+        "canvasFileId": "canvas-id",
+        "canvasRevision": "9",
+        "clips": [
+          {
+            "nodeId": "v2",
+            "resultId": "film2",
+            "version": 2,
+            "startMs": 0,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v1",
+            "resultId": "film1",
+            "version": 1,
+            "startMs": 2000,
+            "endMs": 6000
+          },
+          {
+            "nodeId": "v3",
+            "resultId": "film3",
+            "version": 3,
+            "startMs": 0,
+            "endMs": 6000
+          }
+        ],
+        "keepOriginalAudio": false,
+        "aspectRatio": "1:1"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "projectId": 8,
+          "createdBy": 12,
+          "status": "queued",
+          "replayed": false,
+          "idempotencyKey": "join-002",
+          "errorCode": null,
+          "errorMessage": null,
+          "outputAssetId": null,
+          "result": null
+        },
+        "message": "成功"
+      }
+    }
+  }
+}

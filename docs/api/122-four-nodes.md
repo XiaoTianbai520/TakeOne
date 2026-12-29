@@ -1,0 +1,93 @@
+# #122 四类节点与视频拼接配对契约
+
+[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.1**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
+
+## 基线与使用
+
+已只读比对本地集成基线 `main@eebbd0d73a1fbbf7c90568481cfa8e34284a2008` 与上一轮 `codex/110-integration@356ccd115578e5dc045668ce936b78b8bac1b2f3` 的 `docs/api/`，无差异。核对时无单独的 #122 集成分支。每批开工及最终评审前在集成检出执行以下命令，记录集成 SHA 和契约目录树 ID。若另建配对分支，将 main 换成双方约定的本地分支。
+
+```sh
+git rev-parse main main:docs/api/122 HEAD:docs/api/122
+git diff --exit-code main -- docs/api/ tests/ci/apiContracts.test.mjs
+node --test tests/ci/apiContracts.test.mjs
+bun run test:gate
+```
+
+双方使用包含本票的同一基线。发现差异先核对来源。改字段、单位或错误语义时同一提交修改本文、JSON 和断言，更新配对版本并通知两端复测。遵守 ADR 0007、0008、0014。只接受下述当前格式。切换前另行盘点和确认存量处置，拒绝旧输入不授权迁移或删除。
+
+每个 JSON 顶层为场景名到 `{request,response}` 的映射。登录态和工作区请求头由测试宿主注入。请求使用相对 URL，默认 JSON，省略 body 即无请求体。响应按 HTTP status 与完整 ApiResponse 信封处理，案例列出消费者依赖的 data 字段，沿用接口可有额外非敏感元数据。错误按 HTTP 状态和 `data.code` 判断，展示 message，不解析文案。未登录 401，项目撤权 403 ACCESS_DENIED，个人资源对非本人按原授权隐藏。先验权再解析资源或重放。
+
+## 画布与引用 · #124 / #125
+
+[画布样例](122/canvas.json) 的 save → reload 使用项目 8 的 book.json。预置已有正文绑定和授权媒体。PUT 的 body 字符串直接编码为 UTF-8 字节，禁止再次 JSON 编码。GET 的 data.text 解析一次得到画布。新建用 exclusive=true 且不传 expected 两项，覆盖须同时给 expectedFileId 和十进制字符串 expectedRevision。保存返回 id 作为下次 fileId，使用回执 revision。同名重建或版本失配见 stale，保留本地输入，不能按路径重试覆盖。denied 使用已撤权成员。
+
+- 保留 toonflowCanvas、viewport、nodes 和 edges。节点 id 在同一文件唯一稳定，position 为画布坐标，width、height 为正数画布单位。type 仅 textNode、imageNode、videoNode、audioNode。data.label 为名称，prompt 保留全部空白，mentions 有序，parameters 是模型声明的参数对象，含可选 other 自定义项。providerId 和 modelId 未选时一起省略。保存设置不启动推理。
+- 文本路径沿用 [#111](111-text.md)。媒体无结果时省略 outputs，有且仅有一个同类型槽位。value 的 resultId 是服务端签发的稳定媒体标识，version 为正整数，两者与项目、文件、节点及实际持有逐项核验。url 只是授权逻辑路径，不能据此声明归属。音视频 durationMs 为正整数毫秒。上传、选材、历史放回和生成复用该结构。结果替换必须改变身份或版本。禁止客户端自造来源或成片标记。
+- 直接参考按 mentions 的 sourceId 绑定本画布上游，start/end 是含 @ 的 UTF-16 半开区间，须有序、不重叠、不切开代理对。保留多次提及，按首次出现顺序去重取材。每对来源和目标恰好一条有向边，不需端口。拖线补提及，最后一次删除才断线，断线只移除该目标对应提及。改名不按名字重绑。自引、重复边、悬空或绑定不一致拒绝为 400 INVALID_REFERENCE。空来源可预连，未就绪不等于身份不存在。
+- 复用项目成员与个人副本、分享和删除确认规则。只从有效授权读取，保护已持有副本、任务输入和历史。退役主体节点、主体引用、独立生成节点、candidates、selectedCandidateIndex、剪辑器、时间轴与草稿输入。未知或退役字段、枚举按 400 UNSUPPORTED_FIELD 返回具体 field 路径，见 subject 和 candidate。不得忽略、推断旧别名或接收临时外链。
+
+## 正文 · #126 / #127
+
+[写作样例](122/writing.json) 沿用 #111 的 read、save、导入、复制、附件与私人讨论边界。新增 POST /api/workspaces/text/suggest，传 source、providerId、modelId 和写作要求 prompt，返回原 source 和建议替换文本 text。服务端只读核对当前画布、正文身份及版本和模型权限。禁止传私人附件作为写入来源。
+
+1. readBody → suggest 在正文版本 "3" 选中 🌙夜，UTF-16 区间 [1,4)。越界、空区间或切断代理对返回 400 INVALID_RANGE。清除选区后省略 range，见 full。建议期间不写正文，放弃不发保存请求。
+2. 接受时按 accept 将建议所带的原绑定与选区传给 save，原子复核画布和正文双版本，替换对应片段。after 读回整篇版本 "4"。再提交旧稿见 stale，409 保留原文、建议和本地输入，重新核对后才可再写。切换节点不得套用迟到建议。
+3. 独立场景 draft 预置未挂接正文的空节点 empty。起稿成功可直接 firstSave，返回新正文身份与更新后的画布版本。已绑定但正文为空仍用原正文身份和版本保存。
+
+## 媒体与助手 · #126 / #127
+
+[媒体样例](122/media.json) 示例使用视频，图片、音频复用 mediaType=image/audio 和对应能力。沿用 [#115](115-storyboard.md) 的预览、恢复键与 canvasInput 身份。只允许一次一份作品，包括支持批量的模型。拒绝 n、batch 和候选下标，即使值为 1。模型 duration 单位为秒，媒体探测及裁剪统一使用毫秒。
+
+1. 在保存版本 "9" 预览。按模型声明验证参数、必填项、参考类型与数量，含 ComfyUI 自定义输入 other。按声明展开 prompt，返回 fields、参考分组和 problem。预览不计次。独立等待场景在 img 移除 outputs 后保留提及和边，waiting 和 blocked 分别验证预览、直接提交均返回 400 WAITING_FOR_INPUT。恢复上游后仅解除等待。模型不支持见 incompatible，指定 sourceId、field 和调整办法。任何阻塞错误都不派发。
+2. 明确提交前用条件写把目标 data.generation 设为 `{"owner":12,"key":"make-1"}`，以新版本 "10"、原预览 fields（revision 是模型或工作流版本）、原参数和同一键提交。服务端复核绑定与权限，重新解析比对，禁止信任客户端文件路径。冻结原 prompt、mentions、去重后的参考身份、版本与受保护副本、模型版本、参数和目标旧结果。模型或输入已变返回 409 FILE_VERSION_CONFLICT，重新预览。上游随后改动、改名或删除不改快照。history 在上游更新后仍返回 sea 版本 2 和未展开的原文。
+3. 本人按 id 或 by-key 恢复。pending → submitting（可跳过）→ running → completed / failed / cancelled。排队也可取消或失败。progress 为 0–100 整数，取消返回权威状态，终态不回退。completed 的 resultFiles 与 resultAssets 等长且仅一项，assetId 定位历史，去除 assetId 的媒体值可作为当前输出。同键同请求返回同一任务，改参 409 IDEMPOTENCY_CONFLICT。断线先查，404 仅允许原键原包重试；已知终态后主动再生成换键。
+4. 仅当项目、文件、节点、旧结果和恢复标记仍匹配时条件写回并清标记，合并最新设置，冲突先重读。迟到结果只留历史，不覆盖新内容，不复活删除节点。处理中、失败、取消不清旧输出。其他成员用 shared-result 按当前画布绑定核实，只返回样例白名单，私人任务查询和取消对其他成员隐藏。历史按项目授权，不能公开私人任务请求或凭据。
+
+[助手样例](122/agent.json) 沿用 [#113](113-approval.md)。response.events 为按序解码的 NDJSON 关键帧，模拟时逐项 JSON 编码并追加换行。question 后等待 answer 或停止，再结束流。流内失败发 error 后 done。stop 是独立分支。
+
+- arrangeStoryboard 在已绑定画布上按 shots 中字符串 shotNumber 和各自的 image / video 设置准备普通节点，可独立准备单种媒体。返回 revision 和 shots，每项含 shotNumber、实际创建的 imageNodeId 或 videoNodeId 及 status。续编按节点 ID 校验，不按名称查找，不收 editorId。只编排不发审批卡、媒体任务或合成。
+- execute 仍须明确授权。generateStoryboard 传 nodeIds，逐个预检。required 按主会话 callId 一次确认整批，每节点展示 count=1，只有 approve 有效。autonomous 仅跳过获准范围的生成卡。独立就绪节点可并行，每项单独恢复，替代逐镜等待。未就绪不补交。审批后内容改变需重新核对。停止按 sessionFile 和 runId 约束主子助手，未派发项停止，已派发项仍可查。私人分享及永久删除另行确认。
+
+## 拼接 · #128 / #129
+
+[拼接样例](122/splice.json) 复用 [#119](119-export.md) 的作业、成员授权、原件访问和成片定位。替换 [#117](117-timeline.md) 的剪辑草稿和 #119 的提交体。唯一入口为 POST /api/compositions。显式开始前的排序、裁剪、预览只在本地进行。助手仅在明确获准拼接时以同一身份、输入和幂等规则调用 composeVideo，沿用 getComposition、cancelComposition 和 canvasVideo 交付，不调用草稿工具。
+
+| 请求字段 | 规则 |
+| --- | --- |
+| Idempotency-Key 请求头 | 必填，8–128 个 ASCII 字母、数字或 `_.:-`。正文不再传键。按提交人核对原请求，含项目、画布版本、有序数组和设置。 |
+| projectId、canvasPath、canvasFileId、canvasRevision | 项目正整数、相对路径、文件身份、十进制版本字符串。受理前校验成员和目标，失配 409 FILE_VERSION_CONFLICT。 |
+| clips | 至少两个不同视频节点。每项只传 nodeId、resultId、version、startMs、endMs。先按画布 x 再按 y 初始化，拖动后以数组为准。版本为正整数，过期 409 RESULT_VERSION_CONFLICT。只读该画布授权结果，禁止 URL、跨文件或缺失结果。 |
+| startMs、endMs | 源视频的整数毫秒区间 [startMs,endMs)，满足 0 ≤ startMs < endMs ≤ 服务端探测时长。失败 400 INVALID_TRIM，个数或类型无效 400 INVALID_CLIPS。核对现有 maxClips、maxDurationMs，默认 32 段和 600000 毫秒，超限在入队前拒绝。 |
+| keepOriginalAudio | 必填布尔值。true 同步裁剪原声并为无声段补等长静音，false 全局静音。禁止外部音轨、音量和字幕。 |
+| aspectRatio | 必填。first 跟随排序后首段的显示比例，按旋转和像素宽高比校正，短边 1080，长边按比例取最近偶数。固定 16:9、9:16、1:1 分别为 1920×1080、1080×1920、1080×1080，重排不改固定选项。等比缩放、居中补黑，统一 MP4、30 fps。 |
+
+**验收素材** 使用画布样例版本 "9" 的 v1、v2、v3，分别预置红色横屏 24 fps 有声、绿色竖屏 30 fps 无声、蓝色方形 25 fps 有声，各 6000 毫秒。submit → poll → complete 应得到绿 [0,6000)、红 [6000,10000)、蓝 [10000,16000)，红色从源第 2000 毫秒开始。预期竖屏 1080×1920，480 帧，前 6 秒静音。核对解码画面、声音切点与容器时长，允许一帧编码取整误差。mute 是独立的静音方形成片请求。
+
+- queued → running → succeeded / failed / cancelled，排队也可失败或取消。按 id 查询状态展示进度。项目成员可查、可取消，仅发起人可读回键。受理时锁定实际媒体副本和顺序。失败以 HTTP 200 内的 failed、errorCode、errorMessage 表达，区别于入队前的 4xx。未成功时 outputAssetId 与 result 为 null。清除临时输出，不改原片。
+- 交付前复核授权与文件身份，失权或同名重建则失败，禁止写入另一文件。同一文件有并发修改时在最新版本追加，条件冲突需重新核对。取消和交付以先提交的终态为准，取消先赢见 cancel，完成先赢见 lateCancel。成功原子发布一份资产、一个独立 videoNode、一条合成历史。保留已有边，不新增边。
+- 同一提交重试先复核当前成员资格，再按原键和请求匹配，优先于重新校验旧画布版本。返回同一作业当前状态且 replayed=true，包括失败或取消，禁止重新编码或交付。请求不同返回 409 IDEMPOTENCY_CONFLICT。原请求丢失响应时原样重发。主动重做使用新键和最新版本。客户端只按 result.canvasFileId、canvasRevision 和 exportedNodeId 刷新定位，保护未保存内容。
+
+## 历史与复用 · #125 / #128 / #129
+
+[历史样例](122/history.json) 与 splice.complete、replay 共用同一作业。隔离项目原无合成历史。拼接时另一成员移动 story 至 x=20，画布升至 "10"。交付后 reload 在 "11" 保留该移动。list 与 detail 通过 outputAssetId 指向唯一 origin=composed 记录。仅定位仍持有相同成片的节点，移除编辑器定位、回填上游提示词和恢复剪辑草稿入口。
+
+1. 移除原素材和其他输入，仅保留 out，得到 "12"。按历史 id 调用 GET /api/asset-library/assets/{id}/raw。沿用 #119 的 200 完整下载、206 单段 Range、416 无效范围，每次先验权，撤权后禁止返回内容和文件大小。
+2. prepare 用 sources 传历史身份与版本，确认前不写入。私人或跨项目分享仍须向本人展示并确认目标成员和范围。confirm 复核权限、版本及成员范围。重放同一令牌返回同一次放回回执，主动再放回重新预检。禁止传 editorId、subjectEdit、savedSubject 或 draft。
+3. restored 在 "13" 读到普通视频 copy，持有可独立授权的完整成片，不复制原作业的交付身份，不产生第二条历史。原片或原节点删除不影响有效副本。
+
+## 两端接入与回归
+
+短 ID 是隔离种子。前端按名称选例匹配请求并回放 response，Java 使用 Jackson 从同一文件读取 request 与预期 response。动态 ID、令牌、摘要与版本按真实种子一致替换，同一身份跨步骤复用，禁止跳过绑定断言。冲突、取消、失权、失败等分支从对应前置状态独立启动，勿串接相斥终态。
+
+```sh
+node --input-type=module -e "import {readFileSync} from 'node:fs'; const cases=JSON.parse(readFileSync('docs/api/122/splice.json','utf8')); console.log(cases.submit.request,cases.complete.response.body.data.result)"
+```
+
+| 工单 | 配对验证 |
+| --- | --- |
+| #124 / #125 | canvas 往返、预连空节点、引用删除与撤销、同名替换、私人素材和跨项目确认。断言零任务。 |
+| #126 / #127 | writing、media、agent。验证选区冲突、原键恢复、共享脱敏、快照和过期写回。受控供应商核对仅授权节点各调用一次，编排、放弃、等待和拒绝均零次。 |
+| #128 / #129 | splice、history。覆盖非法边界、三种固定比例及跟随首段、撤权、取消竞态、失败清理、原件 Range、重复提交与放回。按同一作业统计实际节点、历史与对象数。 |
+| #130 | 构建后工作台连接 Java、真实 FFmpeg、受控模型和远程 PostgreSQL 隔离 Schema。执行 #122 的三个联合场景，记录版本、解码和历史复用证据。 |
+
+本票门禁校验共享样例间的关系，不证明真实服务已实现。两端切换时在对应票同步替换 #117–#120 旧编辑器、候选及草稿断言，保留文件身份、审批、权限、恢复键、历史筛选、单次交付与禁止客户端伪造成片的验证，不能以放宽断言或兼容旧请求过关。

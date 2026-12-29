@@ -23,7 +23,7 @@
     "test:web": "bun run --cwd apps/web test",
     "test:server": "mvn -B -ntp -f apps/server/pom.xml test -DexcludedGroups=integration -DfailIfNoTests=true",
     "test:integration": "mvn -B -ntp -f apps/server/pom.xml test -Dgroups=integration -DfailIfNoTests=true",
-    "test:gate": "node --test tests/ci/releaseGate.test.mjs tests/ci/checkWeb.test.mjs tests/ci/architecture.test.mjs",
+    "test:gate": "node --test tests/ci/*.test.mjs",
     "check:architecture": "node scripts/checkArchitecture.mjs",
     "check:web": "bun scripts/checkWeb.mjs",
     "test:ui-smoke": "bun scripts/uiSmoke.mjs",

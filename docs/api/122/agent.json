@@ -1,0 +1,150 @@
+{
+  "arrange": {
+    "request": {
+      "method": "POST",
+      "url": "/api/agent",
+      "body": {
+        "projectId": 8,
+        "sessionFile": "a.jsonl",
+        "canvas": {
+          "id": "book.json"
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "approvalMode": "required",
+        "operation": "arrange",
+        "prompt": "只编排 01、02 两镜图片"
+      }
+    },
+    "response": {
+      "status": 200,
+      "events": [
+        {
+          "type": "session",
+          "file": "a.jsonl",
+          "approvalMode": "required",
+          "runId": "run-prepare"
+        },
+        {
+          "type": "text",
+          "delta": "已准备两镜，尚未生成。"
+        },
+        {
+          "type": "done"
+        }
+      ]
+    }
+  },
+  "execute": {
+    "request": {
+      "method": "POST",
+      "url": "/api/agent",
+      "body": {
+        "projectId": 8,
+        "sessionFile": "a.jsonl",
+        "canvas": {
+          "id": "book.json"
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "approvalMode": "required",
+        "operation": "execute",
+        "prompt": "生成 01、02 两镜图片"
+      }
+    },
+    "response": {
+      "status": 200,
+      "events": [
+        {
+          "type": "session",
+          "file": "a.jsonl",
+          "approvalMode": "required",
+          "runId": "run-make"
+        },
+        {
+          "type": "question",
+          "callId": "afc4b141-8225-4b27-917f-46d2951ce182",
+          "toolCallId": "tool-1",
+          "title": "生成确认",
+          "question": "请核对两镜的生成内容。",
+          "options": [
+            "确认生成",
+            "拒绝"
+          ],
+          "generation": [
+            {
+              "nodeId": "i1",
+              "mediaType": "image",
+              "providerId": "studio",
+              "modelId": "photo",
+              "modelLabel": "受控图片",
+              "prompt": "海面 01",
+              "parameters": {
+                "ratio": "16:9"
+              },
+              "count": 1
+            },
+            {
+              "nodeId": "i2",
+              "mediaType": "image",
+              "providerId": "studio",
+              "modelId": "photo",
+              "modelLabel": "受控图片",
+              "prompt": "海面 02",
+              "parameters": {
+                "ratio": "16:9"
+              },
+              "count": 1
+            }
+          ]
+        },
+        {
+          "type": "done"
+        }
+      ]
+    }
+  },
+  "answer": {
+    "request": {
+      "method": "POST",
+      "url": "/api/agent/answer",
+      "body": {
+        "projectId": 8,
+        "sessionFile": "a.jsonl",
+        "callId": "afc4b141-8225-4b27-917f-46d2951ce182",
+        "decision": "approve"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "answer": "确认生成"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "stop": {
+    "request": {
+      "method": "POST",
+      "url": "/api/agent/stop",
+      "body": {
+        "projectId": 8,
+        "sessionFile": "a.jsonl",
+        "runId": "run-make"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "stopped": true
+        },
+        "message": "成功"
+      }
+    }
+  }
+}

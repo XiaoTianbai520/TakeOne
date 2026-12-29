@@ -1,0 +1,366 @@
+{
+  "readBody": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/read",
+      "body": {
+        "kind": "canvasText",
+        "canvas": {
+          "projectId": 8,
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "9"
+        },
+        "nodeId": "story",
+        "fileId": "body-id",
+        "revision": "3"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "source": {
+            "kind": "canvasText",
+            "canvas": {
+              "projectId": 8,
+              "path": "book.json",
+              "fileId": "canvas-id",
+              "revision": "9"
+            },
+            "nodeId": "story",
+            "fileId": "body-id",
+            "revision": "3"
+          },
+          "text": "海🌙夜归"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "suggest": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3",
+          "range": {
+            "start": 1,
+            "end": 4
+          }
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "写得更简洁"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "source": {
+            "kind": "canvasText",
+            "canvas": {
+              "projectId": 8,
+              "path": "book.json",
+              "fileId": "canvas-id",
+              "revision": "9"
+            },
+            "nodeId": "story",
+            "fileId": "body-id",
+            "revision": "3",
+            "range": {
+              "start": 1,
+              "end": 4
+            }
+          },
+          "text": "月夜"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "accept": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/save",
+      "body": {
+        "canvas": {
+          "projectId": 8,
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "9"
+        },
+        "nodeId": "story",
+        "fileId": "body-id",
+        "revision": "3",
+        "range": {
+          "start": 1,
+          "end": 4
+        },
+        "text": "月夜"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "4"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "after": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/read",
+      "body": {
+        "kind": "canvasText",
+        "canvas": {
+          "projectId": 8,
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "9"
+        },
+        "nodeId": "story",
+        "fileId": "body-id",
+        "revision": "4"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "source": {
+            "kind": "canvasText",
+            "canvas": {
+              "projectId": 8,
+              "path": "book.json",
+              "fileId": "canvas-id",
+              "revision": "9"
+            },
+            "nodeId": "story",
+            "fileId": "body-id",
+            "revision": "4"
+          },
+          "text": "海月夜归"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "stale": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/save",
+      "body": {
+        "canvas": {
+          "projectId": 8,
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "9"
+        },
+        "nodeId": "story",
+        "fileId": "body-id",
+        "revision": "3",
+        "range": {
+          "start": 1,
+          "end": 4
+        },
+        "text": "月夜"
+      }
+    },
+    "response": {
+      "status": 409,
+      "body": {
+        "code": 409,
+        "data": {
+          "code": "FILE_VERSION_CONFLICT"
+        },
+        "message": "内容已变化，请保留草稿并重读"
+      }
+    }
+  },
+  "split": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3",
+          "range": {
+            "start": 2,
+            "end": 4
+          }
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "写得更简洁"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "INVALID_RANGE"
+        },
+        "message": "选区不能切开字符，请重新选择"
+      }
+    }
+  },
+  "full": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "story",
+          "fileId": "body-id",
+          "revision": "3"
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "写得更简洁"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "source": {
+            "kind": "canvasText",
+            "canvas": {
+              "projectId": 8,
+              "path": "book.json",
+              "fileId": "canvas-id",
+              "revision": "9"
+            },
+            "nodeId": "story",
+            "fileId": "body-id",
+            "revision": "3"
+          },
+          "text": "月夜归海"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "draft": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/suggest",
+      "body": {
+        "source": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "9"
+          },
+          "nodeId": "empty"
+        },
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "写得更简洁"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "source": {
+            "kind": "canvasText",
+            "canvas": {
+              "projectId": 8,
+              "path": "book.json",
+              "fileId": "canvas-id",
+              "revision": "9"
+            },
+            "nodeId": "empty"
+          },
+          "text": "海上升起月亮。"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "firstSave": {
+    "request": {
+      "method": "POST",
+      "url": "/api/workspaces/text/save",
+      "body": {
+        "canvas": {
+          "projectId": 8,
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "9"
+        },
+        "nodeId": "empty",
+        "text": "海上升起月亮。"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "kind": "canvasText",
+          "canvas": {
+            "projectId": 8,
+            "path": "book.json",
+            "fileId": "canvas-id",
+            "revision": "10"
+          },
+          "nodeId": "empty",
+          "fileId": "new-body",
+          "revision": "1"
+        },
+        "message": "成功"
+      }
+    }
+  }
+}

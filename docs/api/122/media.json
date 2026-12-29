@@ -1,0 +1,589 @@
+{
+  "preview": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/preview",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "clip",
+        "ratio": "16:9",
+        "duration": 6,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "9",
+          "nodeId": "v1"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "fields": {
+            "prompt": "  图1 回望\n图1 ",
+            "mode": "singleImage",
+            "images": [
+              {
+                "path": "assets/canvas-media/sea"
+              }
+            ],
+            "revision": "model-5"
+          },
+          "text": "  图1 回望\n图1 ",
+          "images": [
+            {
+              "sourceId": "img",
+              "name": "海",
+              "role": "参考图",
+              "file": {
+                "resultId": "sea",
+                "version": 2,
+                "url": "assets/canvas-media/sea",
+                "mimeType": "image/png"
+              }
+            }
+          ],
+          "videos": [],
+          "audios": [],
+          "frames": [],
+          "problem": ""
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "waiting": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/preview",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "clip",
+        "ratio": "16:9",
+        "duration": 6,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "9",
+          "nodeId": "v1"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "WAITING_FOR_INPUT",
+          "nodeId": "v1",
+          "sourceId": "img"
+        },
+        "message": "请先为海添加图片"
+      }
+    }
+  },
+  "blocked": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "clip",
+        "ratio": "16:9",
+        "duration": 6,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "10",
+          "nodeId": "v1"
+        },
+        "prompt": "  图1 回望\n图1 ",
+        "mode": "singleImage",
+        "images": [
+          {
+            "path": "assets/canvas-media/sea"
+          }
+        ],
+        "revision": "model-5",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "WAITING_FOR_INPUT",
+          "nodeId": "v1",
+          "sourceId": "img"
+        },
+        "message": "请先为海添加图片"
+      }
+    }
+  },
+  "incompatible": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "textOnly",
+        "ratio": "16:9",
+        "duration": 6,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "10",
+          "nodeId": "v1"
+        },
+        "prompt": "  图1 回望\n图1 ",
+        "mode": "singleImage",
+        "images": [
+          {
+            "path": "assets/canvas-media/sea"
+          }
+        ],
+        "revision": "model-5",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "MODEL_INPUT_INVALID",
+          "nodeId": "v1",
+          "sourceId": "img",
+          "field": "images"
+        },
+        "message": "海是图片，该模型只支持文字，请更换模型或移除提及"
+      }
+    }
+  },
+  "batch": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "clip",
+        "ratio": "16:9",
+        "duration": 6,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "10",
+          "nodeId": "v1"
+        },
+        "prompt": "  图1 回望\n图1 ",
+        "mode": "singleImage",
+        "images": [
+          {
+            "path": "assets/canvas-media/sea"
+          }
+        ],
+        "revision": "model-5",
+        "idempotencyKey": "make-1",
+        "n": 2
+      }
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "code": 400,
+        "data": {
+          "code": "UNSUPPORTED_FIELD",
+          "field": "n"
+        },
+        "message": "不支持该字段，请移除后重新提交"
+      }
+    }
+  },
+  "submit": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "clip",
+        "ratio": "16:9",
+        "duration": 6,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "10",
+          "nodeId": "v1"
+        },
+        "prompt": "  图1 回望\n图1 ",
+        "mode": "singleImage",
+        "images": [
+          {
+            "path": "assets/canvas-media/sea"
+          }
+        ],
+        "revision": "model-5",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "t1",
+          "projectId": 8,
+          "mediaType": "video",
+          "providerId": "studio",
+          "modelId": "clip",
+          "idempotencyKey": "make-1",
+          "status": "pending",
+          "progress": 0,
+          "resultFiles": [],
+          "resultAssets": []
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "recover": {
+    "request": {
+      "method": "GET",
+      "url": "/api/ai/media/tasks/by-key?projectId=8&idempotencyKey=make-1"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "t1",
+          "projectId": 8,
+          "mediaType": "video",
+          "providerId": "studio",
+          "modelId": "clip",
+          "idempotencyKey": "make-1",
+          "status": "running",
+          "progress": 60,
+          "resultFiles": [],
+          "resultAssets": []
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "complete": {
+    "request": {
+      "method": "GET",
+      "url": "/api/ai/media/tasks/t1"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "t1",
+          "projectId": 8,
+          "mediaType": "video",
+          "providerId": "studio",
+          "modelId": "clip",
+          "idempotencyKey": "make-1",
+          "status": "completed",
+          "progress": 100,
+          "resultFiles": [
+            "assets/canvas-media/new-film"
+          ],
+          "resultAssets": [
+            {
+              "resultId": "new-film",
+              "version": 1,
+              "url": "assets/canvas-media/new-film",
+              "mimeType": "video/mp4",
+              "durationMs": 6000,
+              "assetId": "art-1"
+            }
+          ]
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "replay": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "clip",
+        "ratio": "16:9",
+        "duration": 6,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "10",
+          "nodeId": "v1"
+        },
+        "prompt": "  图1 回望\n图1 ",
+        "mode": "singleImage",
+        "images": [
+          {
+            "path": "assets/canvas-media/sea"
+          }
+        ],
+        "revision": "model-5",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "t1",
+          "projectId": 8,
+          "mediaType": "video",
+          "providerId": "studio",
+          "modelId": "clip",
+          "idempotencyKey": "make-1",
+          "status": "completed",
+          "progress": 100,
+          "resultFiles": [
+            "assets/canvas-media/new-film"
+          ],
+          "resultAssets": [
+            {
+              "resultId": "new-film",
+              "version": 1,
+              "url": "assets/canvas-media/new-film",
+              "mimeType": "video/mp4",
+              "durationMs": 6000,
+              "assetId": "art-1"
+            }
+          ]
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "shared": {
+    "request": {
+      "method": "GET",
+      "url": "/api/ai/media/tasks/shared-result?projectId=8&path=book.json&fileId=canvas-id&nodeId=v1"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "mediaType": "video",
+          "status": "completed",
+          "resultFiles": [
+            "assets/canvas-media/new-film"
+          ],
+          "resultAssets": [
+            {
+              "resultId": "new-film",
+              "version": 1,
+              "url": "assets/canvas-media/new-film",
+              "mimeType": "video/mp4",
+              "durationMs": 6000,
+              "assetId": "art-1"
+            }
+          ]
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "privateTask": {
+    "request": {
+      "method": "GET",
+      "url": "/api/ai/media/tasks/t1"
+    },
+    "response": {
+      "status": 404,
+      "body": {
+        "code": 404,
+        "data": {
+          "code": "NOT_FOUND"
+        },
+        "message": "任务不存在"
+      }
+    }
+  },
+  "changed": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks",
+      "body": {
+        "projectId": 8,
+        "mediaType": "video",
+        "providerId": "studio",
+        "modelId": "clip",
+        "ratio": "16:9",
+        "duration": 5,
+        "canvasInput": {
+          "path": "book.json",
+          "fileId": "canvas-id",
+          "revision": "10",
+          "nodeId": "v1"
+        },
+        "prompt": "  图1 回望\n图1 ",
+        "mode": "singleImage",
+        "images": [
+          {
+            "path": "assets/canvas-media/sea"
+          }
+        ],
+        "revision": "model-5",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 409,
+      "body": {
+        "code": 409,
+        "data": {
+          "code": "IDEMPOTENCY_CONFLICT"
+        },
+        "message": "原键已用于不同请求，请核对后使用新键"
+      }
+    }
+  },
+  "cancel": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks/t1/cancel"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "t1",
+          "projectId": 8,
+          "mediaType": "video",
+          "providerId": "studio",
+          "modelId": "clip",
+          "idempotencyKey": "make-1",
+          "status": "cancelled",
+          "progress": 0,
+          "resultFiles": [],
+          "resultAssets": []
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "fail": {
+    "request": {
+      "method": "GET",
+      "url": "/api/ai/media/tasks/t1"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "id": "t1",
+          "projectId": 8,
+          "mediaType": "video",
+          "providerId": "studio",
+          "modelId": "clip",
+          "idempotencyKey": "make-1",
+          "status": "failed",
+          "progress": 0,
+          "resultFiles": [],
+          "resultAssets": [],
+          "errorMessage": "供应商执行失败"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "history": {
+    "request": {
+      "method": "GET",
+      "url": "/api/asset-library/generation-history/art-1"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "projectId": 8,
+          "projectName": "归来",
+          "creator": "director",
+          "assistant": false,
+          "generatedAt": "2026-12-28T10:30:00Z",
+          "mediaType": "video",
+          "mimeType": "video/mp4",
+          "hasThumbnail": true,
+          "version": 1,
+          "width": 1920,
+          "height": 1080,
+          "fps": 30,
+          "format": "mp4",
+          "canDelete": true,
+          "id": "art-1",
+          "displayName": "镜头1",
+          "durationMs": 6000,
+          "sizeBytes": 120000,
+          "origin": "generated",
+          "originalPrompt": "  @海 回望\n@海 ",
+          "mentions": [
+            {
+              "sourceId": "img",
+              "start": 2,
+              "end": 4
+            },
+            {
+              "sourceId": "img",
+              "start": 8,
+              "end": 10
+            }
+          ],
+          "modelLabel": "受控视频",
+          "parameters": {
+            "ratio": "16:9",
+            "duration": 6
+          },
+          "references": [
+            {
+              "sourceId": "img",
+              "name": "海",
+              "kind": "image",
+              "resultId": "sea",
+              "version": 2,
+              "parts": [
+                {
+                  "kind": "image",
+                  "mimeType": "image/png",
+                  "role": "参考图",
+                  "inputIndex": 0,
+                  "keyframe": false
+                }
+              ]
+            }
+          ]
+        },
+        "message": "成功"
+      }
+    }
+  }
+}
