@@ -95,17 +95,28 @@ function MediaInfo({ item, closeDetail, onEdited, onDeleted }: {
         }
         : null,
     )
-    : { canLocate: false, canOpenEditor: false, exportedNodeMissing: false, sourceEditorMissing: false };
+    : { canLocate: false, exportedNodeMissing: false };
 
   async function jumpToCanvas() {
     if (!isComposed || "savedAt" in item) return;
     const detailItem = item as GenerationDetail & { projectId: number };
     const targetPath = detailItem.canvasPath;
     const targetNodeId = detailItem.exportedNodeId;
-    if (!targetPath || !targetNodeId) return;
+    if (!targetPath || !targetNodeId || !detailItem.canvasFileId) return;
     setJumpError("");
 
-    const expected = detailItem.canvasFileId ? { canvasFileId: detailItem.canvasFileId } : undefined;
+    const expected = { canvasFileId: detailItem.canvasFileId, composed:true };
+    try {
+      const latest = await request<typeof detailItem>({ url: generationUrl + "/" + item.id });
+      if (!isComposedHistoryItem(latest) || latest.id !== item.id || latest.projectId !== detailItem.projectId ||
+          latest.canvasPath !== targetPath || latest.canvasFileId !== expected.canvasFileId ||
+          latest.exportedNodeId !== targetNodeId || !latest.canLocateOnCanvas) {
+        throw new Error("原成片已移除或替换，请重新打开详情");
+      }
+    } catch (err) {
+      setJumpError(permissionErrorText(err,"detail"));
+      return;
+    }
     if (opener && editor && detailItem.projectId === editor.files.projectId) {
       try {
         const opened = await opener.openNode(targetPath, targetNodeId, "locate", expected);
@@ -127,7 +138,7 @@ function MediaInfo({ item, closeDetail, onEdited, onDeleted }: {
     navigate(workspacePath(detailItem.projectId), {
       state: {
         path: targetPath,
-        ...(detailItem.canvasFileId ? { canvasFileId: detailItem.canvasFileId } : {}),
+        ...expected,
         locateNodeId: targetNodeId,
       },
     });
@@ -182,7 +193,7 @@ function MediaInfo({ item, closeDetail, onEdited, onDeleted }: {
         {isComposed && (
           <div className="mt-3 space-y-1 rounded-xl border border-border bg-background p-3 text-xs leading-5 text-muted">
             <p>成片独立保存。修改或删除原片，不会改变此版本。</p>
-            {jumpTargets.exportedNodeMissing && <p>· 原导出的视频节点已不存在，已隐藏「定位到画布」。</p>}
+            {jumpTargets.exportedNodeMissing && <p>· 原成片节点已被移除或替换，已隐藏「定位到画布」。</p>}
           </div>
         )}
         {jumpError && <p role="alert" className="text-xs text-danger">{jumpError}</p>}
