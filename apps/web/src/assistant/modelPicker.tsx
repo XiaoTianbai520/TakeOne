@@ -2,12 +2,14 @@ import { ModelIcon } from "../modelIcon";
 import { Button, Dropdown } from "@heroui/react";
 import { ChevronDown } from "lucide-react";
 import { useSettings } from "../settings/store";
-import { providers } from "../settings/providers";
+import { providers, supportsWritingInput, writingInputs } from "../settings/providers";
 import type { ModelChoice } from "./runtime";
 
 export function useTextModels() {
   return providers(useSettings()).filter(item => item.enabled).flatMap(provider => provider.models.map(model => ({
     providerId: provider.id, modelId: model.id, label: model.label || model.id, provider: provider.label,
+    writingInputs: writingInputs.filter(input => supportsWritingInput(provider.protocol, input) &&
+      Array.isArray(model.writingInputs) && model.writingInputs.includes(input)),
   })));
 }
 

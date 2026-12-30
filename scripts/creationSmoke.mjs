@@ -679,6 +679,8 @@ async function editFocusCheck(page, baseUrl, theme) {
   const body = page.getByRole("textbox",{name:"编辑文本内容"});
   await page.mouse.dblclick(340,340);
   await page.getByRole("menuitem",{name:"文本",exact:true}).click();
+  await expect(page.getByRole("textbox",{name:"创作提示词"})).toBeVisible();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
   await edit.click();
   await expect(body).toBeFocused();
   await page.keyboard.insertText("第一幕");
@@ -693,6 +695,157 @@ async function editFocusCheck(page, baseUrl, theme) {
   await expect(action).toBeFocused();
   expect(errors).toEqual([]);
 }
+const vision = sample("vision");
+
+export async function openVision(page, baseUrl, theme, scenario) {
+  let settings = { ...structuredClone(vision.settings.response.body.data), ui: { theme } };
+  const saved = [];
+  const suggestions = [];
+  let outcome = "suggest";
+  const state = await openFourNodes(page, baseUrl, theme, true, {
+    init(snapshot) {
+      Object.assign(snapshot, vision.reload.response.body.data);
+      const scene = JSON.parse(snapshot.text);
+      scene.nodes[0].position = { x: 110, y: 142 };
+      scene.nodes[1].position = { x: 476, y: 142 };
+      scene.nodes[2].position = { x: 840, y: 470 };
+      if (scenario === "visionWaiting") delete scene.nodes[1].data.outputs;
+      if (scenario === "visionAudio") {
+        scene.nodes[0].data.prompt = vision.audio.request.body.prompt;
+        scene.nodes[0].data.mentions = [{ sourceId: "song", start: 2, end: 5 }];
+        scene.edges = [{ id: "audio", source: "song", target: "story" }];
+        scene.nodes[3].data.prompt = "";
+        scene.nodes[3].data.mentions = [];
+      }
+      snapshot.text = JSON.stringify(scene);
+    },
+    async route({ req, pathname, replay, ok, snapshot }) {
+      if (pathname === vision.settings.request.url) await ok(settings);
+      else if (pathname === writing.readBody.request.url) {
+        const { source, text } = writing.readBody.response.body.data;
+        await ok({ source: { ...source, canvas: { ...source.canvas, revision: snapshot.revision } }, text });
+      } else if (pathname === vision.suggest.request.url) {
+        suggestions.push(req.postDataJSON());
+        if (outcome === "suggest") await ok({ ...vision.suggest.response.body.data, source: suggestions.at(-1).source });
+        else await replay(vision[outcome]);
+      } else if (pathname === vision.probe.request.url) await replay(vision.probe);
+      else if (pathname === vision.saveSettings.request.url) {
+        expect(req.method()).toBe("PUT");
+        saved.push(req.postDataJSON());
+        settings = saved.at(-1).settings;
+        await replay(vision.saveSettings);
+      } else return false;
+      return true;
+    },
+  });
+  return { ...state, saved, suggestions, respond: name => { outcome = name; } };
+}
+
+async function writingSettingsCheck(page, baseUrl, theme) {
+  const { errors, saved } = await openVision(page, baseUrl, theme);
+  const click = name => button(page, name).click();
+  const row = id => page.getByRole("group", { name: "写作参考 " + id, exact: true });
+  const check = (id, name) => row(id).getByRole("checkbox", { name, exact: true });
+  await click("设置");
+  await click("文本模型");
+  await click("编辑 测试");
+  await expect(check("write", "图片")).toBeChecked();
+  await expect(check("write", "视频")).toBeChecked();
+  await expect(check("plain", "图片")).not.toBeChecked();
+  await expect(check("empty", "视频")).not.toBeChecked();
+  await shot(page, theme, "writing-settings");
+  await click("测试连接");
+  await expect(page.getByText(/连接成功，已匹配/)).toBeVisible();
+  await expect(check("write", "图片")).toBeChecked();
+  await check("plain", "图片").press("Space");
+  await click("保存修改");
+  await click("编辑 测试");
+  await expect(check("plain", "图片")).toBeChecked();
+  const expected = structuredClone(vision.saveSettings.request.body.settings.providers);
+  expected[0].models[1].writingInputs = ["image"];
+  expect(saved[0].settings.providers).toEqual(expected);
+  await page.getByPlaceholder("供应商提供的模型 ID").first().fill("new");
+  await expect(check("new", "图片")).not.toBeChecked();
+  await expect(check("new", "视频")).not.toBeChecked();
+  await expect(check("plain", "图片")).toBeChecked();
+  await page.getByRole("button", { name: /API 协议/ }).click();
+  await page.getByRole("option", { name: "openai-responses" }).click();
+  await expect(check("plain", "图片")).not.toBeChecked();
+  await expect(check("plain", "视频")).toBeDisabled();
+  await shot(page, theme, "writing-protocol");
+  await page.getByText("取消", { exact: true }).click();
+  await click("编辑 测试");
+  await expect(check("write", "视频")).toBeChecked();
+  expect(saved).toHaveLength(1);
+  expect(errors).toEqual([]);
+}
+
+async function visionCheck(page, baseUrl, theme, scenario) {
+  const { errors, doc, suggestions, respond } = await openVision(page, baseUrl, theme, scenario);
+  const panel = page.getByRole("region", { name: /提示词面板/ });
+  const write = button(page, "写作");
+  const input = panel.getByRole("textbox", { name: "创作提示词" });
+  const choose = async name => {
+    await panel.getByRole("button", { name: /模型/ }).click();
+    const option = page.getByRole("option", { name: "写作", exact: true });
+    await expect(option).toContainText("测试");
+    await expect(option).toContainText("图片、视频");
+    await expect(option).toBeInViewport({ ratio: 1 });
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(a =>
+      a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
+    await shot(page, theme, "vision-models");
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+  await heading(page, "剧本").click();
+  if (scenario === "visionWaiting" || scenario === "visionAudio") {
+    const waiting = scenario === "visionWaiting";
+    const entry = waiting ? vision.waiting : vision.audio;
+    await expect(write).toBeDisabled();
+    await expect(panel.getByRole("alert")).toContainText(entry.response.body.message);
+    await input.press("Control+Enter");
+    await shot(page, theme, scenario);
+    await button(page, waiting ? "移除参考 海" : "移除参考 旁白").click();
+    await expect(write).toBeEnabled();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    expect(suggestions).toHaveLength(0);
+    expect(errors).toEqual([]);
+    return;
+  }
+  await expect(write).toBeEnabled();
+  await expect(panel.getByRole("button", { name: /移除参考/ })).toHaveCount(3);
+  await selectNight(page);
+  await write.click();
+  await button(page, "放弃").click();
+  expect(suggestions).toEqual([vision.suggest.request.body]);
+  await choose("纯文本");
+  await expect(write).toBeDisabled();
+  for (const name of ["海", "镜头2", "镜头1", "切换模型", "移除"]) {
+    await expect(panel.getByRole("alert")).toContainText(name);
+  }
+  await input.press("Control+Enter");
+  await shot(page, theme, "vision-blocked");
+  await choose("写作");
+  await expect(write).toBeEnabled();
+  await expect(input).toHaveValue(vision.suggest.request.body.prompt);
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  expect(doc().nodes[0].data.mentions).toEqual(JSON.parse(vision.reload.response.body.data.text).nodes[0].data.mentions);
+  expect(suggestions).toHaveLength(1);
+  await shot(page, theme, "vision-ready");
+  respond("tooLarge");
+  await input.press("Control+Enter");
+  await expect(panel.getByRole("alert")).toContainText(vision.tooLarge.response.body.message);
+  await expect(panel.getByRole("alert")).toBeInViewport({ ratio: 1 });
+  await shot(page, theme, "vision-too-large");
+  await expect(write).toBeDisabled();
+  await input.press("Control+Enter");
+  await expect(input).toHaveValue(vision.suggest.request.body.prompt);
+  await button(page, "移除参考 镜头1").click();
+  await expect(write).toBeEnabled();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  expect(suggestions).toHaveLength(2);
+  expect(errors).toEqual([]);
+}
+
 async function textMediaCheck(page,baseUrl,theme) {
   const {errors,suggestions} = await openCreation(page,baseUrl,theme,"textMedia");
   await heading(page,"剧本").click();
@@ -854,7 +1007,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { vision:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

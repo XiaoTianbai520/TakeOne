@@ -1,4 +1,5 @@
 import { Button } from "@heroui/react";
+import axios from "axios";
 import { hashKey, useQuery } from "@tanstack/react-query";
 import { NotebookPen } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { isTextVersionConflict, readCanvasText, saveCanvasText, validateTextRang
   type CanvasTextRef, type TextRange } from "@/lib/canvasText";
 import { previewKey } from "@/markdown/draft";
 import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
+import { useSettings } from "../settings/store";
 import { Composer } from "./composer";
 import { useEditor, useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
@@ -54,6 +56,11 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const [proposal, suggest] = useState<Proposal>();
   const [busy, setBusy] = useState(false);
   const [message, notice] = useState("");
+  const [rejected, rejectInput] = useState<{ revision: string; message: string }>();
+  const providers = useSettings().providers;
+  useEffect(() => rejectInput(undefined), [active, providers]);
+  const invalid = useCanvas(state => rejected && state.status === "saved" &&
+    editor.revision() === rejected.revision ? rejected.message : "");
   const [conflict, block] = useState(false);
   const flight = useRef<AbortController>(undefined);
   const paragraph = useRef<HTMLParagraphElement>(null);
@@ -114,6 +121,7 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     clearRange();
     setBusy(true);
     notice("");
+    let submittedRevision: string | undefined;
     try {
       if (!await editor.flush()) throw new Error(editor.store.getState().error);
       const ready = current();
@@ -127,8 +135,10 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         const source = { ...saved?.source, kind: "canvasText" as const, nodeId: node.id, canvas,
           range: selection && validateTextRange(saved!.text, selection) };
         const { providerId, modelId, prompt } = target.data!;
+        submittedRevision = canvas.revision;
         const result = await request<{ text: string }>({ method: "POST", url: "/api/workspaces/text/suggest",
           data: { source, providerId, modelId, prompt }, signal });
+        submittedRevision = undefined;
         const latest = current();
         if (signal.aborted || flight.current !== controller || !latest) return;
         // 其他节点交付也会整份重读画布。仍在同一个写作操作中时保留建议，禁止按过期绑定应用。
@@ -167,7 +177,10 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       await queryClient.invalidateQueries({ queryKey: base });
     } catch (error) {
       if (signal.aborted) return;
-      if (isTextVersionConflict(error)) {
+      const code = axios.isAxiosError(error) && error.response?.data?.data?.code;
+      if (submittedRevision && (code === "MODEL_INPUT_INVALID" || code === "WAITING_FOR_INPUT")) {
+        rejectInput({ revision: submittedRevision, message: errorText(error) });
+      } else if (isTextVersionConflict(error)) {
         block(true);
         notice("正文版本冲突，原文和建议已保留，请核对最新正文");
         await queryClient.invalidateQueries({ queryKey: base });
@@ -213,16 +226,17 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         <Button variant="ghost" onClick={editFromButton}>编辑正文</Button>
       </div>
     }>
-      <Composer node={node} onSubmit={busy || proposal || (path && !body.isSuccess) || (selected && !matches)
+      <Composer node={node} onSubmit={busy || invalid || proposal || (path && !body.isSuccess) || (selected && !matches)
         ? undefined : () => void run()}>
+        {busy && <p role="status">写作中…</p>}
+        {invalid && <p role="alert">{invalid}</p>}
+        {!proposal && message && <p role="alert">{message} <Button variant="ghost" onClick={dismiss}>知道了</Button></p>}
         {selected?.range && <div className="nc-row">
           {matches && body.data ? <span className="truncate">选段写作 · {body.data.text.slice(selected.range.start,selected.range.end)}</span>
             : body.isFetching ? <span>正在核对选段…</span> : <span role="alert">正文已变化，请重新选择</span>}
           <Button variant="ghost" size="sm" aria-label="清除写作选段" onClick={clearSelected}>清除选段</Button>
         </div>}
       </Composer>
-      {busy && <p role="status">写作中…</p>}
-      {!proposal && message && <p role="alert">{message} <Button variant="ghost" onClick={dismiss}>知道了</Button></p>}
     </PromptToolbar>}
     {proposal && single && <Overlay title="修改建议" close={dismiss}>
       <p className="nc-proposal">{part ? <>

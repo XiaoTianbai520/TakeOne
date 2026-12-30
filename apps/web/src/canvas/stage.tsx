@@ -249,6 +249,8 @@ export function CanvasStage({ projectId }: { projectId: number }) {
       onPaneClick={() => { select(new Set()); choose(undefined); setMenu(undefined); }}
       onDoubleClick={event => {
         if (event.target instanceof Element && event.target.classList.contains("react-flow__pane")) {
+          // 双击空白会选中空的节点容器。清除该选区，避免新卡片和提示词被一并高亮。
+          window.getSelection()?.removeAllRanges();
           setMenu({ x: event.clientX, y: event.clientY });
         }
       }}

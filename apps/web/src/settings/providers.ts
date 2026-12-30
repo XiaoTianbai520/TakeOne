@@ -3,6 +3,13 @@ import { z } from "zod";
 import { saveSettings, type Settings } from "./store";
 
 export const protocols = ["openai-completions", "openai-responses", "anthropic-messages"] as const;
+export const writingInputs = ["image", "video"] as const;
+export type WritingInput = typeof writingInputs[number];
+
+export function supportsWritingInput(protocol: string, input: WritingInput) {
+  return protocol === "openai-completions" ||
+    (input === "image" && (protocol === "openai-responses" || protocol === "anthropic-messages"));
+}
 
 export const connection = z.object({
   protocol: z.enum(protocols),
@@ -23,6 +30,8 @@ const model = z.looseObject({
   label: z.string().trim().optional(),
   contextWindow: limit,
   maxOutputTokens: limit,
+  writingInputs: z.array(z.enum(writingInputs)).refine(
+    items => new Set(items).size === items.length, "写作参考类型不能重复").optional(),
 });
 export const providerSchema = connection.extend({
   id: z.string().trim().max(64, "供应商 ID 最多 64 个字符")
@@ -31,7 +40,9 @@ export const providerSchema = connection.extend({
   enabled: z.boolean(),
   models: z.array(model).min(1, "请至少添加一个模型").refine(
     models => new Set(models.map(row => row.id)).size === models.length, "模型 ID 不能重复"),
-});
+}).refine(provider => provider.models.every(item =>
+  item.writingInputs?.every(input => supportsWritingInput(provider.protocol, input)) ?? true),
+  "写作参考类型与当前协议不匹配，请核对模型设置");
 
 export type Provider = z.infer<typeof providerSchema>;
 export type Model = z.infer<typeof model>;

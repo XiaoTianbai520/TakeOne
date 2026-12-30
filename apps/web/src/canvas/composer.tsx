@@ -14,6 +14,7 @@ import { modelParameters } from "./modelParameters";
 import { ModelInputPreview } from "./modelInputPreview";
 import { useReferenceInput } from "./referenceInput";
 import { useNodeUrl } from "./nodeMedia";
+import type { WritingInput } from "../settings/providers";
 
 function ReferencePhoto({ node }: { node: CanvasNode }) {
   const url = useNodeUrl(getNodeOutputMedia(node));
@@ -22,6 +23,22 @@ function ReferencePhoto({ node }: { node: CanvasNode }) {
 
 function nameOf(node: CanvasNode) {
   return nodeLabels[node.type as keyof typeof nodeLabels];
+}
+
+function writingProblem(sources: CanvasNode[], inputs?: WritingInput[]) {
+  const audio = sources.find(source => source.type === "audioNode");
+  if (audio) return "写作不支持音频，请移除「" + label(audio) + "」。";
+  const missing = sources.find(source => !hasNodeOutput(source));
+  if (missing) return "等待输入，请先为「" + label(missing) + "」添加" + nameOf(missing) + "。";
+  const unsupported = sources.filter(source => {
+    const output = kind(source)?.output;
+    if (output === "text") return false;
+    return (output !== "image" && output !== "video") || !inputs?.includes(output);
+  });
+  if (!unsupported.length) return "";
+  const names = unsupported.map(source => nameOf(source) + "「" + label(source) + "」").join("、");
+  return (inputs ? "当前模型不支持" : "尚未选择可用模型，无法使用") + names +
+    "。请切换模型，或移除这些参考。可在「设置 → 文本模型」中确认写作参考。";
 }
 
 export function Composer({ node: rendered, task, onSubmit, children }: {
@@ -81,11 +98,10 @@ export function Composer({ node: rendered, task, onSubmit, children }: {
   const form = selected ? modelParameters(selected.type, selected, parameters, change =>
     patch({ parameters: { ...parameters, ...change } })) : undefined;
   const refs = useReferenceInput(node, selected, parameters);
-  const unsupported = k === "text" ? sources.filter(source => source.type !== "textNode") : [];
-  const problem = unsupported.length
-    ? "写作只支持文本参考，请移除" + unsupported.map(source => nameOf(source) + "「" + label(source) + "」").join("、") + "。"
+  const unavailable = model || !node.data?.modelId ? "" : "当前模型不可用，请更换模型。";
+  const problem = k === "text" ? writingProblem(sources, text[index]?.writingInputs) || unavailable
     : form?.problems.length ? form.problems.join("。") + "。请调整参数或切换模型。"
-    : selected ? refs.problem : model || !node.data?.modelId ? "" : "当前模型不可用，请更换模型。";
+    : selected ? refs.problem : unavailable;
   function insert(a: CanvasNode) {
     const el = ref.current!,
       pos = el.selectionStart;
@@ -191,7 +207,7 @@ export function Composer({ node: rendered, task, onSubmit, children }: {
         }}
       />
       <div className="nc-row nc-fields">
-        <Choice name="模型" index={index} options={models.map(item => item.label)} change={selectModel}
+        <Choice index={index} models={models} change={selectModel}
           placeholder={node.data?.modelId ? "模型不可用" : "选择模型"} />
         {form?.main}
         <Button variant="ghost" aria-label="更多设置" aria-expanded={more} onClick={() => toggle(!more)}>
@@ -219,16 +235,26 @@ export function Composer({ node: rendered, task, onSubmit, children }: {
   );
 }
 
-function Choice({ name, options, index, change, placeholder }: {
-  name: string; options: string[]; index: number; change: (index: number) => void; placeholder?: string;
+function Choice({ models, index, change, placeholder }: {
+  models: ({ label: string } | ReturnType<typeof useTextModels>[number])[];
+  index: number; change: (index: number) => void; placeholder: string;
 }) {
-  return <Select aria-label={name} value={index >= 0 ? String(index) : null} onChange={key => change(Number(key))}
-    isDisabled={!options.length} placeholder={placeholder || "不可用"}>
+  return <Select aria-label="模型" value={index >= 0 ? String(index) : null} onChange={key => change(Number(key))}
+    isDisabled={!models.length} placeholder={placeholder}>
     <Select.Trigger className="max-w-40">
-      <Select.Value className="truncate" /><Select.Indicator />
+      <Select.Value className="truncate">{() => models[index]?.label ?? placeholder}</Select.Value><Select.Indicator />
     </Select.Trigger>
     <Select.Popover><ListBox>
-      {options.map((item,i) => <ListBox.Item key={i} id={String(i)} textValue={item}>{item}</ListBox.Item>)}
+      {models.map((item, i) => {
+        const description = "writingInputs" in item && item.provider + " · " +
+          (item.writingInputs.map(input => input === "image" ? "图片" : "视频").join("、") || "仅文字");
+        return <ListBox.Item key={i} id={String(i)} textValue={item.label} aria-label={item.label}
+          aria-description={description || undefined}>
+          {description ? <span className="grid max-w-80 min-w-0 wrap-anywhere whitespace-normal">
+            {item.label}<span className="text-xs text-muted">{description}</span>
+          </span> : item.label}
+        </ListBox.Item>;
+      })}
     </ListBox></Select.Popover>
   </Select>;
 }
