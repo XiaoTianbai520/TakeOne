@@ -1,4 +1,5 @@
 node_modules/
+/.bun-cache/
 dist/
 /build/
 /data/
@@ -19,4 +20,11 @@ Thumbs.db
 .env.*
 !.env.example
 .vscode
+.idea/
+*.iml
+*.hprof
 .tmp/
+/.tmp-lead-temp/
+/.agents/worktrees/
+/.workbuddy/
+/.ao/attachments/
