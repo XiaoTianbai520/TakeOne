@@ -4,6 +4,8 @@
 
 并行任务默认各用一棵托管工作树。开始前在主检出运行 `git status -sb` 和 `git worktree list`，确认目标分支、已有草稿及同一文件的并行改动。交付到远端时，先更新目标分支的远端跟踪引用，用 `git log --oneline --left-right origin/main...HEAD` 核实分叉。仅交付本次任务时，从已核实的目标提交创建本地基线分支，再传给下方 `--base`。不要把其他未发布的提交一起推送。
 
+先执行 `node scripts/agentWorktree.mjs status --brief`。已有同工单时用 `status <id>` 核对完整路径、基线 SHA、分支和依赖。确认任务一致、工作树为 active、原执行者已交接且草稿归属明确后复用，保留原有修改。已登记的 planned 工单从 create 继续，只有新工单需要 plan。
+
 ## 先登记，再创建
 
 从主检出根目录统一使用 `node scripts/agentWorktree.mjs`（全平台通用，避免 Windows `ExecutionPolicy` 拦截；若使用 [agentWorktree.ps1](../../scripts/agentWorktree.ps1) 须传 `-ExecutionPolicy Bypass`）。以下示例以已有的本地 `main` 为集成分支，实际操作时替换为本次选定的本地分支。
@@ -27,7 +29,7 @@ node scripts/agentWorktree.mjs install 51-api
 
 ## 最终提交验收
 
-提交前在工单树执行 `git status -sb`、`git diff --cached --check` 和 `git diff --cached`，逐项核对范围，共用文件按区块暂存。提交后对准备交付的干净检出执行[最终提交验证](verification.md#最终提交验证)。合并、变基、挑选提交或换基线后，用新提交重跑受影响的验证。补丁相同不能证明两个检出的依赖和调用方相同。
+提交前重新确认目标分支，用 `git rev-parse <目标引用>` 对照登记的基线 SHA，用 `git log --oneline <基线SHA>..HEAD` 检查已有提交。目标前移或范围不符时先重新确定集成基线。在工单树执行 `git status -sb`、`git diff --cached --check` 和 `git diff --cached`，逐项核对范围，共用文件按区块暂存。提交后对准备交付的干净检出执行[最终提交验证](verification.md#最终提交验证)。合并、变基、挑选提交或换基线后，用新提交重跑受影响的验证。补丁相同不能证明两个检出的依赖和调用方相同。
 
 获授权推送前重新查询远端目标和来源分支，确认基线未前移、提交列表和差异均在交付范围内。推送完成后用 `git ls-remote --heads origin <分支>` 核对尖端与通过验证的完整 SHA 一致。
 

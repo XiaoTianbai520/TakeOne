@@ -15,6 +15,7 @@ test("Web 构建保留警告、隐藏资源列表，失败可读取完整日志"
   writeFileSync(join(web, "fake.mjs"), `
     console.log("../../build/web/assets/example.svg  7 kB");
     console.warn("chunk warning");
+    await new Promise(resolve => setTimeout(resolve, 80));
     console.log("built in 1s");
     if (process.argv.includes("--fail")) { console.error("build failed"); process.exit(1); }
   `);
@@ -34,5 +35,5 @@ test("Web 构建保留警告、隐藏资源列表，失败可读取完整日志"
   assert.match(failed.stderr, /web-build\.log/);
   const log = readFileSync(join(cwd, ".tmp/web-build.log"), "utf8");
   assert.match(log, /example.svg/);
-  assert.match(log, /build failed/);
+  assert.match(log, /chunk warning[\s\S]*built in 1s[\s\S]*build failed/);
 });

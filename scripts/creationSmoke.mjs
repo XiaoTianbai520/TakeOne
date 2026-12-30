@@ -1457,7 +1457,7 @@ async function main() {
         try {
           await cases[name](page, baseUrl, theme, name);
         } catch (error) {
-          await shot(page, theme, name + "-failed");
+          await shot(page, theme, name + "-failed").catch(reason => console.warn("失败截图未保存", reason.message));
           throw new Error([width, theme, name, "失败"].join(" "), { cause: error });
         } finally { await page.close(); }
       }

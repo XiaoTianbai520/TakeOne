@@ -49,7 +49,7 @@ test("交付预检列出实际差异、目标和矩阵，不运行测试或声�
 });
 
 test("交付验证只接受干净的指定提交，基线移动后原结果失效", t => {
-  const { run, env, sha, cwd, git } = fixture(t);
+  const { run, env, sha, cwd } = fixture(t);
   const ok = run();
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /ran fixture/);
@@ -66,8 +66,13 @@ test("交付验证只接受干净的指定提交，基线移动后原结果失�
   const moved = run();
   assert.notEqual(moved.status, 0);
   assert.match(moved.stderr, /基线/);
+});
+
+test("交付提交前移时拒绝使用旧 SHA 验证，即使原基线仍然有效", t => {
+  const { git, run } = fixture(t);
   git("commit", "-qm", "next", "--allow-empty");
   const changed = run();
   assert.notEqual(changed.status, 0);
+  assert.match(changed.stderr, /目标 SHA/);
   assert.doesNotMatch(changed.stdout, /ran fixture/);
 });

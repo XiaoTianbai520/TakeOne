@@ -6,7 +6,7 @@
     "dev": "vite --host",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "TEMP=$PWD/node_modules TMP=$PWD/node_modules vitest run",
+    "test": "TEMP=$PWD/node_modules TMP=$PWD/node_modules vitest run --exclude '**/.tmp/**'",
     "preview": "vite preview"
   },
   "dependencies": {
