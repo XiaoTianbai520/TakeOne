@@ -46,25 +46,37 @@ public class AgentModelFactory {
 
     /** 解析用户模型配置并构造 AgentScope {@link Model}，按 thinkingLevel 映射推理参数。 */
     public ResolvedModel resolve(long userId, String providerId, String modelId, String thinkingLevel) {
-        return select(userId, providerId, modelId, thinkingLevel).model();
+        var provider = provider(userId, providerId, modelId);
+        String id = trimToEmpty(modelId);
+        var definition = modelDefinition(provider.getModels(), id);
+        int context = readPositiveInt(definition, "contextWindow", DEFAULT_CONTEXT_WINDOW);
+        int output = readPositiveInt(definition, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS);
+        return new ResolvedModel(buildChatModel(provider, id, context, output, thinkingLevel),
+                trimToEmpty(providerId), id, trimToEmpty(provider.getProtocol()).toLowerCase(Locale.ROOT), context, output);
     }
 
-    /** 供应商、能力和凭据从同一份个人配置读取。写作不能使用未列出的模型。 */
+    /** 只按本人配置的精确 ID 解析。写作专用 Responses 不改变助手的路由。 */
     public WritingModel resolveWriting(long userId, String providerId, String modelId) {
-        var selected = select(userId, providerId, modelId, null);
-        var model = selected.model();
-        if (selected.definition().isMissingNode() || !model.providerId().equals(providerId)
-                || !model.modelId().equals(modelId) || !modelId.equals(selected.definition().path("id").textValue())) {
-            throw new BusinessException(404, "未在供应商配置中找到指定模型", null);
+        if (!ModelFields.canonicalId(modelId) || !ModelFields.canonicalId(providerId)) {
+            throw new BusinessException(400, "请指定有效的模型供应商与模型", null);
         }
-        return new WritingModel(model, ModelFields.writingInputs(model.protocol(), selected.definition()));
+        var provider = provider(userId, providerId, modelId);
+        var definition = modelDefinition(provider.getModels(), modelId);
+        if (definition.isMissingNode()) throw new BusinessException(404, "未在供应商配置中找到指定模型", null);
+        String protocol = provider.getProtocol();
+        var inputs = ModelFields.writingInputs(protocol, definition);
+        String key = trimToEmpty(provider.getApiKey());
+        String url = normalizeBaseUrl(provider.getApiUrl());
+        if (key.isBlank() || url.isBlank()) throw new BusinessException(400, "请补全模型 API 地址和密钥", null);
+        int output = readPositiveInt(definition, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS);
+        if ("openai-responses".equals(protocol)) {
+            return new WritingModel(inputs, new ResponsesWriter(url, key, modelId, output));
+        }
+        int context = readPositiveInt(definition, "contextWindow", DEFAULT_CONTEXT_WINDOW);
+        return WritingModel.chat(inputs, buildChatModel(provider, modelId, context, output, null), output);
     }
 
-    public record WritingModel(ResolvedModel model, Set<String> inputs) {}
-
-    private record Selection(ResolvedModel model, JsonNode definition) {}
-
-    private Selection select(long userId, String providerId, String modelId, String thinkingLevel) {
+    private AiLanguageProvider provider(long userId, String providerId, String modelId) {
         String normalizedProviderId = trimToEmpty(providerId);
         String normalizedModelId = trimToEmpty(modelId);
         if (normalizedProviderId.isEmpty() || normalizedModelId.isEmpty()) {
@@ -82,23 +94,7 @@ public class AgentModelFactory {
             throw new BusinessException(400, "指定的模型供应商未启用", null);
         }
 
-        var definition = modelDefinition(provider.getModels(), normalizedModelId);
-        int context = readPositiveInt(definition, "contextWindow", DEFAULT_CONTEXT_WINDOW);
-        int output = readPositiveInt(definition, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS);
-        Model chatModel = buildChatModel(
-                provider,
-                normalizedModelId,
-                context,
-                output,
-                thinkingLevel);
-        var model = new ResolvedModel(
-                chatModel,
-                normalizedProviderId,
-                normalizedModelId,
-                trimToEmpty(provider.getProtocol()).toLowerCase(Locale.ROOT),
-                context,
-                output);
-        return new Selection(model, definition);
+        return provider;
     }
 
     /** 快捷方法：直接创建 AgentScope {@link Model}。 */
@@ -210,7 +206,7 @@ public class AgentModelFactory {
             if (!item.isObject()) {
                 continue;
             }
-            if (modelId.equals(trimToEmpty(item.path("id").asText("")))) return item;
+            if (modelId.equals(item.path("id").textValue())) return item;
         }
         throw new BusinessException(404, "未在供应商配置中找到指定模型", null);
     }

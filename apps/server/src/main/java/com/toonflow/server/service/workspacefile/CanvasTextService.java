@@ -62,7 +62,7 @@ public class CanvasTextService {
         var node = CanvasMentions.validate(document).get(ref.nodeId());
         if (node == null || !"textNode".equals(node.path("type").textValue())) throw TextSource.conflict();
         String prompt = request.prompt();
-        List<CanvasMedia.Result> media = List.of();
+        List<WritingReference> media = List.of();
         if (!node.at("/data/mentions").isEmpty()) {
             if (!prompt.equals(node.at("/data/prompt").textValue())) throw TextSource.conflict();
             var expanded = CanvasInput.expand(files, user, canvas.projectId(), canvas.fileId(), canvas.revision(),
@@ -78,8 +78,9 @@ public class CanvasTextService {
         return new WritingInput(ref, prompt, "", media);
     }
 
-    private List<CanvasMedia.Result> writingMedia(Node ref, CanvasInput expanded, Set<String> inputs) {
-        var media = new ArrayList<CanvasMedia.Result>();
+    private List<WritingReference> writingMedia(Node ref, CanvasInput expanded, Set<String> inputs) {
+        var images = new ArrayList<WritingReference>();
+        var videos = new ArrayList<WritingReference>();
         long remaining = MAX_WRITING_MEDIA_BYTES;
         for (var source : expanded.sources()) {
             String kind = CanvasMentions.outputOf(source);
@@ -101,12 +102,19 @@ public class CanvasTextService {
                         Map.of("code", "MODEL_INPUT_INVALID", "nodeId", ref.nodeId(), "sourceId", id, "field", kind + "s"));
             }
             remaining -= result.sizeBytes();
-            media.add(result);
+            var group = "image".equals(kind) ? images : videos;
+            var entry = new MediaEntry(id, kind, CanvasMedia.label(source), group.size() + 1);
+            group.add(new WritingReference(entry, result.resultId(), result.version(), result.mimeType(),
+                    result.sizeBytes(), result.sha256()));
         }
-        return List.copyOf(media);
+        images.addAll(videos);
+        return List.copyOf(images);
     }
 
-    public record WritingInput(Node source, String prompt, String text, List<CanvasMedia.Result> media) {}
+    public record MediaEntry(String sourceId, String kind, String label, int number) {}
+    public record WritingReference(MediaEntry entry, String resultId, long version, String mimeType,
+                                   long sizeBytes, String sha256) {}
+    public record WritingInput(Node source, String prompt, String text, List<WritingReference> media) {}
 
     public Node save(Save request, long user) throws IOException {
         return save(request, user, () -> {});

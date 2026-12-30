@@ -1,6 +1,7 @@
 package com.toonflow.server.workspace;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.StreamReadConstraints;
@@ -8,10 +9,21 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
+import com.toonflow.server.agent.runtime.AgentModelFactory;
+import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.composition.MediaTestTools;
 import com.toonflow.server.composition.TimelineMedia;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
+import com.toonflow.server.service.workspace.ProjectAccessService;
+import com.toonflow.server.service.workspace.WorkspaceImageImporter;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.CanvasTextService;
+import com.toonflow.server.service.workspacefile.TextSource;
+import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.WritingSuggestions;
+import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.CanvasFiles;
 import com.toonflow.server.support.TestHttp;
@@ -34,9 +46,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final String PREVIEW = "/api/workspaces/text/preview";
     private static final String SUGGEST = "/api/workspaces/text/suggest";
     private static final int MIB = 1024 * 1024;
     private static final ObjectMapper WIRE = new ObjectMapper(JsonFactory.builder().streamReadConstraints(
@@ -49,6 +65,11 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
     private HttpServer server;
     private JsonNode cases;
     private TestHttp author;
+    private static final String COMPLETED = """
+            {"object":"response","status":"completed","output":[{"type":"message","status":"completed",
+             "role":"assistant","content":[{"type":"output_text","text":"月"},{"type":"output_text","text":"夜"}]}]}
+            """;
+    private volatile String responsePayload = COMPLETED;
 
     // 单次上传夹具需要容纳边界测试的 16 MiB + 1 原件。
     @Override
@@ -114,6 +135,13 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
             exchange.sendResponseHeaders(200, payload.length);
             try (var out = exchange.getResponseBody()) { out.write(payload); }
         });
+        server.createContext("/v1/responses", exchange -> {
+            calls.add(WIRE.readTree(exchange.getRequestBody()));
+            byte[] payload = responsePayload.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, payload.length);
+            try (var out = exchange.getResponseBody()) { out.write(payload); }
+        });
         server.start();
         cases = JSON.readTree(Files.readString(Path.of("../../docs/api/122/vision.json"))
                 .replace("https://example.invalid/v1", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1")
@@ -156,6 +184,20 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
         }
         check("settings");
         check("catalog");
+    }
+
+    @Test
+    void rejectsAmbiguousModelIdsBeforeWriting() throws Exception {
+        check("saveSettings");
+        for (var ids : List.of(List.of(" write "), List.of("write", " write"), List.of("write　", "write"),
+                List.of("write\u00a0"))) {
+            var body = (ObjectNode) cases.at("/saveSettings/request/body").deepCopy();
+            var models = ((ObjectNode) body.at("/settings/providers/0")).putArray("models");
+            for (String id : ids) models.addObject().put("id", id);
+            assertThat(author.request("PUT", "/api/settings/save", body).status()).isEqualTo(400);
+            check("settings");
+            check("catalog");
+        }
     }
 
     private void prepare() throws Exception {
@@ -210,6 +252,10 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
         place("img", "海.png", "image/png", image);
         place("v1", "一.mp4", "video/mp4", red);
         place("v2", "二.mp4", "video/mp4", blue);
+        var preview = author.request("POST", PREVIEW, request);
+        assertThat(preview.status()).isEqualTo(200);
+        assertThat(preview.data()).isEqualTo(cases.at("/preview/response/body/data"));
+        assertThat(calls).isEmpty();
         var suggestion = author.request("POST", SUGGEST, request);
         assertThat(suggestion.status()).as(suggestion.raw()).isEqualTo(200);
         assertThat(suggestion.data().get("source")).isEqualTo(JSON.readTree(request.get("source").toString()));
@@ -247,6 +293,9 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
 
     private void reject(String name) throws Exception {
         var result = author.request("POST", SUGGEST, request);
+        var preview = author.request("POST", PREVIEW, request);
+        assertThat(preview.status()).isEqualTo(result.status());
+        assertThat(preview.body()).isEqualTo(result.body());
         assertThat(result.status()).as(name).isEqualTo(400);
         assertThat(result.body()).as(name).isEqualTo(cases.at("/" + name + "/response/body"));
         assertThat(calls.size()).isZero();
@@ -304,6 +353,7 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
         byte[] image = png();
         place("img", "海.png", "image/png", image);
         place("v1", "一.mp4", "video/mp4", media(dir).video("red", 1, 0));
+        server.removeContext("/v1/chat/completions");
         for (var protocol : List.of("openai-responses", "anthropic-messages")) {
             var settings = (ObjectNode) cases.at("/saveSettings/request/body").deepCopy();
             var provider = (ObjectNode) settings.at("/settings/providers/0");
@@ -325,7 +375,26 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(calls.size()).isOne();
             var body = calls.removeFirst();
             if ("openai-responses".equals(protocol)) {
-                received(body.at("/messages/1/content/1"), "image_url", "image/png", image);
+                assertThat(body.path("store").booleanValue()).isFalse();
+                assertThat(body.has("store")).isTrue();
+                assertThat(body.path("model").textValue()).isEqualTo("write");
+                var content = body.at("/input/0/content");
+                assertThat(content.at("/0/type").textValue()).isEqualTo("input_text");
+                assertThat(content.at("/0/text").textValue()).isEqualTo("写作要求\n参考图1\n指定正文\n🌙夜");
+                assertThat(content.at("/1/type").textValue()).isEqualTo("input_image");
+                assertThat(content.at("/1/image_url").textValue())
+                        .isEqualTo("data:image/png;base64," + Base64.getEncoder().encodeToString(image));
+                for (String malformed : List.of(COMPLETED.replace("completed", "incomplete"),
+                        COMPLETED.replace("completed", "failed"), COMPLETED.replace("output_text", "refusal"),
+                        COMPLETED.replace("assistant", "user"), "{\"choices\":[{\"text\":\"secret\"}]}")) {
+                    responsePayload = malformed;
+                    var result = author.request("POST", SUGGEST, request);
+                    assertThat(result.status()).isEqualTo(502);
+                    assertThat(result.errorCode()).isEqualTo("MODEL_FAILED");
+                    assertThat(result.raw()).doesNotContain("secret", "local-only", "base64");
+                    assertThat(calls).hasSize(1);
+                    calls.clear();
+                }
             } else {
                 var block = body.at("/messages/0/content/1");
                 assertThat(block.path("type").textValue()).isEqualTo("image");
@@ -334,6 +403,50 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
                 assertThat(block.at("/source/data").binaryValue()).isEqualTo(image);
             }
         }
+    }
+
+    @Test
+    void revocationBetweenOriginalsStopsSubsequentReadsAndDispatch(@TempDir Path dir) throws Exception {
+        prepare();
+        var video = media(dir).video("red", 1, 0);
+        place("img", "海.png", "image/png", png());
+        place("v1", "一.mp4", "video/mp4", video);
+        place("v2", "二.mp4", "video/mp4", video);
+        var member = registerNamed("reader", "Vision-Test-127!");
+        var editor = (TestHttp) member[0];
+        String members = "/api/workspaces/projects/" + project + "/members";
+        assertThat(author.request("POST", members, Map.of("username", member[1], "role", "editor")).status()).isEqualTo(200);
+        long editorId = userId(editor);
+        assertThat(editor.request("PUT", "/api/settings/save", cases.at("/saveSettings/request/body")).status()).isEqualTo(200);
+        var storage = bean(ObjectStorage.class);
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        var observed = (ObjectStorage) java.lang.reflect.Proxy.newProxyInstance(
+                ObjectStorage.class.getClassLoader(), new Class<?>[]{ObjectStorage.class}, (proxy, method, args) -> {
+                    if ("readAll".equals(method.getName()) && count.incrementAndGet() == 1) {
+                        // 精确在第一件原件的锁释放后撤权，无须按墙钟等待数据库。
+                        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                            @Override public void afterCommit() {
+                                try {
+                                    assertThat(author.request("DELETE", members + "/" + editorId, null).status()).isEqualTo(200);
+                                } catch (Exception failure) {
+                                    throw new AssertionError(failure);
+                                }
+                            }
+                        });
+                    }
+                    return method.invoke(storage, args);
+                });
+        var projects = bean(ProjectAccessService.class);
+        var files = new WorkspaceFileService(observed, bean(WorkspaceFileRepository.class), projects,
+                bean(WorkspaceImageImporter.class), bean(PlatformTransactionManager.class), bean(CanvasMedia.class));
+        var service = new WritingSuggestions(bean(CanvasTextService.class), bean(AgentModelFactory.class), files, projects);
+        var input = JSON.treeToValue(request, TextSource.Suggest.class);
+        assertThat(service.preview(input, editorId).media()).hasSize(3);
+        assertThat(count.get()).isZero();
+        assertThatThrownBy(() -> service.suggest(input, editorId)).isInstanceOfSatisfying(BusinessException.class,
+                failure -> assertThat(failure.getStatus()).isEqualTo(403));
+        assertThat(count.get()).isOne();
+        assertThat(calls).isEmpty();
     }
 
     @Test
@@ -371,6 +484,11 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(result.raw()).doesNotContain("月夜", "base64", "local-only");
         }
         assertThat(editor.request("POST", SUGGEST, request).status()).isEqualTo(403);
+        request.put("modelId", "unavailable");
+        for (var url : List.of(SUGGEST, PREVIEW)) {
+            assertThat(editor.request("POST", url, request).errorCode()).isEqualTo("ACCESS_DENIED");
+            assertThat(author.request("POST", url, request).status()).isEqualTo(404);
+        }
         assertThat(calls.size()).isOne();
     }
 }

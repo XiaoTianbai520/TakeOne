@@ -18,6 +18,15 @@ public final class ModelFields {
         }
     }
 
+    public static boolean canonicalId(String id) {
+        return id != null && !id.isEmpty() && !edgeSpace(id.codePointAt(0))
+                && !edgeSpace(id.codePointBefore(id.length()));
+    }
+
+    private static boolean edgeSpace(int ch) {
+        return ch <= 32 || Character.isWhitespace(ch) || Character.isSpaceChar(ch) || ch == 0xfeff;
+    }
+
     /** 只认用户显式声明的输入，保存与写作时使用相同的协议限制。 */
     public static Set<String> writingInputs(String protocol, JsonNode model) {
         var values = model.path("writingInputs");

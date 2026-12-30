@@ -260,7 +260,8 @@ public class SettingsService {
             Set<String> modelIds = new HashSet<>();
             for (JsonNode model : item.get("models")) {
                 ModelFields.rejectPricing(model);
-                require(model.isObject() && modelIds.add(requiredText(model, "id", Integer.MAX_VALUE)));
+                String modelId = requiredText(model, "id", Integer.MAX_VALUE);
+                require(ModelFields.canonicalId(modelId) && modelIds.add(modelId));
                 ModelFields.writingInputs(protocol, model);
                 optionalText(model, "label", model.get("id").textValue(), Integer.MAX_VALUE);
                 for (String key : List.of("contextWindow", "maxOutputTokens")) {

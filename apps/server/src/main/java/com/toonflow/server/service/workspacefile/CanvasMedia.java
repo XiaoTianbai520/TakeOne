@@ -60,7 +60,7 @@ public class CanvasMedia {
         return result;
     }
 
-    /** 写作先取授权绑定和体积，所有引用校验通过后才在事务外读取并核对原件。 */
+    /** 写作先取授权绑定和体积，所有引用校验通过后逐件在新的授权事务内重验并读取原件。 */
     @Transactional(propagation = Propagation.MANDATORY)
     Result binding(long projectId, String fileId, String nodeId, String resultId, long version) {
         return jdbc.getJdbcTemplate().query("""

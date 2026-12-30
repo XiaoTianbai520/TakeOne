@@ -404,6 +404,26 @@ public class WorkspaceFileService {
                 value.get("resultId").textValue(), value.get("version").longValue());
     }
 
+    /** 每件单独锁定成员、文件和当前结果。读取完成即释放锁，不将对象键带出事务。 */
+    byte[] writingOriginal(TextSource.Canvas canvas, long user, CanvasTextService.WritingReference ref) {
+        return tx.execute(status -> {
+            lockCanvas(canvas, user);
+            var result = media.binding(canvas.projectId(), canvas.fileId(), ref.entry().sourceId(),
+                    ref.resultId(), ref.version());
+            if (!ref.mimeType().equals(result.mimeType()) || ref.sizeBytes() != result.sizeBytes()
+                    || !ref.sha256().equals(result.sha256())) throw CanvasMedia.changed();
+            try {
+                byte[] data = storage.readAll(result.objectKey(), result.sizeBytes());
+                if (data.length != result.sizeBytes() || !sha256(data).equals(result.sha256())) throw CanvasMedia.changed();
+                return data;
+            } catch (StorageExceptions.StorageObjectNotFoundException | StorageExceptions.StorageObjectTooLargeException e) {
+                throw CanvasMedia.changed();
+            } catch (StorageExceptions.StorageUnavailableException e) {
+                throw storageFailure(e);
+            }
+        });
+    }
+
     TextSnapshotView lockedText(long pid, String path, long userId, String fileId, String revision) throws IOException {
         repo.lockScript(pid, path).orElseThrow(TextSource::conflict);
         return readSnapshot(pid, path, null, userId, fileId, revision);

@@ -35,6 +35,11 @@ public class CanvasTextController {
         return ApiResponse.success(texts.read(source, identity.resolve(http)));
     }
 
+    @PostMapping("/preview")
+    public ApiResponse<?> preview(@RequestBody TextSource.Suggest request, HttpServletRequest http) throws IOException {
+        return ApiResponse.success(suggestions.preview(request, identity.resolve(http)));
+    }
+
     @PostMapping("/suggest")
     public ApiResponse<?> suggest(@RequestBody TextSource.Suggest request, HttpServletRequest http) throws IOException {
         return ApiResponse.success(suggestions.suggest(request, identity.resolve(http)));

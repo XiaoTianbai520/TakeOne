@@ -1,90 +1,68 @@
 package com.toonflow.server.service.workspacefile;
 
 import com.toonflow.server.agent.runtime.AgentModelFactory;
+import com.toonflow.server.agent.runtime.WritingModel;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.storage.ObjectStorage;
-import com.toonflow.server.storage.StorageExceptions;
-import io.agentscope.core.message.Base64Source;
-import io.agentscope.core.message.ContentBlock;
-import io.agentscope.core.message.ImageBlock;
-import io.agentscope.core.message.Msg;
-import io.agentscope.core.message.MsgRole;
-import io.agentscope.core.message.TextBlock;
-import io.agentscope.core.message.VideoBlock;
-import io.agentscope.core.model.GenerateOptions;
+import com.toonflow.server.service.workspace.ProjectAccessService;
 import java.io.IOException;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
-/** 在正文读取事务外等待模型，仅返回带原始绑定的替换建议。 */
+/** 在正文和原件读取事务外等待模型，仅返回带原始绑定的替换建议。 */
 @Service
 public class WritingSuggestions {
     private final CanvasTextService texts;
     private final AgentModelFactory models;
-    private final ObjectStorage storage;
-    private final com.toonflow.server.service.workspace.ProjectAccessService projects;
+    private final WorkspaceFileService files;
+    private final ProjectAccessService projects;
 
-    public WritingSuggestions(CanvasTextService texts, AgentModelFactory models, ObjectStorage storage,
-                              com.toonflow.server.service.workspace.ProjectAccessService projects) {
+    public WritingSuggestions(CanvasTextService texts, AgentModelFactory models, WorkspaceFileService files,
+                              ProjectAccessService projects) {
         this.projects = projects;
-        this.storage = storage;
+        this.files = files;
         this.texts = texts;
         this.models = models;
     }
 
-    public TextSource.Read suggest(TextSource.Suggest request, long user) throws IOException {
+    public record Preview(String prompt, String text, List<CanvasTextService.MediaEntry> media) {}
+
+    public Preview preview(TextSource.Suggest request, long user) throws IOException {
+        var input = texts.writingInput(request, user, resolve(request, user).inputs());
+        return new Preview(input.prompt(), input.text(), input.media().stream()
+                .map(CanvasTextService.WritingReference::entry).toList());
+    }
+
+    private WritingModel resolve(TextSource.Suggest request, long user) {
+        if (!(request.source() instanceof TextSource.Node node)) throw TextSource.invalid();
+        projects.authorizeCanvas(node.canvas().projectId(), user);
         if (request.prompt() == null || request.prompt().isBlank()) throw TextSource.invalid();
-        var selected = models.resolveWriting(user, request.providerId(), request.modelId());
+        return models.resolveWriting(user, request.providerId(), request.modelId());
+    }
+
+    public TextSource.Read suggest(TextSource.Suggest request, long user) throws IOException {
+        var selected = resolve(request, user);
         var input = texts.writingInput(request, user, selected.inputs());
-        var model = selected.model();
-        var content = new ArrayList<ContentBlock>();
-        content.add(TextBlock.builder().text("写作要求\n" + input.prompt() + "\n指定正文\n" + input.text()).build());
-        for (var kind : List.of("image/", "video/")) {
-            for (var result : input.media()) {
-                if (result.mimeType().startsWith(kind)) content.add(original(result));
-            }
+        var canvas = input.source().canvas();
+        var media = new ArrayList<WritingModel.Original>();
+        for (var ref : input.media()) {
+            var bytes = files.writingOriginal(canvas, user, ref);
+            media.add(new WritingModel.Original(ref.mimeType(), Base64.getEncoder().encodeToString(bytes)));
         }
-        var messages = List.of(
-                Msg.builder().role(MsgRole.SYSTEM).name("system")
-                        .textContent("按写作要求创作或改写指定正文。仅返回用于替换的正文，不加说明。").build(),
-                Msg.builder().role(MsgRole.USER).name("user").content(content).build());
-        projects.authorizeCanvas(input.source().canvas().projectId(), user);
-        var options = GenerateOptions.builder().stream(true).maxTokens(model.maxOutputTokens()).build();
-        var output = new StringBuilder();
+        String content = "写作要求\n" + input.prompt() + "\n指定正文\n" + input.text();
+        String output;
         try {
-            model.chatModel().stream(messages, List.of(), options).doOnNext(chunk -> {
-                if (chunk.getContent() == null) return;
-                for (var block : chunk.getContent()) {
-                    if (block instanceof TextBlock text && text.getText() != null) output.append(text.getText());
-                }
-                if (output.length() > WorkspaceFileService.MAX_SNAPSHOT_BYTES) throw new IllegalStateException();
-            }).blockLast(Duration.ofMinutes(5));
+            output = selected.writer().write(content, media, WorkspaceFileService.MAX_SNAPSHOT_BYTES,
+                    () -> projects.authorizeCanvas(canvas.projectId(), user));
+        } catch (BusinessException denied) {
+            throw denied;
         } catch (RuntimeException failed) {
             throw new BusinessException(502, "写作模型未能完成，请检查模型后重试", Map.of("code", "MODEL_FAILED"));
         }
-        if (output.toString().isBlank()) throw new BusinessException(502, "模型未返回正文", Map.of("code", "MODEL_FAILED"));
-        projects.authorizeCanvas(input.source().canvas().projectId(), user);
-        return new TextSource.Read(input.source(), output.toString());
-    }
-
-    private ContentBlock original(CanvasMedia.Result result) {
-        byte[] bytes;
-        try {
-            bytes = storage.readAll(result.objectKey(), result.sizeBytes());
-        } catch (StorageExceptions.StorageObjectNotFoundException | StorageExceptions.StorageObjectTooLargeException e) {
-            throw CanvasMedia.changed();
-        } catch (StorageExceptions.StorageUnavailableException e) {
-            throw new BusinessException(502, "对象存储暂不可用，请稍后重试", Map.of("code", "STORAGE_UNAVAILABLE"));
-        }
-        if (bytes.length != result.sizeBytes() || !WorkspaceFileService.sha256(bytes).equals(result.sha256())) {
-            throw CanvasMedia.changed();
-        }
-        var source = Base64Source.builder().mediaType(result.mimeType()).data(Base64.getEncoder().encodeToString(bytes)).build();
-        return result.mimeType().startsWith("image/") ? ImageBlock.builder().source(source).build()
-                : VideoBlock.builder().source(source).build();
+        projects.authorizeCanvas(canvas.projectId(), user);
+        if (output.isBlank()) throw new BusinessException(502, "模型未返回正文", Map.of("code", "MODEL_FAILED"));
+        return new TextSource.Read(input.source(), output);
     }
 }
