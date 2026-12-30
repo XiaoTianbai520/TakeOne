@@ -77,7 +77,7 @@ public class CanvasMedia {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public ObjectNode attach(String fileId, ObjectNode node, AssetRow asset, String exportJobId) {
+    ObjectNode attach(String fileId, ObjectNode node, AssetRow asset, String exportJobId) {
         if (!"ready".equals(asset.status()) || asset.deletedAt() != null) throw changed();
         // 同一文件放回仍在原交付节点上的成片时，复用受保护结果，不继承该作业的交付身份。
         if (exportJobId == null && "composed".equals(asset.origin())) {
@@ -182,13 +182,18 @@ public class CanvasMedia {
     }
 
     public void lockFile(String fileId, long projectId, String path, Long revision) {
+        if (!lockIfCurrent(fileId, projectId, path, revision)) {
+            throw new BusinessException(409, "画布已变更，请重新打开", Map.of("code", "FILE_VERSION_CONFLICT"));
+        }
+    }
+
+    /** 文件失配时由交付和共享查询分别决定如何处理，数据库异常仍向外传播。 */
+    public boolean lockIfCurrent(String fileId, long projectId, String path, Long revision) {
         var locked = jdbc.query("""
                 SELECT revision FROM workspace_file WHERE id=:file AND project_id=:pid
                   AND logical_path=:path AND deleted_at IS NULL AND kind='canvas' FOR UPDATE
                 """, Map.of("file", fileId, "pid", projectId, "path", path), (rs, i) -> rs.getLong(1));
-        if (locked.isEmpty() || revision != null && !revision.equals(locked.getFirst())) {
-            throw new BusinessException(409, "画布已变更，请重新打开", Map.of("code", "FILE_VERSION_CONFLICT"));
-        }
+        return !locked.isEmpty() && (revision == null || revision.equals(locked.getFirst()));
     }
 
     /** 只有正文创建、导入和复制事务可建立首次绑定。普通画布保存只能核实原有身份，包括撤销。 */
@@ -288,6 +293,19 @@ public class CanvasMedia {
             names.computeIfAbsent(name.strip(), ignored -> new HashSet<>()).add(node.path("id").asText());
         }
         return names;
+    }
+
+    public static ObjectNode requireTarget(ObjectNode document, String id, String kind) {
+        for (var node : document.path("nodes")) {
+            if (!id.equals(node.path("id").textValue())) continue;
+            if (!(kind + "Node").equals(node.path("type").textValue())) throw invalidTarget();
+            return (ObjectNode) node;
+        }
+        throw new BusinessException(409, "目标节点已变化，请重新打开", Map.of("code", "FILE_VERSION_CONFLICT"));
+    }
+
+    public static BusinessException invalidTarget() {
+        return new BusinessException(400, "请选择一份与目标节点类型相同的媒体", Map.of("code", "INVALID_TARGET"));
     }
 
     public static ObjectNode addNode(ObjectNode document, String id, String kind, String label, double x, double y) {

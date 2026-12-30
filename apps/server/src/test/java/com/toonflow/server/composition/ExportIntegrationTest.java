@@ -3,6 +3,7 @@ package com.toonflow.server.composition;
 import static com.toonflow.server.composition.ExportCanvas.ok;
 import static com.toonflow.server.composition.ExportCanvas.example;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -11,6 +12,7 @@ import com.toonflow.server.service.asset.CanvasPlacementService;
 import com.toonflow.server.service.composition.CompositionInputGuard;
 import com.toonflow.server.service.composition.CompositionProperties;
 import com.toonflow.server.service.composition.ExportFaults;
+import com.toonflow.server.service.workspacefile.CanvasMediaWriter;
 import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -398,6 +401,15 @@ class ExportIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(retry.get("id").asText()).isEqualTo(job.id());
             assertThat(ExportCanvas.open(creator, project, canvas.path()).document().get("nodes")).hasSize(3);
         }
+    }
+
+    @Test
+    void deliveryRequiresTheTransactionThatPublishesTheJob() throws Exception {
+        var writer = bean(CanvasMediaWriter.class);
+        var command = new CanvasMediaWriter.CompositionCommand(project, userId(creator),
+                UUID.randomUUID().toString(), "film", "asset", "job", "拼接视频");
+        assertThatThrownBy(() -> writer.deliverComposition(command))
+                .isInstanceOf(IllegalTransactionStateException.class);
     }
 
     @Test

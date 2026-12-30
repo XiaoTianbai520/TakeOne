@@ -414,6 +414,12 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         String fileId = bean(WorkspaceFileService.class).stat(project, path, owner).id();
         String tasks = "/api/ai/media/tasks";
         String shared = tasks + "/shared-result?projectId=" + project + "&path=" + path + "&fileId=" + fileId + "&nodeId=" + image;
+        var receipt = creator.request("GET", shared, null);
+        assertThat(receipt.status()).as(receipt.raw()).isEqualTo(200);
+        var delivered = (ObjectNode) receipt.data().at("/resultAssets/0").deepCopy();
+        assertThat(delivered.has("durationMs")).isFalse();
+        assertThat(delivered.remove("assetId")).isNotNull();
+        assertThat(delivered).isEqualTo(original.at("/image/value"));
         String history = "/api/asset-library/generation-history?projectId=" + project;
         int total = creator.request("GET", history, null).data().get("total").intValue();
         try {
@@ -457,6 +463,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var plan = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("04")))));
         String image = plan.at("/shots/0/imageNodeId").asText();
         var error = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var restoredRevision = new java.util.concurrent.atomic.AtomicReference<String>();
         var cards = new ArrayList<JsonNode>();
         String history = "/api/asset-library/generation-history?projectId=" + project;
         int total = creator.request("GET", history, null).data().get("total").intValue();
@@ -468,7 +475,9 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                     ((ObjectNode) blank).withArray("nodes").removeAll();
                     ((ObjectNode) blank).withArray("edges").removeAll();
                     assertThat(save(path, blank).status()).isEqualTo(200);
-                    assertThat(save(path, armed).status()).isEqualTo(200);
+                    var restored = save(path, armed);
+                    assertThat(restored.status()).as(restored.raw()).isEqualTo(200);
+                    restoredRevision.set(restored.dataText("revision"));
                 } catch (Throwable failure) { error.set(failure); }
             };
             assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("completed");
@@ -477,6 +486,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         }
         assertThat(error.get()).isNull();
         assertThat(node(read(path), image).at("/data").has("outputs")).isFalse();
+        var latest = creator.request("GET", "/api/workspaces/files/stat?projectId=" + project + "&path=" + path, null);
+        assertThat(latest.dataText("revision")).isNotBlank().isEqualTo(restoredRevision.get());
         assertThat(creator.request("GET", history, null).data().get("total").intValue()).isEqualTo(total + 1);
         String fileId = bean(WorkspaceFileService.class).stat(project, path, owner).id();
         var shared = creator.request("GET", "/api/ai/media/tasks/shared-result?projectId=" + project

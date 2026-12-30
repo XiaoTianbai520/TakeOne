@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.service.asset.CanvasPlacementService;
+import com.toonflow.server.storage.ObjectStorage;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AssetLibraryToolkit;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
@@ -35,6 +37,9 @@ import java.util.Map;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * #17 项目素材库与空间切换：项目作用域素材的成员共享、个人/项目隔离、跨项目 ID 隔离、
@@ -379,6 +384,7 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         var cases = MAPPER.readTree(java.nio.file.Path.of("../../docs/api/122/canvas.json").toFile());
         var document = MAPPER.readTree(cases.at("/save/request/body").asText());
         for (var node : document.path("nodes")) ((ObjectNode) node.path("data")).remove(List.of("outputs", "textPath"));
+        ((ObjectNode) document.at("/nodes/1/data")).put("prompt", "海面日出").putObject("parameters").put("seed", 17);
         var created = alice.putBytes(CanvasFiles.writeUrl(alice, project, "book.json"), MAPPER.writeValueAsBytes(document));
         assertThat(created.status()).as(created.raw()).isEqualTo(200);
         var prepare = new LinkedHashMap<String, Object>(Map.of("projectId", project, "path", "book.json", "create", false,
@@ -428,6 +434,9 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         var reloaded = api(alice, "GET", read, null, null).json();
         assertThat(reloaded.at("/nodes/1/data").has("generation")).isFalse();
         assertThat(reloaded.at("/nodes/1/data/outputs/image/value/resultId")).isNotEqualTo(output.path("resultId"));
+        // 替换已有结果后，保留本节点的设置、下游两次提及和共用连线。
+        ((ObjectNode) document.at("/nodes/1/data")).set("outputs", reloaded.at("/nodes/1/data/outputs"));
+        assertThat(reloaded).isEqualTo(document);
         prepare.put("sources", List.of(Map.of("id", upload.path("id").textValue(), "version", 1)));
         prepare.put("expectedRevision", again.dataText("revision"));
         prepare.put("idempotencyKey", marker());
@@ -581,6 +590,54 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertForbidden(api(admin, "GET", coverUrl, null, null));
         assertBytesEqual(api(bob, "GET", path + url, null, null).body(), bytes);
         assertForbidden(api(admin, "GET", path + url, null, null));
+    }
+
+    @Test
+    void newCanvasPlacementRollsBackBothVersionsAndCanRetryTheSamePlan() throws Exception {
+        long project = createProject(alice, "新建画布回滚");
+        var upload = privateUpload(alice, project, "海.png", png(17, 18, Color.GREEN));
+        var plan = alice.request("POST", PLACEMENTS + "/prepare", Map.of(
+                "projectId", project, "path", "retry.json", "create", true, "idempotencyKey", marker(),
+                "sources", List.of(Map.of("id", upload.path("id").asText(), "version", 1))));
+        assertThat(plan.status()).as(plan.raw()).isEqualTo(200);
+        var token = java.util.UUID.fromString(plan.dataText("token"));
+        var confirmation = new CanvasPlacementService.Confirmation(token, true);
+        var storage = bean(ObjectStorage.class);
+        String prefix = "projects/" + project + "/files/";
+        var before = storage.list(prefix);
+        String stat = "/api/workspaces/files/stat?projectId=" + project + "&path=retry.json";
+
+        // 只在本测试的隔离 Schema 拒绝第二版入库，第一版与两次对象上传均已发生。
+        var db = bean(JdbcTemplate.class);
+        db.execute("ALTER TABLE workspace_file_revision ADD CONSTRAINT reject_second_revision CHECK (revision <> 2) NOT VALID");
+        try {
+            var failure = alice.request("POST", PLACEMENTS, confirmation);
+            assertThat(failure.errorCode()).as(failure.raw()).isEqualTo("FILE_WRITE_FAILED");
+        } finally {
+            db.execute("ALTER TABLE workspace_file_revision DROP CONSTRAINT reject_second_revision");
+        }
+        assertThat(alice.request("GET", stat, null).status()).isEqualTo(404);
+        assertThat(storage.list(prefix)).containsExactlyInAnyOrderElementsOf(before);
+
+        // 外层撤销必须同时撤销已写入的媒体、画布和幂等回执。
+        var placements = bean(CanvasPlacementService.class);
+        var rolledBack = new TransactionTemplate(bean(PlatformTransactionManager.class)).execute(status -> {
+            try {
+                var result = placements.commit(aliceId, confirmation);
+                status.setRollbackOnly();
+                return result;
+            } catch (java.io.IOException ex) {
+                throw new java.io.UncheckedIOException(ex);
+            }
+        });
+        assertThat(alice.request("GET", stat, null).status()).isEqualTo(404);
+        assertThat(storage.list(prefix)).containsExactlyInAnyOrderElementsOf(before);
+        var saved = placements.commit(aliceId, confirmation);
+        assertThat(saved.revision()).isEqualTo("2");
+        assertThat(saved.nodeIds()).hasSize(1).doesNotContainAnyElementsOf(rolledBack.nodeIds());
+        assertThat(placements.commit(aliceId, confirmation)).isEqualTo(saved);
+        assertThat(alice.request("GET", stat, null).dataText("revision")).isEqualTo("2");
+        assertThat(storage.list(prefix)).hasSize(before.size() + 2);
     }
 
     @Test
