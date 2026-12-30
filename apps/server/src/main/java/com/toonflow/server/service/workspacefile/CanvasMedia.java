@@ -49,7 +49,21 @@ public class CanvasMedia {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public Result resolve(long projectId, String fileId, String nodeId, String resultId, long version) {
-        var result = jdbc.getJdbcTemplate().query("""
+        var result = binding(projectId, fileId, nodeId, resultId, version);
+        try {
+            if (storage.head(result.objectKey()).size() != result.sizeBytes()) throw changed();
+        } catch (StorageExceptions.StorageObjectNotFoundException e) {
+            throw changed();
+        } catch (StorageExceptions.StorageUnavailableException e) {
+            throw new BusinessException(502, "对象存储暂不可用，请稍后重试", Map.of("code", "STORAGE_UNAVAILABLE"));
+        }
+        return result;
+    }
+
+    /** 写作先取授权绑定和体积，所有引用校验通过后才在事务外读取并核对原件。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    Result binding(long projectId, String fileId, String nodeId, String resultId, long version) {
+        return jdbc.getJdbcTemplate().query("""
                 SELECT m.* FROM canvas_result_binding b
                 JOIN canvas_media m USING (file_id,media_id)
                 JOIN workspace_file f ON f.id=m.file_id
@@ -60,14 +74,6 @@ public class CanvasMedia {
                 rs.getString("object_key"), rs.getString("mime_type"), rs.getLong("size_bytes"),
                 rs.getString("sha256"), rs.getObject("duration_ms", Long.class)), projectId, fileId,
                 nodeId, resultId, version).stream().findFirst().orElseThrow(CanvasMedia::changed);
-        try {
-            if (storage.head(result.objectKey()).size() != result.sizeBytes()) throw changed();
-        } catch (StorageExceptions.StorageObjectNotFoundException e) {
-            throw changed();
-        } catch (StorageExceptions.StorageUnavailableException e) {
-            throw new BusinessException(502, "对象存储暂不可用，请稍后重试", Map.of("code", "STORAGE_UNAVAILABLE"));
-        }
-        return result;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

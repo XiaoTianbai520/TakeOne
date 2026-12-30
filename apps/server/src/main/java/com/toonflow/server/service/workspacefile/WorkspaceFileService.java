@@ -399,6 +399,11 @@ public class WorkspaceFileService {
         media.bindText(fileId, document);
     }
 
+    CanvasMedia.Result writingReference(TextSource.Canvas canvas, String source, JsonNode value) {
+        return media.binding(canvas.projectId(), canvas.fileId(), source,
+                value.get("resultId").textValue(), value.get("version").longValue());
+    }
+
     TextSnapshotView lockedText(long pid, String path, long userId, String fileId, String revision) throws IOException {
         repo.lockScript(pid, path).orElseThrow(TextSource::conflict);
         return readSnapshot(pid, path, null, userId, fileId, revision);

@@ -89,8 +89,15 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
                     }
                 } else {
                     var value = CanvasConnections.selected(source, kind);
-                    if (value.isMissingNode()) throw waiting(id, key, label);
-                    if ("text".equals(type) || "image".equals(type) && !"image".equals(kind)
+                    if (value.isMissingNode()) {
+                        String what = "text".equals(type) ? switch (kind) {
+                            case "image" -> "图片";
+                            case "video" -> "视频";
+                            default -> "音频";
+                        } : "内容";
+                        throw waiting(id, key, label, what);
+                    }
+                    if ("image".equals(type) && !"image".equals(kind)
                             || "audio".equals(type) && "video".equals(kind)) {
                         throw new BusinessException(400, "当前模型不支持「" + label + "」的媒体类型，请移除该提及或更换模型",
                                 Map.of("code", "MODEL_INPUT_INVALID", "nodeId", id, "sourceId", key, "field", kind + "s"));
@@ -121,7 +128,11 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
     }
 
     private static BusinessException waiting(String target, String source, String name) {
-        return new BusinessException(400, "等待输入，请先为「" + name + "」添加内容",
+        return waiting(target, source, name, "内容");
+    }
+
+    private static BusinessException waiting(String target, String source, String name, String what) {
+        return new BusinessException(400, "等待输入，请先为「" + name + "」添加" + what,
                 Map.of("code", "WAITING_FOR_INPUT", "nodeId", target, "sourceId", source));
     }
 

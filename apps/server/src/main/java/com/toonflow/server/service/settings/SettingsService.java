@@ -261,6 +261,7 @@ public class SettingsService {
             for (JsonNode model : item.get("models")) {
                 ModelFields.rejectPricing(model);
                 require(model.isObject() && modelIds.add(requiredText(model, "id", Integer.MAX_VALUE)));
+                ModelFields.writingInputs(protocol, model);
                 optionalText(model, "label", model.get("id").textValue(), Integer.MAX_VALUE);
                 for (String key : List.of("contextWindow", "maxOutputTokens")) {
                     require(!model.has(key) || (model.get(key).isIntegralNumber()
@@ -295,6 +296,7 @@ public class SettingsService {
                 value.put("label", model.path("label").asText(model.get("id").textValue()));
                 value.put("contextWindow", model.path("contextWindow").asLong(128000));
                 value.put("maxOutputTokens", model.path("maxOutputTokens").asLong(16384));
+                if (model.has("writingInputs")) value.set("writingInputs", model.get("writingInputs"));
             }
         }
         return models;

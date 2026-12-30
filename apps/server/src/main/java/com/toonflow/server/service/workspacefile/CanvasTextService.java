@@ -11,7 +11,10 @@ import com.toonflow.server.service.workspacefile.TextSource.Save;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(rollbackFor = Exception.class)
 public class CanvasTextService {
+    private static final long MAX_WRITING_MEDIA_BYTES = 32L * 1024 * 1024;
     private final WorkspaceFileService files;
     private final PrivateMarkdownStore attachments;
 
@@ -51,27 +55,58 @@ public class CanvasTextService {
     }
 
     /** 未挂接正文时只读校验空槽。已有正文必须给出完整绑定，不能以“起稿”绕过版本检查。 */
-    public WritingInput writingInput(TextSource.Suggest request, long user) throws IOException {
+    public WritingInput writingInput(TextSource.Suggest request, long user, Set<String> inputs) throws IOException {
         if (!(request.source() instanceof Node ref) || ref.canvas().revision() == null) throw TextSource.invalid();
         var canvas = ref.canvas();
         var document = files.canvasDocument(files.lockCanvas(canvas, user));
         var node = CanvasMentions.validate(document).get(ref.nodeId());
         if (node == null || !"textNode".equals(node.path("type").textValue())) throw TextSource.conflict();
         String prompt = request.prompt();
+        List<CanvasMedia.Result> media = List.of();
         if (!node.at("/data/mentions").isEmpty()) {
             if (!prompt.equals(node.at("/data/prompt").textValue())) throw TextSource.conflict();
-            prompt = CanvasInput.expand(files, user, canvas.projectId(), canvas.fileId(), canvas.revision(),
-                    document, ref.nodeId(), "text").prompt();
+            var expanded = CanvasInput.expand(files, user, canvas.projectId(), canvas.fileId(), canvas.revision(),
+                    document, ref.nodeId(), "text");
+            prompt = expanded.prompt();
+            media = writingMedia(ref, expanded, inputs);
         }
         if (ref.fileId() != null || ref.revision() != null || ref.range() != null) {
             ref.requireVersion();
-            return new WritingInput(ref, prompt, read(ref, user).text());
+            return new WritingInput(ref, prompt, read(ref, user).text(), media);
         }
         if (node.path("data").has("textPath")) throw TextSource.conflict();
-        return new WritingInput(ref, prompt, "");
+        return new WritingInput(ref, prompt, "", media);
     }
 
-    public record WritingInput(Node source, String prompt, String text) {}
+    private List<CanvasMedia.Result> writingMedia(Node ref, CanvasInput expanded, Set<String> inputs) {
+        var media = new ArrayList<CanvasMedia.Result>();
+        long remaining = MAX_WRITING_MEDIA_BYTES;
+        for (var source : expanded.sources()) {
+            String kind = CanvasMentions.outputOf(source);
+            if ("text".equals(kind)) continue;
+            String id = source.get("id").textValue();
+            var value = CanvasConnections.selected(source, kind);
+            if (!inputs.contains(kind)) {
+                String reason = "audio".equals(kind) ? "写作不支持音频，请移除"
+                        : inputs.isEmpty() ? "该模型只支持文字，请更换模型或移除"
+                        : "该模型不支持" + ("image".equals(kind) ? "图片" : "视频") + "，请更换模型或移除";
+                throw new BusinessException(400, reason + "「" + CanvasMedia.label(source) + "」",
+                        Map.of("code", "MODEL_INPUT_INVALID", "nodeId", ref.nodeId(), "sourceId", id, "field", kind + "s"));
+            }
+            var result = files.writingReference(ref.canvas(), id, value);
+            if (!result.mimeType().startsWith(kind + "/") || !result.mimeType().equals(value.get("mimeType").textValue())
+                    || result.sizeBytes() <= 0) throw CanvasMedia.changed();
+            if (result.sizeBytes() > remaining) {
+                throw new BusinessException(400, "添加「" + CanvasMedia.label(source) + "」后参考素材总大小超过 32 MiB，请缩小或移除素材",
+                        Map.of("code", "MODEL_INPUT_INVALID", "nodeId", ref.nodeId(), "sourceId", id, "field", kind + "s"));
+            }
+            remaining -= result.sizeBytes();
+            media.add(result);
+        }
+        return List.copyOf(media);
+    }
+
+    public record WritingInput(Node source, String prompt, String text, List<CanvasMedia.Result> media) {}
 
     public Node save(Save request, long user) throws IOException {
         return save(request, user, () -> {});

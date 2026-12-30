@@ -61,7 +61,8 @@ public class LanguageModelCatalogService {
                         id,
                         label.isEmpty() ? id : label,
                         limit(model, "contextWindow", DEFAULT_CONTEXT_WINDOW),
-                        limit(model, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS)));
+                        limit(model, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS),
+                        model.get("writingInputs")));
             }
         }
         return models;

@@ -1,6 +1,7 @@
 package com.toonflow.server.service.model;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 
 /**
  * 语言模型供应商探测与配置模型列表的对外数据结构，字段与 apiContract 3.4.1 / 3.4.2 一致。
@@ -22,6 +23,7 @@ public final class LanguageModelDtos {
             String modelId,
             String label,
             int contextWindow,
-            int maxOutputTokens) {
+            int maxOutputTokens,
+            @JsonInclude(JsonInclude.Include.NON_NULL) JsonNode writingInputs) {
     }
 }
