@@ -30,7 +30,7 @@ public class WritingSuggestions {
     public record Preview(String prompt, String text, List<CanvasTextService.MediaEntry> media) {}
 
     public Preview preview(TextSource.Suggest request, long user) throws IOException {
-        var input = texts.writingInput(request, user, resolve(request, user).inputs());
+        var input = read(request, user, resolve(request, user));
         return new Preview(input.prompt(), input.text(), input.media().stream()
                 .map(CanvasTextService.WritingReference::entry).toList());
     }
@@ -38,18 +38,36 @@ public class WritingSuggestions {
     private WritingModel resolve(TextSource.Suggest request, long user) {
         if (!(request.source() instanceof TextSource.Node node)) throw TextSource.invalid();
         projects.authorizeCanvas(node.canvas().projectId(), user);
-        if (request.prompt() == null || request.prompt().isBlank()) throw TextSource.invalid();
+        if (CanvasInput.blankWritingText(request.prompt())) throw TextSource.invalid();
         return models.resolveWriting(user, request.providerId(), request.modelId());
+    }
+
+    private CanvasTextService.WritingInput read(TextSource.Suggest request, long user, WritingModel model) throws IOException {
+        try {
+            return texts.writingInput(request, user, model.inputs());
+        } catch (BusinessException failure) {
+            throw accessError(failure);
+        }
+    }
+
+    // 初次验权与成员加锁之间仍可能撤权。对外只给出写作契约的拒绝码。
+    private BusinessException accessError(BusinessException failure) {
+        return failure.getStatus() == 403
+                ? new BusinessException(403, "无项目访问权限", Map.of("code", "ACCESS_DENIED")) : failure;
     }
 
     public TextSource.Read suggest(TextSource.Suggest request, long user) throws IOException {
         var selected = resolve(request, user);
-        var input = texts.writingInput(request, user, selected.inputs());
+        var input = read(request, user, selected);
         var canvas = input.source().canvas();
         var media = new ArrayList<WritingModel.Original>();
         for (var ref : input.media()) {
-            var bytes = files.writingOriginal(canvas, user, ref);
-            media.add(new WritingModel.Original(ref.mimeType(), Base64.getEncoder().encodeToString(bytes)));
+            try {
+                var bytes = files.writingOriginal(canvas, user, ref);
+                media.add(new WritingModel.Original(ref.mimeType(), Base64.getEncoder().encodeToString(bytes)));
+            } catch (BusinessException failure) {
+                throw accessError(failure);
+            }
         }
         String content = "写作要求\n" + input.prompt() + "\n指定正文\n" + input.text();
         String output;
@@ -62,7 +80,7 @@ public class WritingSuggestions {
             throw new BusinessException(502, "写作模型未能完成，请检查模型后重试", Map.of("code", "MODEL_FAILED"));
         }
         projects.authorizeCanvas(canvas.projectId(), user);
-        if (output.isBlank()) throw new BusinessException(502, "模型未返回正文", Map.of("code", "MODEL_FAILED"));
+        if (CanvasInput.blankWritingText(output)) throw new BusinessException(502, "模型未返回正文", Map.of("code", "MODEL_FAILED"));
         return new TextSource.Read(input.source(), output);
     }
 }

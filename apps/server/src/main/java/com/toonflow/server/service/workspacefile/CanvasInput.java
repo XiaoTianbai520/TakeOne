@@ -81,7 +81,9 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
                     if (path == null) throw waiting(id, key, label);
                     try {
                         var body = files.readSnapshot(projectId, path, null, userId);
-                        if (body.text().isBlank()) throw waiting(id, key, label);
+                        if ("text".equals(type) ? blankWritingText(body.text()) : body.text().isBlank()) {
+                            throw waiting(id, key, label);
+                        }
                         texts.put(key, body);
                         names.put(key, body.text());
                     } catch (IOException ex) {
@@ -125,6 +127,12 @@ public record CanvasInput(String fileId, long revision, JsonNode data, List<Json
         if (result.length() > 100000) throw invalid();
         return new CanvasInput(fileId, Long.parseLong(revision), data, names.keySet().stream().map(nodes::get).toList(),
                 result.toString(), List.copyOf(images), List.copyOf(videos), List.copyOf(audios), Map.copyOf(texts));
+    }
+
+    // 与浏览器 trim 一致，网页粘贴的 NBSP、窄不换行空格与 BOM 也不构成正文。
+    static boolean blankWritingText(String value) {
+        return value == null || value.codePoints().allMatch(ch ->
+                ch >= '\t' && ch <= '\r' || Character.isSpaceChar(ch) || ch == 0xfeff);
     }
 
     private static BusinessException waiting(String target, String source, String name) {

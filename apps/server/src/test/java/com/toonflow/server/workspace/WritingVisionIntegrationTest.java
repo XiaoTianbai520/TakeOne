@@ -348,6 +348,37 @@ class WritingVisionIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
+    void blankBoundReferenceWaitsUntilBodyChangesWithoutEditingCanvas() throws Exception {
+        prepare();
+        var doc = (ObjectNode) JSON.readTree(author.request("GET", "/api/workspaces/files/read?projectId=" + project
+                + "&path=book.json&snapshot=true", null).dataText("text"));
+        var upstream = ((ObjectNode) doc.at("/nodes/0")).deepCopy().put("id", "draft");
+        ((ObjectNode) upstream.path("data")).remove("textPath");
+        ((ObjectNode) upstream.path("data")).put("label", "梗概").put("prompt", "").putArray("mentions");
+        doc.withArray("nodes").add(upstream);
+        var saved = author.putBytes(CanvasFiles.writeUrl(author, project, "book.json"), JSON.writeValueAsBytes(doc));
+        var canvas = (ObjectNode) request.at("/source/canvas");
+        canvas.put("revision", saved.dataText("revision"));
+        var created = author.request("POST", "/api/workspaces/text/save", Map.of(
+                "canvas", canvas, "nodeId", "draft", "text", "\u00a0 \t\uFEFF"));
+        assertThat(created.status()).isEqualTo(200);
+        reference("draft", "结合@梗概", 2);
+        for (var url : List.of(PREVIEW, SUGGEST)) {
+            var waiting = author.request("POST", url, request);
+            assertThat(waiting.errorCode()).isEqualTo("WAITING_FOR_INPUT");
+            assertThat(waiting.dataText("sourceId")).isEqualTo("draft");
+        }
+        var filled = author.request("POST", "/api/workspaces/text/save", Map.of(
+                "canvas", canvas, "nodeId", "draft", "fileId", created.dataText("fileId"),
+                "revision", created.dataText("revision"), "text", "第一行\n第二行"));
+        assertThat(filled.status()).isEqualTo(200);
+        var ready = author.request("POST", PREVIEW, request);
+        assertThat(ready.dataText("prompt")).isEqualTo("结合第一行\n第二行");
+        assertThat(ready.dataText("text")).isEqualTo("🌙夜");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
     void imageOnlyProtocolsDeliverOriginalBytesAndRejectVideo(@TempDir Path dir) throws Exception {
         prepare();
         byte[] image = png();
