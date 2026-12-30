@@ -74,7 +74,7 @@ export function CanvasTools({ projectId, menu, close, empty }: { empty: boolean;
       <MediaUpload ref={upload} />
     </aside>
     {empty && !menu && <div className="ws-empty">
-      <p>双击画布创建节点，或拖入媒体与 Markdown</p>
+      <p>双击画布创建节点，或拖入媒体与 Markdown。上传、拖入或粘贴的媒体添加后项目成员可见。</p>
       <div className="ws-empty-cards">
         <Button className="ws-empty-card" onPress={() => upload.current?.click()}><Upload size={20} />上传素材</Button>
         <Button className="ws-empty-card" onPress={() => library.current?.click()}><Folder size={20} />从素材库开始</Button>

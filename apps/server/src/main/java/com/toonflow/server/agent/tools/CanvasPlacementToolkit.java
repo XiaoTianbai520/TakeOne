@@ -4,9 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.toonflow.server.service.asset.CanvasPlacementService;
-import com.toonflow.server.service.asset.CanvasPlacementService.Source;
-import com.toonflow.server.service.settings.AssetSearchScope;
-import com.toonflow.server.service.settings.AssetSearchScope.Range;
+import com.toonflow.server.service.asset.AssistantAssetSearch.Candidate;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
@@ -30,10 +28,9 @@ public record CanvasPlacementToolkit(AgentToolContext context, WorkspaceFileServ
         policy.requireActive();
         var intent = policy.placement();
         var command = intent.resolve(context.initialCanvasId());
-        var sources = resolve(command, assetId, version);
         var file = CanvasSnapshot.read(context, files, search, mapper, List.of());
         String target = null;
-        if (command != null && command.target() != null) {
+        if (command.target() != null) {
             for (var node : mapper.readTree(file.text()).path("nodes")) {
                 if (command.target().equals(node.at("/data/label").asText())) {
                     if (target != null) throw new IllegalStateException("请明确目标节点");
@@ -42,15 +39,25 @@ public record CanvasPlacementToolkit(AgentToolContext context, WorkspaceFileServ
             }
             if (target == null) throw new IllegalStateException("目标节点已变化，请重新选择");
         }
+        var selected = resolve(command, assetId, version);
+        if (selected.isEmpty()) return Map.of("ok", false, "cancelled", true);
+        var sources = selected.stream().map(Candidate::source).toList();
         policy.checkConnection();
         var request = new CanvasPlacementService.Request(context.projectId(), context.initialCanvasId(), false,
                 file.fileId(), file.revision(), UUID.randomUUID().toString(), sources, target, null);
         var plan = placements.prepare(context.userId(), request);
-        if (command == null && !approve(plan)) return Map.of("ok", false, "cancelled", true);
+        if (command.proposal()) {
+            intent.claim();
+            if (!approve(plan, selected.getFirst(), command.target())) return Map.of("ok", false, "cancelled", true);
+        }
         policy.checkConnection();
         search.requireCanvas(context.searchTask());
-        if (!sources.equals(resolve(command, assetId, version))) throw new IllegalStateException("素材已变化，请重新选择");
-        if (command != null) intent.claim();
+        for (int i = 0; i < selected.size(); i++) {
+            String name = command.proposal() ? null : command.names().get(i);
+            var current = search.candidates(context.searchTask(), command.scope(), name, command.type(), assetId);
+            if (!current.contains(selected.get(i))) throw new IllegalStateException("素材已变化，请重新选择");
+        }
+        if (!command.proposal()) intent.claim();
         var result = placements.commit(context.userId(),
                 new CanvasPlacementService.Confirmation(UUID.fromString(plan.token()), true));
         var revision = context.canvasSession().call("canvasCommitted",
@@ -59,50 +66,63 @@ public record CanvasPlacementToolkit(AgentToolContext context, WorkspaceFileServ
         return Map.of("ok", true, "nodeIds", result.nodeIds(), "revision", revision);
     }
 
-    private List<Source> resolve(PlacementIntent.Command command, String id, Long version) {
-        if (command == null) {
+    private List<Candidate> resolve(PlacementIntent.Command command, String id, Long version) {
+        var task = context.searchTask();
+        if (command.proposal()) {
             if (id == null || id.isBlank() || version == null || version < 1) {
-                throw new IllegalArgumentException("请指明素材和目标画布，或提交候选让本人确认");
+                throw new IllegalArgumentException("请提交候选让本人确认");
             }
-            search.requireItem(context.searchTask(), id);
-            return List.of(new Source(id, version));
+            var items = search.candidates(task, command.scope(), null, command.type(), id);
+            if (items.size() != 1 || items.getFirst().source().version() != version) {
+                throw new IllegalStateException("候选已变化或不在本次选材范围内");
+            }
+            return items;
         }
-        var sources = new ArrayList<Source>();
-        for (String name : command.names()) sources.add(named(command, name));
-        if ((id != null || version != null) && (sources.size() != 1 || !sources.getFirst().id().equals(id)
-                || !Long.valueOf(sources.getFirst().version()).equals(version))) {
+        var selected = new ArrayList<Candidate>();
+        for (String name : command.names()) {
+            var matches = search.candidates(task, command.scope(), name, command.type(), null);
+            if (matches.isEmpty()) throw new IllegalStateException("未找到指定素材，请核对来源和名称");
+            var item = matches.size() == 1 ? matches.getFirst() : clarify(matches, command.target());
+            if (item == null) return List.of();
+            selected.add(item);
+        }
+        var first = selected.getFirst().source();
+        if ((id != null || version != null) && (selected.size() != 1 || !first.id().equals(id)
+                || !Long.valueOf(first.version()).equals(version))) {
             throw new IllegalArgumentException("候选与本人指定的媒体不符");
         }
-        return List.copyOf(sources);
+        return selected;
     }
 
-    private Source named(PlacementIntent.Command command, String name) {
-        // 本人点名来源只允许本次按原名核对，不能把这个许可传给普通搜索或其他工具。
-        var task = context.searchTask();
-        var scopes = command.scope() == null ? List.of("saved", "uploads", "history") : List.of(command.scope());
-        Source found = null;
-        for (String scope : scopes) {
-            var grant = new AssetSearchScope(false, scope.equals("history") ? Range.ALL : Range.ASK,
-                    scope.equals("uploads") ? Range.ALL : Range.ASK, scope.equals("saved"));
-            var exact = new AssistantAssetSearch.Task(task.user(), task.project(), task.path(), task.fileId(),
-                    command.scope() == null ? task.grant() : task.grant().extend(grant));
-            var matches = search.named(exact, scope, name, command.type());
-            for (var match : matches) {
-                if (found != null) throw new IllegalStateException("存在同名素材，请本人明确选择后再放入");
-                found = new Source(match.assetId(), match.version());
-            }
+    private Candidate clarify(List<Candidate> matches, String target) {
+        var options = matches.stream().map(Candidate::description).toList();
+        if (options.size() > 10 || options.stream().distinct().count() != options.size()) {
+            throw new IllegalStateException("同名素材无法区分，请在素材库中选择");
         }
-        if (found == null) throw new IllegalStateException("未找到唯一可用的指定素材，请核对来源和名称");
-        return found;
+        var choices = new ArrayList<>(options);
+        choices.add("取消");
+        String answer = ask(new QuestionRequest("选择同名素材",
+                "请选择要放入「" + context.initialCanvasId() + "」" + destination(target) + "的素材，选定后项目成员可见。",
+                choices, null));
+        int index = options.indexOf(answer);
+        return index < 0 ? null : matches.get(index);
     }
 
-    private boolean approve(CanvasPlacementService.Plan plan) {
-        if (context.questionSession() == null) throw new IllegalStateException("需本人确认分享");
+    private String destination(String target) {
+        return target == null ? "" : "的「" + target + "」节点（替换当前结果）";
+    }
+
+    private boolean approve(CanvasPlacementService.Plan plan, Candidate item, String target) {
         var question = new QuestionRequest("确认分享媒体到画布",
-                "将「" + String.join("、", plan.names()) + "」的独立副本放入「" + plan.projectName()
-                        + " / " + plan.path() + "」。项目全体成员可见，当前成员为" + String.join("、", plan.members())
+                "将「" + item.description() + "」的独立副本放入「" + plan.projectName() + " / " + plan.path()
+                        + "」" + destination(target) + "。项目全体成员可见，当前成员为" + String.join("、", plan.members())
                         + "。原件保持不变。", List.of("确认分享并添加", "取消"), null);
+        return "确认分享并添加".equals(ask(question));
+    }
+
+    private String ask(QuestionRequest question) {
+        if (context.questionSession() == null) throw new IllegalStateException("需本人明确选择后再分享");
         var answer = context.questionSession().ask(context.activeToolCallIdSupplier().get(), question);
-        return answer != null && !Boolean.TRUE.equals(answer.skipped()) && "确认分享并添加".equals(answer.answer());
+        return answer == null || Boolean.TRUE.equals(answer.skipped()) ? "" : answer.answer();
     }
 }

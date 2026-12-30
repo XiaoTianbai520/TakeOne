@@ -80,11 +80,12 @@ function VideoPlayer({ src, name, expanded, onFrame }: Props) {
 
   return <div className={"flex w-full min-w-0 flex-col gap-2 " + (expanded ? "h-full" : "")}>
     <div ref={container} className={"mediaVideo min-h-0 overflow-hidden rounded-lg " + (expanded ? "flex-1" : "max-h-80")} />
+    {onFrame && <p className="text-center text-xs text-muted">截帧后直接添加图片节点，项目成员可见。</p>}
     <div className="media-frame-actions nodrag nopan flex justify-center gap-1">
       {(["first", "current", "last"] as const).map(position =>
         <Button size="sm" className="min-w-0 bg-foreground/10 px-2 text-xs text-foreground" variant="ghost" key={position}
           aria-label={"截取" + frameLabels[position]} isDisabled={!ready || busy}
-          aria-description={onFrame ? "生成图片节点" : "下载图片"}
+          aria-description={onFrame ? "生成图片节点，添加后项目成员可见" : "下载图片"}
           onPress={() => void capture(position)}>{expanded ? "截取" : ""}{frameLabels[position]}</Button>)}
     </div>
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}

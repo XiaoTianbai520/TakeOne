@@ -8,7 +8,7 @@ import { removeAsset } from "@/canvas/assetActions";
 import { Context as ProjectOpenerContext } from "@/files/context";
 import { MediaDetail } from "@/library/detail";
 import { LibraryModal } from "@/library/dialog";
-import { CloseLibrary } from "@/library/placement";
+import { CloseLibrary, PlacementButton } from "@/library/placement";
 import type { GenerationHistoryDetail, GenerationHistoryItem } from "@/library/api";
 
 vi.mock("plyr", () => ({
@@ -308,6 +308,24 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     await waitFor(() => expect(screen.queryByRole("button", {name:"定位到画布"})).toBeNull());
     expect(screen.getByRole("link",{name:"下载"})).toBeTruthy();
     expect(screen.getByRole("button",{name:"添加到画布"})).toBeTruthy();
+  });
+
+  it("提交后离开素材标签，原画布仍能接收回执", async () => {
+    const editor = makeCanvasEditor({ includeVideoNode: false });
+    const accepted = vi.spyOn(editor, "acceptPlacement").mockResolvedValue(undefined);
+    let finish!: () => void;
+    mockRequest.mockImplementation(async ({ url }: { url: string }) => {
+      if (url.endsWith("/prepare")) return { path: editor.path, token: "pending" };
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { projectId: 10, path: editor.path, revision: "2", nodeIds: ["new-video"] };
+    });
+    const view = render(wrapWithProviders(<PlacementButton sources={[composedItem60s]} />, { editor }));
+    fireEvent.click(screen.getByRole("button", { name: "添加到画布" }));
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    view.unmount();
+    finish();
+    await waitFor(() => expect(accepted).toHaveBeenCalledWith("1", "2", undefined));
+    expect(mockRequest).toHaveBeenCalledTimes(2);
   });
 
   it("「添加到画布」仅提交 sources=[{id, version}]，绝不传 draft 恢复时间轴或生成快照", async () => {

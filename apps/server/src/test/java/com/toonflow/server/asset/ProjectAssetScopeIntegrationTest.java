@@ -406,7 +406,13 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
             };
             bridge.finishCall(user, workspace, event.callId(), response, null);
         }); var dialog = questions.openSession(user, workspace, event -> {
-            assertThat(event.question()).contains("代放灯塔", "book.json", "项目全体成员");
+            if (event.question().contains("请选择要放入")) {
+                var selected = event.options().stream().filter(option -> option.contains("重名来源")).findFirst().orElseThrow();
+                questions.answerQuestion(user, workspace, event.callId(), new QuestionAnswerInput(selected, null, false, false));
+                return;
+            }
+            assertThat(event.question()).contains("我上传的", "代放灯塔", "book.json", "项目全体成员");
+            if ("4".equals(revision.get())) assertThat(event.question()).contains("代放月台", "替换当前结果");
             questions.answerQuestion(user, workspace, event.callId(), new QuestionAnswerInput(answers.remove(), null, false, false));
         })) {
             java.util.function.Function<String, CanvasPlacementToolkit> tool = text -> {
@@ -436,10 +442,20 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(saved.at("/nodes/0/data/label").asText()).isEqualTo("代放月台");
             assertThat(saved.at("/nodes/1/data/label").asText()).isEqualTo("代放灯塔");
             assertThat(saved.toString()).doesNotContain(one.path("id").asText(), other);
+            var copy = alice.request("POST", SAVED, Map.of("idempotencyKey", marker(), "folderId", "root", "sources",
+                    List.of(Map.of("id", two.get("id"), "version", two.get("version"), "name", "夏禾.png"))));
+            assertThat(copy.status()).as(copy.raw()).isEqualTo(200);
+            assertThat(tool.apply("用我保存的夏禾替换当前画布的「代放月台」节点").place(null, null))
+                    .containsEntry("revision", "4")
+                    .containsEntry("nodeIds", List.of(saved.at("/nodes/0/id").asText()));
             var another = createProject(alice, "重名来源");
             privateUpload(alice, another, "代放月台.png", png(22, 18, Color.GREEN));
-            assertThatThrownBy(() -> tool.apply("把我上传的代放月台放到当前画布").place(null, null))
-                    .hasMessageContaining("同名");
+            answers.add("确认分享并添加");
+            assertThat(tool.apply("帮我挑张合适的女主图放到当前画布的「代放月台」节点").place(other, 1L))
+                    .containsEntry("revision", "5")
+                    .containsEntry("nodeIds", List.of(saved.at("/nodes/0/id").asText()));
+            assertThat(tool.apply("把我上传的代放月台放到当前画布").place(null, null))
+                    .containsEntry("revision", "6");
         }
     }
 

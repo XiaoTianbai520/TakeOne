@@ -49,7 +49,7 @@ export function MediaUpload({ node, ref }: { ref?: React.Ref<HTMLButtonElement>;
   const [error, report] = useState("");
   const [retry, setRetry] = useState(false);
   const title = node ? "上传" + nodeLabels[node.type as keyof typeof nodeLabels] : "上传到画布";
-  const tooltip = title + " · 添加后项目成员可见";
+  const tooltip = title + " · 上传、拖入或粘贴媒体后项目成员可见";
 
   async function sendMedia(current: Batch) {
     const { jobs } = current;
@@ -149,7 +149,7 @@ export function MediaUpload({ node, ref }: { ref?: React.Ref<HTMLButtonElement>;
   }
 
   const transfer = useEffectEvent((event: DragEvent | ClipboardEvent) => {
-    if (event.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+    if (event.defaultPrevented || document.querySelector('[role="dialog"], dialog[open]')) return;
     const el = event.target;
     if (!(el instanceof Element) || el.closest('input, textarea, [contenteditable], [role="textbox"]')) return;
     if (event instanceof DragEvent) {

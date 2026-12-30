@@ -26,14 +26,14 @@ public class AssistantAssetSearch {
     public record Results(boolean ok, String scope, List<Item> items, boolean hasMore) {}
 
     private static final String HISTORY = """
-            SELECT a.id, a.display_name AS name, a.media_type, a.version, a.project_id, a.generated_at AS stamp
+            SELECT a.id, a.display_name AS name, a.media_type, a.version, a.project_id, a.generated_at AS stamp, p.name AS location
             """ + GenerationHistoryService.VISIBLE;
     private static final String UPLOADS = """
             SELECT a.id, COALESCE(a.original_file_name, a.display_name) AS name,
-                   a.media_type, a.version, a.project_id, u.completed_at AS stamp
+                   a.media_type, a.version, a.project_id, u.completed_at AS stamp, p.name AS location
             """ + UploadHistoryService.VISIBLE;
     private static final String SAVED_MEDIA = """
-            SELECT a.id, a.display_name AS name, a.media_type, a.version, NULL::bigint AS project_id, a.created_at AS stamp
+            SELECT a.id, a.display_name AS name, a.media_type, a.version, NULL::bigint AS project_id, a.created_at AS stamp, f.name AS location
             """ + PersonalMediaService.PERSONAL;
     private final NamedParameterJdbcTemplate jdbc;
     private final ProjectAccessService projects;
@@ -82,15 +82,7 @@ public class AssistantAssetSearch {
             return canvas(task, term, type, offset, size);
         }
         var params = parameters(task).addValue("query", term).addValue("limit", size + 1).addValue("offset", offset);
-        String sql = switch (scope) {
-            case "saved" -> {
-                if (!allowed.saved() || project != null) throw denied();
-                yield SAVED_MEDIA;
-            }
-            case "history" -> HISTORY + restrict(task, allowed.history(), project, params);
-            case "uploads" -> UPLOADS + restrict(task, allowed.uploads(), project, params);
-            default -> throw new BusinessException(400, "未知的选材来源", null);
-        };
+        String sql = librarySource(task, scope, allowed, project, params);
         sql = "SELECT * FROM (" + sql + ") visible WHERE strpos(lower(name), :query) > 0";
         if (type != null) {
             sql += " AND media_type = :type";
@@ -102,25 +94,67 @@ public class AssistantAssetSearch {
         return new Results(true, scope, items.stream().limit(size).toList(), items.size() > size);
     }
 
-    /** 仅按完整显示名或省略扩展名的名称定位。两项足以判定歧义，不受普通搜索分页影响。 */
-    public List<Item> named(Task task, String scope, String name, String type) {
-        var allowed = permissions(task);
-        var params = parameters(task).addValue("name", name);
-        String sql = switch (scope) {
-            case "saved" -> allowed.saved() ? SAVED_MEDIA : null;
-            case "history" -> allowed.history() == Range.ASK ? null : HISTORY + restrict(task, allowed.history(), null, params);
-            case "uploads" -> allowed.uploads() == Range.ASK ? null : UPLOADS + restrict(task, allowed.uploads(), null, params);
-            default -> throw denied();
+    private String librarySource(Task task, String scope, AssetSearchScope allowed, Long project,
+                                 MapSqlParameterSource params) {
+        return switch (scope) {
+            case "saved" -> {
+                if (!allowed.saved() || project != null) throw denied();
+                yield SAVED_MEDIA;
+            }
+            case "history" -> HISTORY + restrict(task, allowed.history(), project, params);
+            case "uploads" -> UPLOADS + restrict(task, allowed.uploads(), project, params);
+            default -> throw new BusinessException(400, "未知的选材来源", null);
         };
-        if (sql == null) return List.of();
-        String filter = " WHERE (name = :name OR regexp_replace(name, '[.][^.]+$', '') = :name)";
+    }
+
+    public record Candidate(CanvasPlacementService.Source source, String description) {}
+
+    /** 精确点名仅在本次匹配时使用指定来源。代选 ID 始终受当前检索范围限制。 */
+    public List<Candidate> candidates(Task task, String requested, String name, String type, String id) {
+        var allowed = permissions(task);
+        var params = parameters(task);
+        if (name != null && requested != null) {
+            allowed = allowed.extend(new AssetSearchScope(false, "history".equals(requested) ? Range.ALL : Range.ASK,
+                    "uploads".equals(requested) ? Range.ALL : Range.ASK, "saved".equals(requested)));
+        }
+        var queries = new ArrayList<String>();
+        for (String scope : List.of("saved", "uploads", "history")) {
+            if (requested != null && !requested.equals(scope)) continue;
+            if (scope.equals("saved") && !allowed.saved() || scope.equals("history") && allowed.history() == Range.ASK
+                    || scope.equals("uploads") && allowed.uploads() == Range.ASK) continue;
+            queries.add("SELECT visible.*, '" + scope + "' AS origin FROM ("
+                    + librarySource(task, scope, allowed, null, params) + ") visible");
+        }
+        if (queries.isEmpty()) throw denied();
+        String filter;
+        if (name != null) {
+            params.addValue("name", name);
+            filter = " WHERE (name = :name OR regexp_replace(name, '[.](png|jpe?g|webp|gif|avif|mp4|mov|webm|mp3|wav|ogg|m4a|flac|aac)$', '', 'i') = :name)";
+        } else {
+            params.addValue("id", id);
+            filter = " WHERE id = :id";
+        }
         if (type != null) {
             filter += " AND media_type = :type";
             params.addValue("type", type);
         }
-        return jdbc.query("SELECT * FROM (" + sql + ") visible" + filter + " LIMIT 2", params,
-                (rs, index) -> new Item(scope, rs.getString("id"), rs.getString("name"), rs.getString("media_type"),
-                        rs.getLong("version"), rs.getObject("project_id", Long.class)));
+        String sql = "SELECT * FROM (" + String.join(" UNION ALL ", queries) + ") candidates" + filter;
+        return jdbc.query(sql + " ORDER BY stamp DESC, id LIMIT 11", params, (rs, index) -> {
+            String origin = switch (rs.getString("origin")) {
+                case "saved" -> "我保存的";
+                case "uploads" -> "我上传的";
+                default -> "生成历史";
+            };
+            String media = switch (rs.getString("media_type")) {
+                case "image" -> "图片";
+                case "audio" -> "音频";
+                default -> "视频";
+            };
+            String location = rs.getString("location");
+            String label = origin + " / " + (location == null ? "根目录" : location) + " / " + rs.getString("name")
+                    + "（" + media + "，" + rs.getTimestamp("stamp").toLocalDateTime().toString().replace('T', ' ') + "）";
+            return new Candidate(new CanvasPlacementService.Source(rs.getString("id"), rs.getLong("version")), label);
+        });
     }
 
     private String restrict(Task task, Range allowed, Long project, MapSqlParameterSource params) {

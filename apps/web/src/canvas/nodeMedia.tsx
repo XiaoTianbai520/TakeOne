@@ -38,22 +38,30 @@ export function MediaChoice({ node }: { node: CanvasNode }) {
   const [selected, choose] = useState<MediaItem>();
   const [scope, change] = useState("本项目");
   const trigger = useRef<HTMLButtonElement>(null);
+  const choice = useRef<Pick<HTMLElement, "focus">>(null);
   function close() {
+    choose(undefined);
     show(false);
     requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
   }
   return <>
     <Button ref={trigger} variant="ghost" onClick={() => show(true)}><Library size={15} />素材库</Button>
-    {open && !selected && <Overlay title="素材库" close={close}>
-      <Picker mediaType={kind(node)!.output} choose={choose} scope={scope} change={change} />
+    {open && <Overlay title="素材库" close={close}>
+      <div inert={!!selected}>
+        <Picker mediaType={kind(node)!.output} scope={scope} change={change}
+          choose={(item, button) => { choice.current = button; choose(item); }} />
+      </div>
+      {selected && <PlacementDialog inline targetNodeId={node.id} sources={[selected]}
+        onAdded={() => show(false)} close={() => {
+          choose(undefined);
+          requestAnimationFrame(() => choice.current?.focus({ preventScroll: true }));
+        }} />}
     </Overlay>}
-    {selected && <PlacementDialog targetNodeId={node.id} sources={[selected]}
-      onAdded={() => show(false)} close={() => choose(undefined)} />}
   </>;
 }
 
 function Picker({ mediaType, choose, scope, change }: {
-  mediaType: string; choose: (item: MediaItem) => void; scope: string; change: (scope: string) => void;
+  mediaType: string; choose: (item: MediaItem, button: Pick<HTMLElement, "focus">) => void; scope: string; change: (scope: string) => void;
 }) {
   const user = useUser();
   const { files } = useEditor();
@@ -79,7 +87,7 @@ function Picker({ mediaType, choose, scope, change }: {
       <div className="nc-picker !max-h-none p-1">
         {items.map(item => {
           const title = itemName(item);
-          return <Button variant="ghost" key={item.id} aria-label={"选用 " + title} onClick={() => choose(item)}>
+          return <Button variant="ghost" key={item.id} aria-label={"选用 " + title} onClick={event => choose(item, event.currentTarget)}>
             {mediaType === "audio" ? <span>{title}</span>
               : mediaType === "video" && !item.hasThumbnail ? <video muted preload="metadata" src={mediaCoverUrl(item)} />
               : <img alt="" src={mediaCoverUrl(item)} />}

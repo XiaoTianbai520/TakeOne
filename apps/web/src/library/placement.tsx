@@ -48,7 +48,8 @@ export function PlacementButton({ sources }: { sources: PlacementSource[] }) {
   </>;
 }
 
-export function PlacementDialog({ sources, close, onAdded, targetNodeId, reference, arrange }: {
+export function PlacementDialog({ sources, close, onAdded, targetNodeId, reference, arrange, inline }: {
+  inline?: boolean;
   reference?: ReferenceSelection;
   targetNodeId?: string;
   sources: PlacementSource[];
@@ -82,11 +83,11 @@ export function PlacementDialog({ sources, close, onAdded, targetNodeId, referen
     running.current = true;
     setBusy(true);
     report("");
-    const active = () => mounted.current && queryClient.getQueryData<AuthUser>(["session"])?.id === user.id;
+    const sameUser = () => queryClient.getQueryData<AuthUser>(["session"])?.id === user.id;
     try {
       if (!pending.current) {
         if (editor && !await editor.flush()) throw new Error("请先处理画布保存问题");
-        if (!active()) return;
+        if (!mounted.current || !sameUser()) return;
         const create = !editor && path === "new";
         const current = editor?.identity();
         const target = {
@@ -104,9 +105,10 @@ export function PlacementDialog({ sources, close, onAdded, targetNodeId, referen
         if (plan.path !== target.path || !plan.token) throw new Error("目标画布不符，请重新选择");
         operation.token = plan.token;
       }
-      if (!active()) return;
+      if (!mounted.current || !sameUser()) return;
       const result = await commitPlacement(operation.token);
-      if (!active()) return;
+      // 提交不可撤回。切换素材标签会卸载按钮，仍需把回执交给原账号的原编辑器。
+      if (!sameUser() || (!editor && !mounted.current)) return;
       if (result.projectId !== projectId || result.path !== target.path ||
           (targetNodeId && (result.nodeIds.length !== 1 || result.nodeIds[0] !== targetNodeId))) {
         throw new Error("添加回执与目标画布不符，请重新核对");
@@ -116,6 +118,7 @@ export function PlacementDialog({ sources, close, onAdded, targetNodeId, referen
           arrange ? document => arrange(document, result.nodeIds) : undefined);
         if (editor.revision() === result.revision) {
           if (targetNodeId) editor.reveal(targetNodeId);
+          else if (result.nodeIds.length === 1) editor.store.setState({ revealId: result.nodeIds[0] });
           else if (result.nodeIds.length > 1) editor.store.setState({placed: result.nodeIds});
         }
       } else {
@@ -125,10 +128,16 @@ export function PlacementDialog({ sources, close, onAdded, targetNodeId, referen
         queryClient.setQueryData(["placement",user.id,result.projectId,placement], result);
         navigate(workspacePath(result.projectId), {state:{ placement, path:result.path, canvasFileId:target.expectedFileId }});
       }
+      if (!mounted.current || !sameUser()) return;
       onAdded?.(result);
       close();
       closeLibrary?.();
     } catch (error) {
+      if (!sameUser()) return;
+      if (!mounted.current) {
+        editor?.store.getState().view?.reportError?.(errorText(error));
+        return;
+      }
       report(errorText(error));
       const transient = isAxiosError(error) && (!error.response || error.response.status >= 500);
       allowRetry(transient);
@@ -146,6 +155,13 @@ export function PlacementDialog({ sources, close, onAdded, targetNodeId, referen
   }, []);
 
   // 当前画布已有明确目标。只在失败时打开恢复操作，避免闪现确认框。
+  if (inline) return <div className="mt-2 flex items-center gap-2 text-sm">
+    {message ? <>
+      <span className="min-w-0 flex-1 wrap-anywhere text-danger" role="alert">{message}</span>
+      <Button autoFocus variant="ghost" onPress={close}>取消</Button>
+      {retry && <Button onPress={() => void place()}>重试</Button>}
+    </> : <span role="status">正在添加到画布…</span>}
+  </div>;
   if (editor && !message) return <span className="sr-only" role="status">正在添加到画布…</span>;
   const locked = busy || !!pending.current;
   const title = editor ? "添加到画布遇到问题" : "选择目标画布";

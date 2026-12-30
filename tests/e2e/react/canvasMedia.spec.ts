@@ -180,7 +180,7 @@ test("媒体节点批量上传断网重试保留进度，直接放入后可从�
   const png = execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","color=blue:s=1080x1920","-frames:v","1","-c:v","png","-f","image2pipe","pipe:1"]);
   await chooser.setFiles(["风景.png", "海岸.png"].map(name => ({ name, mimeType: "image/png", buffer: png })));
   await button(page, "重试上传").click();
-  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await expect(page.getByRole("article")).toHaveCount(2);
   await button(page,"撤销").click();
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
   expect(await count(page)).toBe(2);
