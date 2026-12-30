@@ -37,6 +37,18 @@ export function Composer({ node: rendered, task, writing, children }: {
   const [more, toggle] = useState(false);
   const [active, highlight] = useState(0);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const previewTitle = useRef<HTMLElement>(null);
+  function recheck(action: () => void): React.ComponentProps<typeof Button>["onClick"] {
+    return event => {
+      // 核对时按钮会禁用或卸载。同步移交焦点，回执不能抢走用户已移开的焦点。
+      if (event.currentTarget === document.activeElement) {
+        const title = previewTitle.current;
+        const target = title?.closest("details")?.open ? title : ref.current;
+        target?.focus({ preventScroll:true });
+      }
+      action();
+    };
+  }
   const k = kind(node)!.output;
   const input = promptOf(node);
   const prompt = input.prompt;
@@ -208,11 +220,11 @@ export function Composer({ node: rendered, task, writing, children }: {
       {form?.required}
       {(problem || task?.message || warning) && <p role="alert">{problem || task?.message || warning}</p>}
       {checked.retry && <Button size="sm" className="justify-self-start" variant="ghost"
-        onClick={checked.retry}>重新核对输入</Button>}
+        onClick={recheck(checked.retry)}>重新核对输入</Button>}
       {more && <div className="nc-more">
         {form?.fields}
         <details>
-          <summary onClick={event => {
+          <summary ref={previewTitle} onClick={event => {
             if (!event.currentTarget.closest("details")?.open) checked.refresh?.();
           }}>模型输入预览</summary>
           {writing ? <WritingPreview preview={checked.preview} selected={!!writing.source?.range}
@@ -220,7 +232,7 @@ export function Composer({ node: rendered, task, writing, children }: {
             !problem && <ModelInputPreview refs={refs} model={selected} /> :
             <p>{prompt || "暂无提示词"}</p>}
           {checked.refresh && !checked.retry && <Button size="sm" variant="ghost" className="mt-2"
-            isDisabled={checked.pending} onClick={checked.refresh}>重新核对输入</Button>}
+            isDisabled={checked.pending} onClick={recheck(checked.refresh)}>重新核对输入</Button>}
         </details>
       </div>}
     </section>

@@ -870,8 +870,28 @@ async function visionCheck(page, baseUrl, theme, scenario) {
     const prompt = panel.getByLabel("写作要求");
     await expect(prompt).toHaveText("结合新梗概");
     setUpstream("第二稿");
-    await button(panel,"重新核对输入").press("Enter");
+    const recheck = button(panel,"重新核对输入");
+    await page.keyboard.press("Tab");
+    await expect(recheck).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(prompt).toHaveText("结合第二稿");
+    await expect(summary).toBeFocused();
+    const release = Promise.withResolvers();
+    await page.route("**/api/workspaces/text/preview", async route => {
+      await release.promise;
+      await route.fallback();
+    }, { times:1 });
+    setUpstream("第二稿修订");
+    await recheck.press("Space");
+    try {
+      await expect(panel.getByText("正在核对模型输入…")).toBeVisible();
+      await expect(summary).toBeFocused();
+      await input.focus();
+    } finally {
+      release.resolve();
+    }
+    await expect(prompt).toHaveText("结合第二稿修订");
+    await expect(input).toBeFocused();
     await summary.press("Enter");
     setUpstream("  ");
     await summary.press("Enter");
@@ -884,8 +904,9 @@ async function visionCheck(page, baseUrl, theme, scenario) {
     await expect(prompt).toHaveText("结合第三稿");
     await expect(write).toBeEnabled();
     setUpstream("");
-    await button(panel,"重新核对输入").click();
+    await recheck.press("Space");
     await expect(panel.getByRole("alert")).toContainText("等待输入");
+    await expect(summary).toBeFocused();
     await button(panel,"移除参考 梗概").click();
     await expect(write).toBeEnabled();
     await expect(page.getByText("等待输入",{exact:true})).toHaveCount(0);
