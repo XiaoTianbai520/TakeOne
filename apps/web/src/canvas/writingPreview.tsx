@@ -21,6 +21,8 @@ export type WritingState = {
   text: string;
   rejected?: WritingRejection;
   clear: (checked: WritingRejection) => void;
+  reading: boolean;
+  readError: string;
   reload: () => void;
   remember: () => void;
   submit?: (key?: string, revision?: string) => void;
@@ -79,28 +81,36 @@ export function useWritingPreview(writing: WritingState | undefined, sources: Ca
   useEffect(() => {
     if (failed) remember?.();
   }, [failed, remember]);
-  const problem = local || (failed ? errorText(check.error) : rejection?.message ?? "");
-  const pending = remote && !problem && !!prompt.trim() && (!data || check.isFetching || !check.data);
-  const preview = writing && source && !problem && !pending && prompt.trim()
-    ? remote ? check.data : { prompt, media:[], text:source.range
-      ? writing.text.slice(source.range.start, source.range.end) : writing.text }
-    : undefined;
-  const retry = data && !check.isFetching && (failed || rejection) ? async () => {
-    if (failed && isTextVersionConflict(check.error) && source?.fileId) writing?.reload();
-    else {
+  const problem = writing?.readError || local || (failed ? errorText(check.error) : rejection?.message ?? "");
+  const pending = !!data && check.isFetching;
+  const hint = writing?.reading ? "正在读取正文…" : problem || !source ? "解决以上问题后可预览"
+    : remote && !revision ? "画布保存后可预览" : "暂无可预览内容";
+  let preview: Preview | undefined;
+  if (writing && source && !problem && prompt.trim()) {
+    if (!remote) {
+      const { range } = source;
+      preview = { prompt, media:[], text:range ? writing.text.slice(range.start, range.end) : writing.text };
+    } else if (data && check.fetchStatus === "idle") {
+      preview = check.data;
+    }
+  }
+  let retry: (() => void) | undefined;
+  if (writing?.readError && !writing.reading) retry = writing.reload;
+  else if (data && !pending && (failed || rejection)) {
+    retry = failed && isTextVersionConflict(check.error) ? writing?.reload : async () => {
       const result = await check.refetch();
       if (rejection && (result.isSuccess || isTextVersionConflict(result.error))) writing?.clear(rejection);
-    }
-  } : undefined;
+    };
+  }
   const submit = preview && writing?.submit ? () => writing.submit?.(key, remote ? revision : undefined) : undefined;
-  return { problem, pending, preview, retry, submit };
+  return { problem, pending, preview, retry, submit, hint };
 }
 
-export function WritingPreview({ preview, selected, pending, problem }: {
-  preview?: Preview; selected: boolean; pending: boolean; problem: boolean;
+export function WritingPreview({ preview, selected, pending, hint }: {
+  preview?: Preview; selected: boolean; pending: boolean; hint: string;
 }) {
   if (pending) return <p role="status">正在核对模型输入…</p>;
-  if (!preview) return <p>{problem ? "解决以上问题后可预览" : "暂无可预览内容"}</p>;
+  if (!preview) return <p>{hint}</p>;
   return <>
     <p aria-label="写作要求" className="mt-2">{preview.prompt}</p>
     <h4 className="mt-2 text-muted">{selected ? "指定正文 · 选段" : "指定正文 · 全文"}</h4>

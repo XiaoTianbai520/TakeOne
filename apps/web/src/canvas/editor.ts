@@ -333,18 +333,29 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     } else store.setState({document, ...historyState()});
   }
 
-  async function refreshIfSaved() {
-    if (saving || saved !== store.getState().document) return;
+  // 主动核对时先验证当前操作仍可继续，并将错误反馈给调用者。后台刷新保持原有静默行为。
+  async function refreshIfSaved(verify?: (doc: CanvasDocument) => void) {
     const expected = revision;
+    function requireSaved() {
+      if (saving || saved !== store.getState().document || revision !== expected ||
+          (verify && store.getState().status !== "saved")) {
+        throw new Error("画布另有修改，请先处理保存状态后再核对");
+      }
+    }
     try {
+      requireSaved();
       const next = await readCanvasDocument(files, path);
-      if (next.fileId !== snapshot.fileId || revision !== expected || saved !== store.getState().document || saving || next.revision === expected) return;
+      requireSaved();
+      if (next.fileId !== snapshot.fileId) throw new Error("画布文件已被替换，请重新打开");
+      verify?.(next.document);
+      if (next.revision === expected) return;
       history.length = 0;
       redoHistory.length = 0;
       revision = next.revision;
       saved = next.document;
       store.setState({ document: saved, status: "saved", error: "", ...historyState() });
-    } catch {
+    } catch (error) {
+      if (verify) throw error;
       // 任务与当前页面独立；网络恢复前保留原画布与原版本。
     }
   }

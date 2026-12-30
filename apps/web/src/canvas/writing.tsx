@@ -58,6 +58,8 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const [message, notice] = useState("");
   const [rejected, rejectInput] = useState<WritingRejection>();
   const [retrySelection, retain] = useState<CanvasTextRef>();
+  const [refreshing, refresh] = useState(false);
+  const [refreshError, reportRefresh] = useState("");
   const [conflict, block] = useState(false);
   const flight = useRef<AbortController>(undefined);
   const paragraph = useRef<HTMLParagraphElement>(null);
@@ -70,6 +72,10 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     panel.scrollTop += first.top - panel.getBoundingClientRect().top - panel.clientHeight / 4;
   },[proposal,single]);
   const selection = useCanvas(state => state.writingSelection?.nodeId === node.id ? state.writingSelection : undefined);
+  // 编辑器交回新选段时，不能让先前失败的选段在切走后复活。
+  useEffect(() => {
+    if (selection) retain(previous => previous === selection ? previous : undefined);
+  }, [selection]);
   const selected = selection ?? retrySelection;
   const rememberSelection = useCallback(() => {
     if (selection) retain(selection);
@@ -96,6 +102,7 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const failed = active ? body.isError : preview.isError;
   useEffect(() => () => {
     flight.current?.abort();
+    reportRefresh("");
     suggest(undefined);
     block(false);
     notice("");
@@ -107,6 +114,29 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     if (queryClient.getQueryData<AuthUser>(["session"])?.id !== owner || state.scriptId ||
         state.selected?.size !== 1 || !state.selected.has(node.id)) return;
     return state.document.nodes.find(n => n.id === node.id && n.type === "textNode");
+  }
+
+  async function reload() {
+    if (refreshing || flight.current || !current()) return;
+    const controller = new AbortController();
+    flight.current = controller;
+    refresh(true);
+    reportRefresh("");
+    try {
+      await editor.refreshIfSaved(document => {
+        controller.signal.throwIfAborted();
+        const latest = document.nodes.find(item => item.id === node.id);
+        if (!current() || latest?.type !== "textNode" || latest.data?.textPath !== node.data?.textPath) {
+          throw new Error("正文节点已变化，请重新打开画布并核对");
+        }
+      });
+      if (!controller.signal.aborted && current() && path) await body.refetch();
+    } catch (error) {
+      if (!controller.signal.aborted) reportRefresh(errorText(error));
+    } finally {
+      flight.current = undefined;
+      refresh(false);
+    }
   }
 
   function resetSelection() {
@@ -216,6 +246,8 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     edit();
   };
   const part = proposal?.source.range;
+  const readError = refreshError || (active && path && body.isError ? errorText(body.error) : "");
+  const reading = refreshing || !!path && body.isFetching;
   return <>
     <div className="nc-body" onDoubleClick={edit}>
       <p ref={paragraph} className={single ? "nodrag" : ""} onMouseUp={e => {
@@ -243,12 +275,12 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       </div>
     }>
       <Composer node={node} writing={{
-        source: !active || proposal || (path && (!body.isSuccess || body.isFetching)) || (selected && !matches)
+        source: !active || proposal || reading || readError || (path && !body.isSuccess) || (selected && !matches)
           ? undefined : { ...savedSource, kind:"canvasText", nodeId:node.id, range:selected?.range },
         text: body.data?.text ?? "",
         rejected,
         clear: checked => rejectInput(previous => previous === checked ? undefined : previous),
-        reload: () => void body.refetch(),
+        reading, readError, reload,
         remember: rememberSelection,
         submit: busy || conflict ? undefined : (key, revision) => void run(undefined, key, revision),
       }}>
@@ -256,7 +288,8 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         {!proposal && message && <p role="alert">{message} <Button variant="ghost" onClick={dismiss}>知道了</Button></p>}
         {selected?.range && <div className="nc-row">
           {matches && body.data ? <span className="truncate">{retrySelection ? "保留选段" : "选段写作"} · {body.data.text.slice(selected.range.start,selected.range.end)}</span>
-            : body.isFetching ? <span>正在核对选段…</span> : <span role="alert">正文已变化，请重新选择</span>}
+            : reading ? <span>正在核对选段…</span> : readError ? <span>选段待核对</span>
+              : <span role="alert">正文已变化，请重新选择</span>}
           <Button variant="ghost" size="sm" aria-label="清除写作选段" isDisabled={busy} onClick={resetSelection}>清除选段</Button>
         </div>}
       </Composer>

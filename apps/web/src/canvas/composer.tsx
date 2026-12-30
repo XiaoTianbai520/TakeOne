@@ -214,7 +214,7 @@ export function Composer({ node: rendered, task, writing, children }: {
         <details>
           <summary>模型输入预览</summary>
           {writing ? <WritingPreview preview={checked.preview} selected={!!writing.source?.range}
-            pending={checked.pending} problem={!!problem} /> : selected && prompt.trim() ? refs.pending ? <p role="status">正在核对模型输入…</p> :
+            pending={checked.pending} hint={checked.hint} /> : selected && prompt.trim() ? refs.pending ? <p role="status">正在核对模型输入…</p> :
             !problem && <ModelInputPreview refs={refs} model={selected} /> :
             <p>{prompt || "暂无提示词"}</p>}
         </details>
