@@ -21,7 +21,10 @@ function PromptPosition({ children, actions }: { children: React.ReactNode; acti
       let box = panel.getBoundingClientRect();
       const top = stage.top + (stage.width < 545 ? 96 : 60);
       const bottom = stage.bottom - 64;
-      const fullHeight = Math.min(body.scrollHeight + 2, bottom - top);
+      // 空文本未选模型时，按首字输入后的一行提示选位，避免输入和清空时面板换侧。
+      const style = body.hasAttribute("data-reserve-alert") ? getComputedStyle(body) : undefined;
+      const extra = style ? Math.ceil(parseFloat(style.lineHeight) + parseFloat(style.rowGap)) : 0;
+      const fullHeight = Math.min(body.scrollHeight + 2 + extra, bottom - top);
       const selected = host!.querySelector(".react-flow__node.selected");
       const node = selected?.getBoundingClientRect();
       const tools = panel.querySelector<HTMLElement>(".nc-tools");
@@ -45,7 +48,7 @@ function PromptPosition({ children, actions }: { children: React.ReactNode; acti
           panel.style.setProperty("--room", Math.max(rightRoom, leftRoom) + "px");
           box = panel.getBoundingClientRect();
           left = rightRoom >= leftRoom ? node.right + 14 : node.left - 14 - box.width;
-          target = Math.max(minimum, Math.min(node.top, bottom - body.scrollHeight - 2));
+          target = Math.max(minimum, Math.min(node.top, bottom - body.scrollHeight - 2 - extra));
         }
         else {
           // 视野几乎被单张卡片占满时，给卡片底部的编辑入口让位。

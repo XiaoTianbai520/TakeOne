@@ -124,6 +124,7 @@ export function Composer({ node: rendered, task, writing, children }: {
   return (
     <section
       className="ws-prompt nc nc-composer nodrag nopan nowheel"
+      data-reserve-alert={writing && !model && !problem ? "" : undefined}
       aria-label={label(node) + " " + nameOf(node) + "提示词面板"}
       onKeyDown={(e) => {
         if (e.key === "Escape") {

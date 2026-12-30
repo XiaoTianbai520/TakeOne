@@ -643,6 +643,31 @@ async function historyCheck(page,baseUrl,theme,scenario) {
   } finally { if(errors.length) console.error(errors); }
 }
 
+async function promptPositionCheck(page, baseUrl, theme) {
+  const {errors} = await openFourNodes(page,baseUrl,theme,true,{
+    init(snapshot, doc) {
+      snapshot.text = JSON.stringify({...doc(),nodes:[],edges:[]});
+    },
+  });
+  await button(page,"添加文本节点").click();
+  const prompt = page.getByRole("textbox",{name:"创作提示词"});
+  await prompt.click();
+  await shot(page,theme,"prompt-position");
+  const position = await prompt.boundingBox();
+  await prompt.press("a");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("请先选择可用模型");
+  await expect(alert).toBeInViewport({ratio:1});
+  await shot(page,theme,"prompt-position-first");
+  expect(await prompt.boundingBox()).toEqual(position);
+  await prompt.press("Backspace");
+  await expect(alert).toHaveCount(0);
+  await shot(page,theme,"prompt-position-cleared");
+  expect(await prompt.boundingBox()).toEqual(position);
+  await expect(prompt).toBeFocused();
+  expect(errors).toEqual([]);
+}
+
 async function editFocusCheck(page, baseUrl, theme) {
   let source;
   let text = "";
@@ -1290,7 +1315,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { vision:visionCheck, visionText:visionCheck, visionNewText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionUnavailable:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { vision:visionCheck, visionText:visionCheck, visionNewText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionUnavailable:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, promptPosition:promptPositionCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;
