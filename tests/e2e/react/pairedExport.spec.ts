@@ -239,6 +239,51 @@ test("拼接真实三段视频，裁头后交付 16 秒，移除原片后从历�
   expect(actions).toEqual([jobs]);
 });
 
+test("裁剪错误不会提交或改写输入，修正为一毫秒片段后按原值交付", async ({page}) => {
+  test.setTimeout(180_000);
+  await configuredMember(page,"export_ms_128");
+  const canvas = await prepare(page);
+  const submitted: unknown[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === jobs) submitted.push(request.postDataJSON());
+  });
+  const modal = await edit(page);
+  const start = modal.getByRole("spinbutton",{name:/起点/});
+  const end = modal.getByRole("spinbutton",{name:/终点/});
+  const submit = modal.getByRole("button",{name:"开始拼接"});
+  await start.fill("2.001");
+  await start.press("ArrowUp");
+  await expect(start).toHaveValue("2.101");
+  await start.press("ArrowDown");
+  await expect(start).toHaveValue("2.001");
+  for (const value of ["","6.001","2.001","3..45","2.0019"]) {
+    await end.fill(value);
+    await end.press("Enter");
+    await expect(end).toHaveValue(value);
+    await expect(modal.getByRole("alert")).toBeVisible();
+    await expect(submit).toBeDisabled();
+  }
+  await modal.getByRole("button",{name:"蓝",exact:true}).click();
+  await expect(submit).toBeDisabled();
+  await modal.getByRole("button",{name:"红",exact:true}).click();
+  await expect(end).toHaveValue("2.0019");
+  await end.fill("2.002");
+  await expect(modal.getByRole("alert")).toHaveCount(0);
+  await expect(modal).toContainText("00:00 / 00:12.001");
+  expect(submitted).toEqual([]);
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === jobs && r.request().method() === "POST");
+  await submit.click();
+  const receipt = await response;
+  expect(receipt.status()).toBe(200);
+  const {payload} = canvas;
+  expect(submitted).toEqual([{...payload,clips:[
+    payload.clips[0],{...payload.clips[1],startMs:2001,endMs:2002},payload.clips[2],
+  ]}]);
+  const movie = await completed(canvas,(await receipt.json()).data.id);
+  await expect(modal).toBeHidden({timeout:15_000});
+  expect(Math.abs(movie.result.durationMs - 12_001)).toBeLessThanOrEqual(34);
+});
+
 test("静音方形成片丢失受理响应，等待已交付后按原键原包重试，唯一交付",async ({page})=>{
   test.setTimeout(180_000);
   await configuredMember(page,"export_lost_128");

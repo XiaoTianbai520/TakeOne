@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Play, Pause, ChevronLeft, ChevronRight, X, GripVertical } from "lucide-react";
 import { clips } from "./media";
+import { trimDuration, useSpliceTrim } from "@/canvas/spliceTrim";
 
 export type Cut = {
   id: string;
@@ -66,7 +67,7 @@ function flatten(c: Cut): Cut[] {
     });
   });
 }
-export function Sequence({ cuts: items, ratio, mute }: { cuts: Cut[]; ratio: number; mute: boolean }) {
+export function Sequence({ cuts: items, ratio, mute, disabled }: { cuts: Cut[]; ratio: number; mute: boolean; disabled?: boolean }) {
   const cuts = useMemo(() => items.flatMap(flatten), [items]);
   const [index, select] = useState(0),
     [playing, play] = useState(false),
@@ -115,6 +116,7 @@ export function Sequence({ cuts: items, ratio, mute }: { cuts: Cut[]; ratio: num
       <div className="nc-row">
         <button
           aria-label={playing ? "暂停预览" : "播放预览"}
+          disabled={disabled}
           onClick={() => {
             const v = ref.current!;
             if (playing) v.pause();
@@ -126,6 +128,7 @@ export function Sequence({ cuts: items, ratio, mute }: { cuts: Cut[]; ratio: num
         <input
           type="range"
           aria-label="预览进度"
+          disabled={disabled}
           min={0}
           max={total}
           step={0.1}
@@ -147,7 +150,7 @@ export function Sequence({ cuts: items, ratio, mute }: { cuts: Cut[]; ratio: num
           }}
         />
         <small>
-          {clock(sum(cuts.slice(0, index)) + time)} / {clock(total)}
+          {clock(sum(cuts.slice(0, index)) + time)} / {trimDuration(Math.round(total * 1000))}
         </small>
       </div>
     </div>
@@ -167,6 +170,14 @@ export function Splice({
     [sound, setSound] = useState(true),
     [active, pick] = useState(initial[0].id);
   const cut = list.find((c) => c.id === active)!;
+  const trim = useSpliceTrim(
+    list.map(c => c.id), active,
+    { startMs: Math.round(cut.start * 1000), endMs: Math.round(cut.end * 1000) },
+    Math.round(cut.length * 1000),
+    ({ startMs, endMs }) => update(list.map(c =>
+      c.id === active ? { ...c, start: startMs / 1000, end: endMs / 1000 } : c,
+    )),
+  );
   const ratio = frame === "auto" ? list[0].ratio : Number(frame);
   function move(i: number, j: number) {
     if (i === j || i < 0 || j < 0 || j >= list.length) return;
@@ -176,7 +187,8 @@ export function Splice({
   }
   return (
     <Overlay title="拼接视频" close={close}>
-      <Sequence key={list.map((c) => c.id).join()} cuts={list} ratio={ratio} mute={!sound} />
+      <Sequence key={JSON.stringify(list.map(c => [c.id, c.start, c.end])) + !!trim.error}
+        cuts={list} ratio={ratio} mute={!sound} disabled={!!trim.error} />
       <div className="nc-row">
         <strong>视频片段 · {list.length}</strong>
         <small>拖动调整顺序</small>
@@ -204,7 +216,7 @@ export function Splice({
               <button aria-label={"前移 " + c.name} disabled={!i} onClick={() => move(i, i - 1)}>
                 <ChevronLeft size={14} />
               </button>
-              <small>{+(c.end - c.start).toFixed(1)} 秒</small>
+              <small>{+(c.end - c.start).toFixed(3)} 秒</small>
               <button aria-label={"后移 " + c.name} disabled={i === list.length - 1} onClick={() => move(i, i + 1)}>
                 <ChevronRight size={14} />
               </button>
@@ -214,29 +226,7 @@ export function Splice({
       </div>
       <div className="nc-row nc-trim">
         <span>{cut.name}</span>
-        {(["start", "end"] as const).map((k) => {
-          const min = k === "start" ? 0 : cut.start + 0.2,
-            max = k === "start" ? cut.end - 0.2 : cut.length;
-          return (
-            <label key={k}>
-              {k === "start" ? "起点" : "终点"}{" "}
-              <input
-                type="number"
-                min={min}
-                max={max}
-                step={0.1}
-                value={cut[k]}
-                onChange={(e) => {
-                  let n = +e.target.value;
-                  update(
-                    list.map((item) => (item.id === active ? { ...item, [k]: +Math.min(max, Math.max(min, n)).toFixed(2) } : item)),
-                  );
-                }}
-              />{" "}
-              秒
-            </label>
-          );
-        })}
+        {trim.fields}
       </div>
       <div className="nc-row">
         <label>
@@ -253,9 +243,9 @@ export function Splice({
         </label>
       </div>
       <footer className="nc-row">
-        <small>1080P · 30 FPS · MP4　模拟拼接</small>
+        {trim.error || <small>1080P · 30 FPS · MP4　模拟拼接</small>}
         <button onClick={close}>取消</button>
-        <button className="nc-primary" onClick={() => finish(list, ratio, !sound)}>
+        <button className="nc-primary" disabled={!!trim.error} onClick={() => finish(list, ratio, !sound)}>
           开始拼接
         </button>
       </footer>

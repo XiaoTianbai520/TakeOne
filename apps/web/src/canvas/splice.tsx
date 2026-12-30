@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, GripVertical } from "lucide-react";
 import type { NodeMediaValue } from "@/nodes/nodeCore/values";
 import "./splice.css";
 import { Sequence } from "./spliceSequence";
+import { useSpliceTrim } from "./spliceTrim";
 import { Overlay } from "./overlay";
 import type { useSpliceJob } from "./useSpliceJob";
 import { useNodeUrl } from "./nodeMedia";
@@ -27,6 +28,9 @@ export function Splice({ initial, close, job }: { initial: Cut[]; close: () => v
   const [frame, setFrame] = useState<CompositionExportPayload["aspectRatio"]>("first");
   const [container, mount] = useState<HTMLDivElement | null>(null);
   const cut = list.find(c => c.nodeId === active)!;
+  const trim = useSpliceTrim(list.map(c => c.nodeId), active, cut, cut.file.durationMs!, range => {
+    update(list.map(item => item.nodeId === active ? { ...item, ...range } : item));
+  }, job.busy);
   const ratio = frame === "first" ? ratios[list[0].nodeId] : { "16:9":16/9, "9:16":9/16, "1:1":1 }[frame];
   function move(i: number, j: number) {
     if (job.busy || i === j || i < 0 || j < 0 || j >= list.length) return;
@@ -35,7 +39,8 @@ export function Splice({ initial, close, job }: { initial: Cut[]; close: () => v
     update(next);
   }
   return <Overlay title="拼接视频" close={close}>
-    <Sequence key={JSON.stringify(list.map(c => [c.nodeId,c.startMs,c.endMs]))} cuts={list} ratio={ratio} mute={!sound} />
+    <Sequence key={JSON.stringify(list.map(c => [c.nodeId,c.startMs,c.endMs])) + !!trim.error}
+      cuts={list} ratio={ratio} mute={!sound} disabled={!!trim.error} />
     <div className="nc-row">
       <strong>视频片段 · {list.length}</strong>
       <small>拖动调整顺序</small>
@@ -65,19 +70,7 @@ export function Splice({ initial, close, job }: { initial: Cut[]; close: () => v
     </div>
     <div className="nc-row nc-trim">
       <span title={cut.name}>{cut.name}</span>
-      {(["startMs","endMs"] as const).map(k => (
-        <label key={k}>
-          {k === "startMs" ? "起点" : "终点"}{" "}
-          <Input disabled={job.busy} type="number" step={0.1} className="!h-auto !text-[13px]"
-            value={cut[k] / 1000}
-            onChange={e => {
-              const n = Math.round(Number(e.target.value)*1000);
-              if (k === "startMs" ? n >= 0 && n < cut.endMs : n > cut.startMs && n <= cut.file.durationMs!) {
-                update(list.map(item => item.nodeId === active ? {...item,[k]:n} : item));
-              }
-            }} /> 秒
-        </label>
-      ))}
+      {trim.fields}
     </div>
     <div className="nc-row" ref={mount}>
       <label>
@@ -97,12 +90,12 @@ export function Splice({ initial, close, job }: { initial: Cut[]; close: () => v
       </div>
     </div>
     <footer className="nc-row">
-      {job.error ? <span role="alert" className="wrap-anywhere">{job.error}</span> :
-        <small role="status">{job.message || "1080P · 30 FPS · MP4"}</small>}
+      {trim.error || (job.error ? <span role="alert" className="wrap-anywhere">{job.error}</span> :
+        <small role="status">{job.message || "1080P · 30 FPS · MP4"}</small>)}
       {job.cancel ? <Button variant="ghost" onClick={job.cancel}>取消拼接</Button>
         : job.retry ? <Button variant="ghost" onClick={job.retry}>重试拼接</Button>
         : <Button variant="ghost" onClick={close}>{job.busy ? "关闭" : "取消"}</Button>}
-      <Button variant="ghost" className="nc-primary" isDisabled={job.busy} onClick={() => void job.submit({
+      <Button variant="ghost" className="nc-primary" isDisabled={job.busy || !!trim.error} onClick={() => void job.submit({
         clips:list.map(({nodeId,resultId,version,startMs,endMs}) => ({nodeId,resultId,version,startMs,endMs})),
         keepOriginalAudio:sound, aspectRatio:frame,
       })}>开始拼接</Button>
