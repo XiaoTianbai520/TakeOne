@@ -1,8 +1,10 @@
 # #122 四类节点与视频拼接配对契约
 
-[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.4**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
+[#123](https://github.com/XiaoTianbai520/TakeOne/issues/123) 定义 [#122](https://github.com/XiaoTianbai520/TakeOne/issues/122) 的目标接口。配对版本 **122.5**，Web 与 Java 均以本文件和同提交的 JSON 为准。版本号仅用于核对交付物，不传给服务端。当前线上接口尚未切换。
 
 ## 基线与使用
+
+122.5 在 `codex/122-integration@9fc17f830c8009d45f2a8af0b87e09c032a96903` 的 122.4 样例树 `6ccd2bb393b942442b0f7f29bc3c4ca9e3b7271a` 上补充只读写作预览。suggest 和 save 的请求与响应不变。
 
 122.4 在 `codex/122-integration@5d00f2aa5691186e74f3041ea65c25d9b8835d76` 的 122.3 样例树 `b34546c20127b2404635c8f107af155a11101db2` 上补充个人写作模型的图片和视频输入声明、原件解析与拒绝场景。正文接口和拼接提交格式保持不变。
 
@@ -62,8 +64,10 @@ bun run test:gate
 | `openai-responses`、`anthropic-messages` | 仅 `image` |
 | 其他已支持的语言模型协议 | 无 |
 
-- PUT /api/settings/save 在写入前拒绝非数组、重复、未知值与协议不支持的组合，整份设置不变。duplicate、unknown、protocol 沿用设置参数错误 HTTP 400、data 为 null。GET /api/settings/get 保留本人逐个模型的声明。保存响应的 data.models 与 GET /api/ai/models 在各自可见的模型上同步返回 writingInputs，按 providerId 和 modelId 配对，不含密钥。probe 对应 POST /api/providers/models，不返回写作能力，刷新列表不得覆盖已有声明。
+- PUT /api/settings/save 在写入前拒绝首尾含空白的模型 ID、非数组、重复、未知值与协议不支持的组合，整份设置不变。duplicate、unknown、protocol 沿用设置参数错误 HTTP 400、data 为 null。GET /api/settings/get 保留本人逐个模型的声明。保存响应的 data.models 与 GET /api/ai/models 在各自可见的模型上同步返回 writingInputs，按 providerId 和 modelId 配对，不含密钥。probe 对应 POST /api/providers/models，不返回写作能力，刷新列表不得覆盖已有声明。
 - reload 是独立画布种子。suggest 沿用 writing.suggest 的正文、画布身份和选区，仍只传 source、providerId、modelId、原始 prompt。存在提及时 prompt 须与已保存节点一致。服务端复核项目授权、文件与正文双版本、节点绑定和本人可用模型，直接按当前画布的 mentions 解析，核对每份结果的身份、版本及持有关系后才读取原件。客户端不传能力声明、媒体地址、字节或独立参考列表。版本或提示词失配沿用 409 FILE_VERSION_CONFLICT，撤权沿用 403 ACCESS_DENIED。
+- preview 调用 POST /api/workspaces/text/preview，请求体与 suggest 完全相同。两者先验项目权限，再核对本人可用模型和能力，共用正文、提及、授权、版本、持有和大小校验及错误语义。预览只返回展开的 prompt、实际指定的正文 text（起稿为空串，选段仅返回该段）和按发送顺序排列的 media 数组（先图片后视频，每项只含来源节点 sourceId、kind、当前节点名称 label、同类从 1 开始的编号 number）。预览不读取媒体原件，不返回存储地址或对象键，不调用供应商，不写入。已绑定但正文空白的文字参考同样返回 WAITING_FOR_INPUT。重新核对只更新就绪状态，不自动写作。失败重试保留同一正文身份和版本的选段，过期则需明确清除或重选。
+- openai-responses 写作只向 /responses 发送 input_text 和适用的 input_image（store=false），只接受完整成功的助手 output_text，不回退到其他协议。
 - 仅展开直接提及，文字来源按正文展开。图片和视频各自按 sourceId 首次提及顺序去重编号，重复位置复用原编号。样例展开为「结合图1、视频1和视频2，写出图1的夜色」。受控供应商应收到选区「🌙夜」、一份图片 sea 版本 2 和两份视频 film2 版本 2、film1 版本 1。按编号传入带实际 MIME 类型与完整原件内容的 SDK 图片块、视频块，不得用文件路径、外部链接、封面或抽帧代替。成功回传原 source 与建议 text，接受、放弃和冲突处理沿用 writing。
 - 按去重后的全部图片与视频原始字节累计，最大 **32 MiB**（33,554,432 字节，含上限），按原件大小计量，不计编码开销。分别用 1、15、16 MiB 验证可提交。tooLarge 在最后一份增加 1 字节，超限定位 v1 并提示缩小或移除素材。
 - 错误分支独立预置。waiting 移除 img 的输出并保留提及，返回 400 WAITING_FOR_INPUT，携带 nodeId 和 sourceId。incompatible 选择纯文字模型 plain。audio 将 story 的提示词改为「参考@旁白」，仅保留从 song 到 story 的提及 [2,5) 和对应入线。写作不支持音频。能力不符、音频或超限均返回 400 MODEL_INPUT_INVALID，携带 nodeId、sourceId 和 field（images、videos 或 audios）。所有预检失败均不调用模型、不写正文。恢复上游后由本人重新发起。

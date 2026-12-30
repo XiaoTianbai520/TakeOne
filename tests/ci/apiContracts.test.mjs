@@ -224,6 +224,20 @@ test("#122 写作请求只传原提示词与身份，直接提及按类型首次
     [["sea", 2], ["film2", 2], ["film1", 1]]);
 });
 
+test("#122 只读写作预览沿用建议请求，返回实际选段与按发送顺序去重的参考", () => {
+  const { preview, suggest } = samples("vision");
+  assert.deepEqual(preview?.request.body, suggest.request.body);
+  assert.deepEqual(exchange(preview, "POST", "/api/workspaces/text/preview"), {
+    prompt: "结合图1、视频1和视频2，写出图1的夜色",
+    text: "🌙夜",
+    media: [
+      { sourceId: "img", kind: "image", label: "海", number: 1 },
+      { sourceId: "v2", kind: "video", label: "镜头2", number: 1 },
+      { sourceId: "v1", kind: "video", label: "镜头1", number: 2 },
+    ],
+  });
+});
+
 test("#122 写作参考未就绪、能力不符、原件过大和音频不支持均定位到来源", () => {
   const v = samples("vision");
   const url = "/api/workspaces/text/suggest";
