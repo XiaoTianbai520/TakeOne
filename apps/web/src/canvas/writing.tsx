@@ -32,7 +32,9 @@ function selectedRange(el: HTMLElement, text: string) {
   return { start, end: start + range.toString().length };
 }
 
-export function TextBody({ node, single }: { node: CanvasNode; single: boolean }) {
+export function TextBody({ node, single, waitForText }: {
+  node: CanvasNode; single: boolean; waitForText: (sourceId?: string) => void;
+}) {
   const editor = useEditor();
   const { id: owner } = useUser();
   const path = String(node.data?.textPath ?? "");
@@ -217,6 +219,9 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       if (signal.aborted) return;
       const code = axios.isAxiosError(error) && error.response?.data?.data?.code;
       if (submitting && referenceKey && (code === "MODEL_INPUT_INVALID" || code === "WAITING_FOR_INPUT")) {
+        if (code === "WAITING_FOR_INPUT" && axios.isAxiosError(error)) {
+          waitForText(error.response?.data?.data?.sourceId);
+        }
         rejectInput({ key: referenceKey, message: errorText(error) });
       } else if (isTextVersionConflict(error)) {
         block(true);
@@ -280,7 +285,7 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         text: body.data?.text ?? "",
         rejected,
         clear: checked => rejectInput(previous => previous === checked ? undefined : previous),
-        reading, readError, reload,
+        reading, readError, reload, waitForText,
         remember: rememberSelection,
         submit: busy || conflict ? undefined : (key, revision) => void run(undefined, key, revision),
       }}>

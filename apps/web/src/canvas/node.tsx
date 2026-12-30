@@ -1,5 +1,5 @@
 import { Button } from "@heroui/react";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { getViewportForBounds, Handle, Position, useStore, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import { useGenerationTask } from "./generationTask";
 import { TextBody } from "./writing";
@@ -88,12 +88,19 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
   const locating = useCanvas(s => s.locateId === node.id);
   const single = useCanvas(s => s.selected?.size === 1 && s.selected.has(node.id));
   const waiting = useCanvas(s => waitingInputs(s.document, node.id).waiting);
+  // 已挂接的上游正文也可能为空。只在此卡片保留实际核对出的来源，不写入画布。
+  const [emptyText, waitForText] = useState<string>();
+  const linked = useCanvas(s => !!emptyText && s.document.edges.some(edge =>
+    edge.source === emptyText && edge.target === node.id) &&
+    s.document.nodes.some(item => item.id === emptyText && item.type === "textNode" && !!item.data?.textPath));
+  useEffect(() => { if (!linked) waitForText(undefined); }, [linked, emptyText]);
+  useEffect(() => { waitForText(undefined); }, [editor, node.id]);
   const { icon: Icon, output } = kind(node)!;
   const title = label(node);
   const file = getNodeOutputMedia(node);
   const url = useNodeUrl(file);
   const task = useGenerationTask(node);
-  const status = task.status || (waiting ? "等待输入" : "");
+  const status = task.status || (waiting || linked ? "等待输入" : "");
   return <article ref={card} className={"ws-node nc nc-card kind-" + output} data-selected={selected || undefined}
     style={{ width: node.width }}>
     {locating && (!file || url !== undefined || output === "audio") && <LocateCard key={url} id={node.id} card={card} />}
@@ -102,7 +109,7 @@ export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
       <h3 className="truncate" title={title}>{title}</h3>
       <AssetActions node={node} />
     </header>
-    {output === "text" ? <><TextBody node={node} single={single} />{single && <Resize node={node} />}</> : file ?
+    {output === "text" ? <><TextBody node={node} single={single} waitForText={waitForText} />{single && <Resize node={node} />}</> : file ?
       <div className="nc-media" onClick={e => {
         if (!single && !e.ctrlKey && !e.metaKey && !e.shiftKey) editor.store.getState().view?.select([node.id]);
       }}>

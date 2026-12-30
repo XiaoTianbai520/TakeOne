@@ -212,11 +212,15 @@ export function Composer({ node: rendered, task, writing, children }: {
       {more && <div className="nc-more">
         {form?.fields}
         <details>
-          <summary>模型输入预览</summary>
+          <summary onClick={event => {
+            if (!event.currentTarget.closest("details")?.open) checked.refresh?.();
+          }}>模型输入预览</summary>
           {writing ? <WritingPreview preview={checked.preview} selected={!!writing.source?.range}
             pending={checked.pending} hint={checked.hint} /> : selected && prompt.trim() ? refs.pending ? <p role="status">正在核对模型输入…</p> :
             !problem && <ModelInputPreview refs={refs} model={selected} /> :
             <p>{prompt || "暂无提示词"}</p>}
+          {checked.refresh && !checked.retry && <Button size="sm" variant="ghost" className="mt-2"
+            isDisabled={checked.pending} onClick={checked.refresh}>重新核对输入</Button>}
         </details>
       </div>}
     </section>

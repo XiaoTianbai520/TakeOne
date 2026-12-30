@@ -1,5 +1,6 @@
 import { hashKey, useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useReducer } from "react";
+import axios from "axios";
 import type { useTextModels } from "../assistant/modelPicker";
 import { errorText, request, useUser } from "../session";
 import type { WritingInput } from "../settings/providers";
@@ -25,6 +26,7 @@ export type WritingState = {
   readError: string;
   reload: () => void;
   remember: () => void;
+  waitForText: (sourceId?: string) => void;
   submit?: (key?: string, revision?: string) => void;
 };
 
@@ -67,8 +69,10 @@ export function useWritingPreview(writing: WritingState | undefined, sources: Ca
   const data = remote && !local && source && model && revision && editor.fileId && prompt.trim() ? {
     source: { ...source, canvas: editor.identity() }, prompt, providerId:model.providerId, modelId:model.modelId,
   } : undefined;
+  // 同一画布版本下协作者也能单独更新上游正文。展开或手动核对使用新查询，旧结果不再可见。
+  const [attempt, recheck] = useReducer(n => n + 1, 0);
   const check = useQuery({
-    queryKey: ["writingPreview", id, data, key],
+    queryKey: ["writingPreview", id, data, key, attempt],
     queryFn: ({ signal }) => request<Preview>({ url:"/api/workspaces/text/preview", method:"POST", data, signal }),
     enabled: !!data && !rejection,
     retry: false,
@@ -78,9 +82,14 @@ export function useWritingPreview(writing: WritingState | undefined, sources: Ca
   });
   const failed = data && check.isError && !check.isFetching;
   const remember = writing?.remember;
+  const waitForText = writing?.waitForText;
+  const failure = failed && axios.isAxiosError(check.error) ? check.error.response?.data?.data : undefined;
+  const verified = !!data && !rejection && check.isSuccess && !check.isFetching;
   useEffect(() => {
     if (failed) remember?.();
-  }, [failed, remember]);
+    if (failure?.code === "WAITING_FOR_INPUT") waitForText?.(failure.sourceId);
+    else if (verified) waitForText?.();
+  }, [failed, failure, remember, verified, waitForText]);
   const problem = writing?.readError || local || (failed ? errorText(check.error) : rejection?.message ?? "");
   const pending = !!data && check.isFetching;
   const hint = writing?.reading ? "正在读取正文…" : problem || !source ? "解决以上问题后可预览"
@@ -103,7 +112,8 @@ export function useWritingPreview(writing: WritingState | undefined, sources: Ca
     };
   }
   const submit = preview && writing?.submit ? () => writing.submit?.(key, remote ? revision : undefined) : undefined;
-  return { problem, pending, preview, retry, submit, hint };
+  const refresh = data && sources.some(item => item.type === "textNode") ? retry ?? recheck : undefined;
+  return { problem, pending, preview, retry, submit, hint, refresh };
 }
 
 export function WritingPreview({ preview, selected, pending, hint }: {
