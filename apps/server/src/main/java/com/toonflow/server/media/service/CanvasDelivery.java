@@ -12,9 +12,9 @@ import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspacefile.CanvasConnections;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.CanvasMediaWriter;
 import com.toonflow.server.service.workspacefile.CanvasMentions;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
@@ -29,11 +29,13 @@ public class CanvasDelivery {
     private final ProjectAccessService projects;
     private final CanvasMedia media;
     private final WorkspaceFileService files;
+    private final CanvasMediaWriter writer;
     private final ObjectMapper json;
     private final MediaGenerationTaskMapper tasks;
 
     CanvasDelivery(ProjectAccessService projects, CanvasMedia media, WorkspaceFileService files,
-                   ObjectMapper json, MediaGenerationTaskMapper tasks) {
+                   ObjectMapper json, MediaGenerationTaskMapper tasks, CanvasMediaWriter writer) {
+        this.writer = writer;
         this.projects = projects;
         this.media = media;
         this.files = files;
@@ -55,38 +57,22 @@ public class CanvasDelivery {
         long project = task.getProjectId(), user = task.getUserId();
         projects.authorizeCanvas(project, user);
         projects.lockMembership(project, user);
-        String resultId = UUID.randomUUID().toString();
-        // 文件已删除或同名重建时只交付历史，不能按路径写进新画布。
-        var stale = json.createObjectNode().put("assetId", asset.id()).put("mimeType", asset.mimeType())
-                .put("url", "/api/asset-library/assets/" + asset.id() + "/content")
-                .put("resultId", resultId).put("version", asset.version());
-        if (asset.durationMs() != null) stale.put("durationMs", asset.durationMs());
+        var command = new CanvasMediaWriter.GenerationCommand(project, user, path, fileId, nodeId,
+                task.getMediaType(), snapshot.path("markerId").asText(), task.getIdempotencyKey(),
+                snapshot.path("previous"), asset);
         try {
-            if (!lock(project, path, fileId) || !snapshot.path("markerId").asText().equals(media.markerId(fileId, nodeId))) return stale;
-            var file = files.readSnapshot(project, path, null, user, fileId, null);
-            var document = CanvasMedia.requireDocument(json.readTree(file.text()));
-            var node = (ObjectNode) CanvasMentions.validate(document).get(nodeId);
-            if (node == null || !task.getMediaType().equals(CanvasMentions.outputOf(node))
-                    || node.at("/data/generation/owner").asLong() != user
-                    || !task.getIdempotencyKey().equals(node.at("/data/generation/key").textValue())
-                    || !snapshot.path("previous").equals(node.at("/data/outputs"))) return stale;
-            var value = media.attach(fileId, node, asset, null);
-            byte[] bytes = json.writeValueAsBytes(document);
-            files.write(project, path, user, new ByteArrayInputStream(bytes), bytes.length, false,
-                    file.revision(), "utf-8", fileId, null);
-            return value.deepCopy().put("assetId", asset.id());
+            var receipt = json.createObjectNode().put("assetId", asset.id()).put("mimeType", asset.mimeType())
+                    .put("version", asset.version());
+            if (asset.durationMs() != null) receipt.put("durationMs", asset.durationMs());
+            return switch (writer.deliverGeneration(command)) {
+                case CanvasMediaWriter.Delivered result ->
+                        receipt.put("resultId", result.resultId()).put("url", result.url());
+                case CanvasMediaWriter.HistoryOnly ignored ->
+                        receipt.put("resultId", UUID.randomUUID().toString())
+                                .put("url", "/api/asset-library/assets/" + asset.id() + "/content");
+            };
         } catch (IOException ex) {
             throw new BusinessException(500, "写入画布失败", Map.of("code", "CANVAS_DELIVERY_FAILED"));
-        }
-    }
-
-    private boolean lock(long project, String path, String fileId) {
-        try {
-            media.lockFile(fileId, project, path, null);
-            return true;
-        } catch (BusinessException changed) {
-            if (changed.getStatus() != 409) throw changed;
-            return false;
         }
     }
 
@@ -102,7 +88,7 @@ public class CanvasDelivery {
         long project = access.projectId(), user = access.userId();
         projects.authorizeCanvas(project, user);
         projects.lockMembership(project, user);
-        if (!lock(project, path, fileId)) throw missing();
+        if (!media.lockIfCurrent(fileId, project, path, null)) throw missing();
         var file = files.readSnapshot(project, path, null, user, fileId, null);
         var node = CanvasMentions.validate(CanvasMedia.requireDocument(json.readTree(file.text()))).get(nodeId);
         if (node == null) throw missing();

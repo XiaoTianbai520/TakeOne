@@ -1,17 +1,14 @@
 package com.toonflow.server.service.asset;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetRepository.AssetRow;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
-import com.toonflow.server.service.workspacefile.FileWriteResult;
+import com.toonflow.server.service.workspacefile.CanvasMediaWriter;
+import com.toonflow.server.service.workspacefile.TextSnapshotView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspacefile.WorkspacePaths;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,22 +41,20 @@ public class CanvasPlacementService {
     private final AssetLibraryService library;
     private final AssetRepository assets;
     private final WorkspaceFileService files;
-    private final CanvasMedia media;
+    private final CanvasMediaWriter writer;
     private final GenerationReferences references;
-    private final ReferencePlacement referencePlacement;
 
     public CanvasPlacementService(JdbcTemplate jdbc, ObjectMapper mapper, ProjectAccessService projects,
-            AssetLibraryService library, AssetRepository assets, WorkspaceFileService files, CanvasMedia media,
-            GenerationReferences references, ReferencePlacement referencePlacement) {
+            AssetLibraryService library, AssetRepository assets, WorkspaceFileService files, CanvasMediaWriter writer,
+            GenerationReferences references) {
         this.references = references;
-        this.referencePlacement = referencePlacement;
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.projects = projects;
         this.library = library;
         this.assets = assets;
         this.files = files;
-        this.media = media;
+        this.writer = writer;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -69,7 +64,7 @@ public class CanvasPlacementService {
         String path = WorkspacePaths.requireFile(request.path());
         if (request.targetNodeId() != null && (request.targetNodeId().isBlank() || request.create()
                 || request.reference() != null || request.sources() == null || request.sources().size() != 1
-                || request.expectedRevision() == null || request.expectedFileId() == null)) throw invalidTarget();
+                || request.expectedRevision() == null || request.expectedFileId() == null)) throw CanvasMedia.invalidTarget();
         if (!path.toLowerCase(Locale.ROOT).endsWith(".json") || path.startsWith(".agent/")
                 || path.toLowerCase(Locale.ROOT).startsWith("assets/")
                 || request.idempotencyKey() == null || !request.idempotencyKey().matches("[a-zA-Z0-9_.:-]{1,128}")
@@ -89,9 +84,9 @@ public class CanvasPlacementService {
         String target = null;
         if (!request.create()) {
             target = request.expectedFileId();
-            var snapshot = snapshot(project, path, user, target, request.expectedRevision(), false);
+            var snapshot = preview(project, user, new CanvasMediaWriter.ExistingCanvas(path, target, request.expectedRevision()));
             var doc = CanvasMedia.requireDocument(mapper.readTree(snapshot.text()));
-            if (request.targetNodeId() != null) target(doc, request.targetNodeId(), rows.getFirst().mediaType());
+            if (request.targetNodeId() != null) CanvasMedia.requireTarget(doc, request.targetNodeId(), rows.getFirst().mediaType());
         }
         jdbc.update("""
                 INSERT INTO canvas_placement(token, user_id, project_id, operation_key, request_json,
@@ -110,30 +105,15 @@ public class CanvasPlacementService {
                 rows.stream().map(AssetRow::displayName).toList(), List.of(), members);
     }
 
-    private com.toonflow.server.service.workspacefile.TextSnapshotView snapshot(
-            long project, String path, long user, String file, String revision, boolean lock) throws IOException {
-        if (!revision.matches("[1-9][0-9]{0,17}")) throw invalid("请提供画布版本号");
-        // 预检不先锁文件，避免与同一操作键的确认事务形成相反锁序。
-        if (lock) media.lockFile(file, project, path, Long.valueOf(revision));
+    // 预检不先锁文件，避免与同一操作键的确认事务形成相反锁序。
+    private TextSnapshotView preview(
+            long project, long user, CanvasMediaWriter.ExistingCanvas target) throws IOException {
         try {
-            return files.readSnapshot(project, path, null, user, file, revision);
+            return files.readSnapshot(project, target.path(), null, user, target.fileId(), target.revision());
         } catch (BusinessException e) {
             if (e.getStatus() != 404) throw e;
             throw new BusinessException(409, "目标画布已变化，请重新打开", Map.of("code", "FILE_VERSION_CONFLICT"));
         }
-    }
-
-    private static ObjectNode target(ObjectNode document, String id, String kind) {
-        for (var node : document.path("nodes")) {
-            if (!id.equals(node.path("id").textValue())) continue;
-            if (!(kind + "Node").equals(node.path("type").textValue())) throw invalidTarget();
-            return (ObjectNode) node;
-        }
-        throw new BusinessException(409, "目标节点已变化，请重新打开", Map.of("code", "FILE_VERSION_CONFLICT"));
-    }
-
-    private static BusinessException invalidTarget() {
-        return new BusinessException(400, "请选择一份与目标节点类型相同的媒体", Map.of("code", "INVALID_TARGET"));
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -168,7 +148,14 @@ public class CanvasPlacementService {
         for (int i = 0; i < checked.size(); i++) {
             if (!locked.get(i).objectKey().equals(checked.get(i).objectKey())) throw conflict("原件内容已变更");
         }
-        Result result = append(user, request, plan.fileId(), locked);
+        CanvasMediaWriter.PlacementTarget target = request.create()
+                ? new CanvasMediaWriter.NewCanvas(request.path())
+                : new CanvasMediaWriter.ExistingCanvas(request.path(), plan.fileId(), request.expectedRevision());
+        CanvasMediaWriter.PlacementSource source = request.reference() == null
+                ? new CanvasMediaWriter.Assets(locked, request.targetNodeId())
+                : new CanvasMediaWriter.DirectReference(request.reference());
+        var saved = writer.place(new CanvasMediaWriter.PlacementCommand(project, user, target, source));
+        var result = new Result(project, saved.path(), saved.revision(), saved.nodeIds());
         if (jdbc.update("""
                 UPDATE canvas_placement SET result_json=?
                 WHERE token=? AND result_json IS NULL AND expires_at > clock_timestamp()
@@ -209,73 +196,6 @@ public class CanvasPlacementService {
             rows.add(row);
         }
         return rows;
-    }
-
-    private Result append(long user, Request request, String fileId, List<AssetRow> rows) throws IOException {
-        long project = request.projectId();
-        String path = request.path();
-        ObjectNode document;
-        String revision;
-        if (request.create()) {
-            document = mapper.createObjectNode().put("toonflowCanvas", true);
-            document.putArray("nodes");
-            document.putArray("edges");
-            document.putObject("viewport").put("x", 0).put("y", 0).put("zoom", 1);
-            var created = write(user, request, document, null, null);
-            fileId = created.id();
-            revision = created.revision();
-        } else {
-            revision = request.expectedRevision();
-            document = CanvasMedia.requireDocument(mapper.readTree(snapshot(project, path, user, fileId, revision, true).text()));
-        }
-        Set<String> names = CanvasMedia.names(document);
-        List<String> ids = new ArrayList<>();
-        ArrayNode nodes = (ArrayNode) document.get("nodes");
-        JsonNode viewport = document.get("viewport");
-        double zoom = viewport.path("zoom").asDouble();
-        double x = (440 - viewport.path("x").asDouble()) / zoom;
-        double y = (220 - viewport.path("y").asDouble()) / zoom;
-        if (!Double.isFinite(x) || !Double.isFinite(y) || Math.abs(x) > 1e12 || Math.abs(y) > 1e12) {
-            throw invalid("画布视角超出范围");
-        }
-        if (request.reference() != null) {
-            var ref = references.select(user, request.reference(), true);
-            while (occupied(nodes, x, y)) x += 336;
-            var node = referencePlacement.append(fileId, document, names, x, y, ref);
-            ids.add(node.get("id").textValue());
-        }
-        for (var source : rows) {
-            ObjectNode node;
-            if (request.targetNodeId() != null) {
-                node = target(document, request.targetNodeId(), source.mediaType());
-            } else {
-                String base = source.displayName();
-                int dot = base.lastIndexOf('.');
-                if (dot > 0 && !base.substring(0, dot).isBlank()) base = base.substring(0, dot).strip();
-                while (occupied(nodes, x, y)) x += 336;
-                node = CanvasMedia.addNode(document, UUID.randomUUID().toString(), source.mediaType(),
-                        CanvasMedia.allocate(names, base), x, y);
-            }
-            media.attach(fileId, node, source, null);
-            ids.add(node.path("id").textValue());
-        }
-        var written = write(user, request, document, revision, fileId);
-        return new Result(project, path, written.revision(), ids);
-    }
-
-    static boolean occupied(ArrayNode nodes, double x, double y) {
-        for (var node : nodes) {
-            if (!node.has("parentNode") && Math.abs(node.at("/position/x").asDouble() - x) < 320
-                    && Math.abs(node.at("/position/y").asDouble() - y) < 300) return true;
-        }
-        return false;
-    }
-
-    private FileWriteResult write(long user, Request request, ObjectNode document, String revision, String id)
-            throws IOException {
-        byte[] bytes = mapper.writeValueAsBytes(document);
-        return files.write(request.projectId(), request.path(), user, new ByteArrayInputStream(bytes),
-                bytes.length, id == null, revision, "utf-8", id, null);
     }
 
     private static BusinessException invalid(String message) {
