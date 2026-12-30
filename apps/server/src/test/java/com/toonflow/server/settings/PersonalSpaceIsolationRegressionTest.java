@@ -189,6 +189,23 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
         assertThat(dataDirectory.resolve("AGENTS.md")).doesNotExist();
     }
 
+    @Test
+    @Order(20)
+    void nodeMenuAcceptsOnlyOrdinaryNodesIncludingNestedItems() throws Exception {
+        var menu = List.of("textNode", "imageNode", "videoNode", "audioNode");
+        String route = "/api/settings/save";
+        var saved = userA.request("PUT", route, Map.of("settings", Map.of("general", Map.of("nodeMenu", menu))));
+        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
+        for (String old : List.of("imageGenerationNode", "videoGenerationNode", "audioGenerationNode",
+                "subjectNode", "videoEditorNode")) {
+            var nested = List.of(Map.of("id", "group:g", "label", "旧菜单", "children", List.of(Map.of("type", old))));
+            var rejected = userA.request("PUT", route, Map.of("settings", Map.of("general", Map.of("nodeMenu", nested))));
+            assertThat(rejected.status()).as(old).isEqualTo(400);
+            assertThat(rejected.errorCode()).isEqualTo("UNSUPPORTED_FIELD");
+            assertThat(rejected.dataText("field")).isEqualTo("settings.general.nodeMenu[0].children[0].type");
+        }
+    }
+
     private void seedMediaProvider(TestHttp user, String providerId) throws Exception {
         String source = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
                 "id", providerId, "label", providerId, "baseUrl", "https://93.184.216.34",

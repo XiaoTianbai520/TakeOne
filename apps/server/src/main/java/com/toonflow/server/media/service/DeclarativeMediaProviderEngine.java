@@ -76,7 +76,6 @@ public class DeclarativeMediaProviderEngine {
         this(providerMapper, pathSandbox, objectMapper, new MediaNetworkGuard(allowPrivateNetwork), null, null);
     }
 
-    private SubjectFrames subjectFrames;
     private GenerationInputs generationInputs;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -84,11 +83,6 @@ public class DeclarativeMediaProviderEngine {
         this.generationInputs = inputs;
     }
 
-
-    @org.springframework.beans.factory.annotation.Autowired
-    void setSubjectFrames(SubjectFrames subjectFrames) {
-        this.subjectFrames = subjectFrames;
-    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public DeclarativeMediaProviderEngine(
@@ -219,7 +213,6 @@ public class DeclarativeMediaProviderEngine {
                 MediaInputs inputs = MediaInputs.resolve(template, model);
                 if (inputs.modes().isEmpty() || MediaInputs.missingKey(template, model, provider.getConfig())) continue;
                 item.put("mode", inputs.modes());
-                item.put("batch", inputs.batch());
                 var body = MediaInputs.endpoint(template, model).path("body");
                 item.put("negativePromptEnabled", MediaInputs.binds(body, "negativePrompt"));
                 item.put("audioControls", List.of("speed", "volume", "pitch").stream()
@@ -322,7 +315,7 @@ public class DeclarativeMediaProviderEngine {
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback,
             Consumer<Map<String, Object>> debugTrace) {
-        return executeGeneration(userId, workspaceRoot, mediaType, requestPayload, null, List.of(),
+        return executeGeneration(userId, workspaceRoot, mediaType, requestPayload, null,
                 progressCallback, externalTaskIdCallback, debugTrace, null);
     }
 
@@ -334,7 +327,7 @@ public class DeclarativeMediaProviderEngine {
             Path workspaceRoot,
             String mediaType,
             JsonNode requestPayload,
-            MediaGenerationTask pinnedTask, List<CanvasPreview.Frame> frames,
+            MediaGenerationTask pinnedTask,
             IntConsumer progressCallback,
             Consumer<String> externalTaskIdCallback,
             Consumer<Map<String, Object>> debugTrace,
@@ -406,7 +399,7 @@ public class DeclarativeMediaProviderEngine {
         if (!format.isBlank()) {
             validateInputFormat(endpoint);
             CloudMediaInputs inputs = new CloudMediaInputs(workspaceFiles, userId,
-                    pinnedTask == null ? null : pinnedTask.getProjectId(), frames,
+                    pinnedTask == null ? null : pinnedTask.getProjectId(),
                     pinnedTask == null || generationInputs == null ? null : path -> generationInputs.open(pinnedTask, path));
             String serviceUrl = baseUrl;
             editImage = inputs.prepare(format, mediaType, requestPayload, vars,
@@ -1052,39 +1045,8 @@ public class DeclarativeMediaProviderEngine {
     private CanvasPreview preview(long userId, long projectId, String type, JsonNode request, CanvasInput original,
                                   MediaInputs capabilities, String revision, String transcript,
                                   java.util.function.Function<ObjectNode, String> render) {
-        List<CanvasPreview.Frame> frames = List.of();
         CanvasInput input = original;
-        if (type.equals("image") && !original.videos().isEmpty() && capabilities.max("video") == 0
-                && original.videos().stream().allMatch(ref -> "主体视频".equals(ref.role()))
-                && original.images().size() + original.videos().size() <= capabilities.maxImages(type)) {
-            frames = subjectFrames.extract(userId, projectId, original.videos());
-            var replacements = new LinkedHashMap<String, CanvasInput.File>();
-            for (var frame : frames) {
-                replacements.put(frame.sourceId(), new CanvasInput.File("keyframe:" + frame.sha256(), "image/jpeg"));
-            }
-            input = original.withFrames(replacements);
-        }
         ObjectNode fields = objectMapper.createObjectNode().put("prompt", input.prompt()).put("revision", revision);
-        if (input.images().stream().anyMatch(item -> "首帧".equals(item.role()) || "尾帧".equals(item.role()))) {
-            if (!type.equals("video") || !input.audios().isEmpty() || !input.videos().isEmpty()) throw CanvasInput.invalid();
-            for (var item : input.images()) {
-                String key = switch (item.role()) {
-                    case "首帧" -> "firstFrame";
-                    case "尾帧" -> "lastFrame";
-                    default -> throw CanvasInput.invalid();
-                };
-                if (fields.has(key)) throw CanvasInput.invalid();
-                fields.putObject(key).put("path", item.file().url());
-            }
-            boolean first = fields.has("firstFrame"), last = fields.has("lastFrame");
-            var modes = first ? last ? List.of("startEndRequired", "endFrameOptional")
-                    : List.of("singleImage", "endFrameOptional") : List.of("startFrameOptional");
-            var mode = capabilities.modes().stream().filter(item -> modes.contains(item.asText())).findFirst()
-                    .orElseThrow(() -> new BusinessException(400, "当前模型不支持原有的首尾帧用途", null));
-            fields.set("mode", mode);
-            String text = render.apply(((ObjectNode) request).deepCopy().setAll(fields));
-            return new CanvasPreview(fields, text, input.images(), input.videos(), input.audios(), frames, "");
-        }
         if (!input.images().isEmpty()) {
             var images = fields.putArray("images");
             input.images().forEach(image -> images.addObject().put("path", image.file().url()));
@@ -1097,10 +1059,6 @@ public class DeclarativeMediaProviderEngine {
         for (var audio : input.audios()) {
             var file = fields.withArray("audios").addObject().put("path", audio.file().url());
             if (transcript != null) file.put("transcript", transcript);
-            if (CanvasInput.VOICE.equals(audio.role())) {
-                file.put("role", "reference_voice");
-                voices++;
-            }
         }
         int count = input.images().size();
         if (count == 0 && input.videos().isEmpty() && input.audios().isEmpty()) {
@@ -1109,13 +1067,22 @@ public class DeclarativeMediaProviderEngine {
             var mode = capabilities.referenceMode(type, count, input.videos().size(), input.audios().size() - voices, voices);
             if (mode == null) {
                 String problem = CanvasPreview.conflict(input, type, capabilities);
-                return new CanvasPreview(fields, "", input.images(), input.videos(), input.audios(), frames, problem);
+                String field = input.images().size() > capabilities.maxImages(type) ? "images"
+                        : input.videos().size() > capabilities.max("video") ? "videos"
+                        : !input.audios().isEmpty() ? "audios" : !input.videos().isEmpty() ? "videos" : "images";
+                var refs = switch (field) {
+                    case "images" -> input.images();
+                    case "videos" -> input.videos();
+                    default -> input.audios();
+                };
+                throw new BusinessException(400, problem, Map.of("code", "MODEL_INPUT_INVALID", "field", field,
+                        "nodeId", request.at("/canvasInput/nodeId").asText(), "sourceId", refs.getLast().sourceId()));
             }
             fields.set("mode", mode);
         }
         ObjectNode payload = ((ObjectNode) request).deepCopy().setAll(fields);
         String text = render.apply(payload);
-        return new CanvasPreview(fields, text, input.images(), input.videos(), input.audios(), frames, "");
+        return new CanvasPreview(fields, text, input.images(), input.videos(), input.audios(), "");
     }
 
     // 与执行共用模板渲染器。只渲染提示词位置，绝不把配置、认证头或整个请求体回显给页面。
@@ -1206,6 +1173,7 @@ public class DeclarativeMediaProviderEngine {
 
     private Map<String, Object> buildContextVars(AiMediaProvider provider, Map<String, Object> reqMap) {
         Map<String, Object> vars = new LinkedHashMap<>(reqMap);
+        vars.put("n", 1);
         Map<String, Object> cfg = provider.getConfig() != null && provider.getConfig().isObject()
                 ? objectMapper.convertValue(provider.getConfig(), LinkedHashMap.class)
                 : Map.of();

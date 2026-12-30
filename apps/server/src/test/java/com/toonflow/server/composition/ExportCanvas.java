@@ -12,14 +12,20 @@ import com.toonflow.server.storage.StorageObjectKeys;
 import com.toonflow.server.support.TestHttp;
 import java.time.OffsetDateTime;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 使用真实的画布、选材确认和文件版本。请求格式与网页 buildCompositionExportPayload 一致。 */
+/** 使用真实画布和授权放入回执提取节点与结果绑定。 */
 record ExportCanvas(TestHttp user, long project, String path, JsonNode snapshot, ObjectNode document) {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String PLACE = "/api/asset-library/placements";
+
+    static JsonNode example(String name) throws java.io.IOException {
+        return JSON.readTree(
+                Path.of("../../docs/api/122/splice.json").toFile()).required(name);
+    }
 
     static JsonNode ok(TestHttp.Response result) {
         assertThat(result.status()).as(result.raw()).isEqualTo(200);
@@ -30,20 +36,18 @@ record ExportCanvas(TestHttp user, long project, String path, JsonNode snapshot,
         String path = UUID.randomUUID() + ".json";
         var created = ok(user.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path + "&exclusive=true",
                 """
-                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[
-                 {"id":"cut","type":"videoEditorNode","position":{"x":480,"y":20},"data":{"label":"剪辑器"}}
-                ],"edges":[]}
+                {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[],"edges":[]}
                 """.getBytes(StandardCharsets.UTF_8)));
         if (sources.length == 0) return open(user, project, path);
         var request = Map.of("projectId", project, "path", path, "expectedFileId", created.get("id"),
                 "expectedRevision", created.get("revision"), "idempotencyKey", UUID.randomUUID().toString(),
-                "editorId", "cut", "sources", List.of(sources));
+                "create", false, "sources", List.of(sources));
         var plan = ok(user.request("POST", PLACE + "/prepare", request));
         ok(user.request("POST", PLACE, Map.of("token", plan.get("token"), "confirm", true)));
         return open(user, project, path);
     }
 
-    /** 与 #117 采用版本用例相同的受控生成任务输出及项目交付文件。 */
+    /** 受控的模型生成历史，随后仍须通过选材确认放入画布。 */
     static JsonNode generated(TestHttp creator, long userId, long project, AssetRepository assets, ObjectStorage storage,
                               String task, int index, byte[] bytes, long duration) throws Exception {
         var id = UUID.randomUUID();
@@ -56,18 +60,7 @@ record ExportCanvas(TestHttp user, long project, String path, JsonNode snapshot,
                 320, 180, duration, null, "[]", false, "ready", 1, null, null, null, null, null, null, null,
                 task, "{}", userId, now, now, null, null, false);
         assets.insertGeneratedAsset(asset, "{\"originalPrompt\":\"仅模型作品原文\"}", index);
-        ok(creator.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + file, bytes));
-        return JSON.createObjectNode().put("url", file).put("assetId", id.toString())
-                .put("mimeType", "video/mp4").put("durationMs", duration);
-    }
-
-    ExportCanvas connect(JsonNode... outputs) throws Exception {
-        var shot = document.withArray("nodes").addObject().put("id", "shot").put("type", "videoGenerationNode");
-        shot.putObject("position").put("x", -200).put("y", 0);
-        shot.putObject("data").put("label", "镜一").putArray("candidates").addAll(List.of(outputs));
-        document.withArray("edges").addObject().put("id", "v").put("source", "shot")
-                .put("sourceHandle", "video").put("target", "cut").put("targetHandle", "in");
-        return save();
+        return JSON.createObjectNode().put("id", id.toString()).put("version", 1);
     }
 
     static ExportCanvas open(TestHttp user, long project, String path) throws Exception {
@@ -78,7 +71,6 @@ record ExportCanvas(TestHttp user, long project, String path, JsonNode snapshot,
 
     String fileId() { return snapshot.get("fileId").asText(); }
     String revision() { return snapshot.get("revision").asText(); }
-    ObjectNode draft() { return (ObjectNode) document.at("/nodes/0/data"); }
 
     ExportCanvas save() throws Exception {
         ok(user.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=" + path
@@ -86,53 +78,22 @@ record ExportCanvas(TestHttp user, long project, String path, JsonNode snapshot,
         return open(user, project, path);
     }
 
-    private static long ms(JsonNode clip, String field) {
-        return Math.round(clip.path(field).asDouble() * 1000);
-    }
-
     ObjectNode request() {
         var body = JSON.createObjectNode().put("projectId", project).put("canvasPath", path)
-                .put("canvasFileId", fileId()).put("canvasRevision", revision()).put("editorNodeId", "cut")
-                .put("name", "剪辑器 · 成片").put("idempotencyKey", UUID.randomUUID().toString());
-        var settings = draft().get("exportSettings");
-        boolean hd = "720P".equals(settings.get("resolution").asText());
-        body.putObject("output").put("format", "mp4").put("width", hd ? 1280 : 1920).put("height", hd ? 720 : 1080)
-                .put("fps", settings.get("fps").asInt());
-        long duration = 0;
+                .put("canvasFileId", fileId()).put("canvasRevision", revision()).put("keepOriginalAudio", true)
+                .put("aspectRatio", "16:9");
         var clips = body.putArray("clips");
-        for (var clip : draft().get("videoClips")) {
-            long trim = ms(clip, "trimStartSec");
-            long length = ms(clip, "trimEndSec") - trim;
-            boolean muted = clip.get("muted").asBoolean();
-            var item = clips.addObject().put("id", clip.get("id").asText()).put("startMs", duration)
-                    .put("trimStartMs", trim).put("durationMs", length).put("sourceCanvasId", fileId())
-                    .put("sourceNodeId", clip.get("sourceNodeId").asText()).put("muted", muted)
-                    .put("adoptedVersion", clip.get("adoptedVersion").asLong())
-                    .put("volume", muted ? 0 : clip.get("volume").asDouble());
-            if (clip.has("adoptedAssetId")) item.set("assetId", clip.get("adoptedAssetId"));
-            duration += length;
+        for (var node : document.get("nodes")) {
+            var value = node.at("/data/outputs/video/value");
+            if (value.isMissingNode()) continue;
+            clips.addObject().put("nodeId", node.get("id").asText()).put("resultId", value.get("resultId").asText())
+                    .put("version", value.get("version").asLong()).put("startMs", 0)
+                    .put("endMs", value.get("durationMs").asLong());
         }
-        var audio = body.putArray("audio");
-        for (var clip : draft().get("audioClips")) {
-            long start = ms(clip, "startTimeSec");
-            long length = ms(clip, "durationSec");
-            boolean muted = clip.get("muted").asBoolean();
-            var item = audio.addObject().put("id", clip.get("id").asText()).put("trackId", clip.get("trackId").asText())
-                    .put("sourceCanvasId", fileId()).put("sourceNodeId", clip.get("sourceNodeId").asText())
-                    .put("startMs", start).put("durationMs", length).put("muted", muted)
-                    .put("volume", muted ? 0 : Math.round(clip.get("volume").asDouble() * 10) / 1000.0)
-                    .put("fadeInMs", ms(clip, "fadeInSec")).put("fadeOutMs", ms(clip, "fadeOutSec"));
-            if (clip.has("assetId")) item.set("assetId", clip.get("assetId"));
-            duration = Math.max(duration, start + length);
-        }
-        var cues = body.putArray("subtitles");
-        for (var cue : draft().get("subtitles")) {
-            long start = ms(cue, "startTimeSec");
-            long length = ms(cue, "durationSec");
-            cues.addObject().put("id", cue.get("id").asText()).put("text", cue.get("text").asText())
-                    .put("startMs", start).put("durationMs", length);
-            duration = Math.max(duration, start + length);
-        }
-        return body.put("durationMs", duration);
+        return body;
+    }
+
+    static TestHttp.Response submit(TestHttp actor, ObjectNode request, String key) throws Exception {
+        return actor.request("POST", "/api/compositions", request, Map.of("Idempotency-Key", key));
     }
 }

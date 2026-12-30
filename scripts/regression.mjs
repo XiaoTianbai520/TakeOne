@@ -8,42 +8,55 @@ const suites = {
     java: [
       "AdminGovernanceRegressionTest", "ProjectRbacRegressionTest", "ProjectAssetScopeIntegrationTest", "AssetDeleteConfirmationIntegrationTest",
       "PersonalSpaceIsolationRegressionTest", "AgentLibraryReuseRuntimeIntegrationTest",
+      "AssetLibraryIntegrationTest", "AssetBrowserTransferIntegrationTest", "AgentAssetToolAuthorizationTest",
+      "AssetDeleteAssistantIntegrationTest",
     ],
-    browser: ["admin", "projects", "files", "uploads", "cutover"],
+    browser: ["auth", "personal", "admin", "projects", "files", "uploads", "cutover", "savedWork", "personalSubject", "personalMedia", "composition"],
+    root: ["assetBrowserTransfer"],
   },
   consistency: {
     java: [
       "WorkspaceFileIntegrationTest", "AssetCopyUpdateIntegrationTest", "StorageLifecycleIntegrationTest",
-      "CompositionInputProtectionIntegrationTest", "GeneratedAssetCaptureIntegrationTest",
+      "CompositionInputProtectionIntegrationTest", "GeneratedAssetCaptureIntegrationTest", "CanvasTextIntegrationTest", "CanvasMediaTest",
+      "CompositionIntegrationTest", "ExportIntegrationTest", "CutoverIntegrationTest", "CutoverManifestIntegrationTest",
     ],
-    browser: ["files", "script", "assistantDelivery", "placement", "references"],
+    browser: ["appearance", "files", "script", "assistantDelivery", "placement", "references", "canvas", "canvasMedia", "cutover",
+      "subject", "subjectLinks", "subjectMedia", "pairedWorkflow", "pairedExport", "composition"],
   },
   generation: {
     java: ["GeneratedAssetCaptureIntegrationTest", "GeneratedAssetCaptureWiringIntegrationTest",
-      "MediaCapabilitiesIntegrationTest"],
-    browser: ["generation", "modelInput", "mentions", "references", "draft", "assistantGeneration"],
+      "MediaCapabilitiesIntegrationTest", "MediaPhase3Test", "WorkflowSnapshotIntegrationTest", "GeneratedAssetCaptureComfyUiIntegrationTest",
+      "ComfyUiTaskQueueIntegrationTest", "ComfyUiDynamicBindingsIntegrationTest", "ComfyUiWorkflowIntegrationTest",
+      "ComfyUiBreezeTtsIntegrationTest", "ComfyUiMiniMaxH3IntegrationTest", "CompositionIntegrationTest", "ExportIntegrationTest"],
+    browser: ["media", "comfy", "generation", "modelInput", "mentions", "references", "draft", "assistantGeneration",
+      "modelSwitch", "avGeneration", "subjectVideoInput", "subject", "subjectMedia", "comfyQueue", "pairedWorkflow", "pairedExport"],
+    root: ["comfyuiBreezeTts", "comfyuiDynamicBindings", "comfyuiQwen", "comfyuiMiniMaxH3"],
   },
   autonomy: {
-    java: ["GeneratedTextCaptureIntegrationTest", "AgentNdjsonEmitterTest", "MultiAgentOrchestrationTest"],
-    browser: ["assistant", "autonomy", "autonomousQuota", "autonomousSelection", "assistantSubject"],
+    java: ["GeneratedTextCaptureIntegrationTest", "AgentNdjsonEmitterTest", "MultiAgentOrchestrationTest",
+      "CanvasCallBridgeTest", "StoryboardIntegrationTest", "ConversationApprovalIntegrationTest", "ConversationPolicyTest", "CompositionAssistantIntegrationTest"],
+    browser: ["assistant", "autonomy", "autonomousQuota", "autonomousSelection", "assistantSubject",
+      "assetSearch", "composition", "pairedWorkflow"],
   },
 };
 
 const all = Object.keys(suites);
 const scope = [
+  [/^web\/canvas\/(splice|useSplice|videoEditorExport|selectionActions|writing|composer|node)/, "consistency", "generation"],
+  [/^server\/agent\/tools\/(Storyboard|Composition)/, "consistency", "generation"],
   [/^web\/(session|projectMembers|projects|login|logout|settings\/(accountDialog|admin)|lib\/projectId)\./, "permissions"],
   [/^web\/(files\/|lib\/workspaceFileClient|canvas\/files)/, "permissions", "consistency"],
   [/^web\/(markdown\/|canvas\/script|assistant\/(delivery|script))/, "consistency"],
-  [/^web\/(canvas\/(generation|model|mentions|reference|prompt|workflow|subject)|mediaModels|comfy)/, "generation"],
+  [/^web\/(canvas\/(generation|model|mentions|reference|prompt|workflow)|mediaModels|comfy)/, "generation"],
   [/^web\/(assistant\/|lib\/agentTypes|creation\.)/, "autonomy"],
   [/^web\/(library\/|components\/assetLibrary\/)/, "permissions", "consistency", "generation"],
   [/^server\/((service\/|controller\/)?(auth|admin)\/|service\/workspace\/Project|proxy\/WorkspaceGuard)/, "permissions"],
   [/^server\/((service|controller)\/(workspacefile|composition|ffmpeg|storage)\/|controller\/workspace\/|storage\/)/,
     "permissions", "consistency"],
-  [/^server\/(service\/workspacefile\/Canvas(Subjects|Input|Mentions|Media)|media\/)/, "generation"],
+  [/^server\/(service\/workspacefile\/Canvas(Format|Sources|Input|Mentions|Media)|media\/)/, "generation"],
   [/^server\/(service|controller)\/asset\//, "permissions", "consistency", "generation"],
   [/^server\/(agent\/|media\/service\/(Autonomous|MediaTaskService)|proxy\/UserStreamRegistry)/, "autonomy"],
-  [/^server\/agent\/tools\/(Generation|Media|Subject)/, "generation"],
+  [/^server\/agent\/tools\/(Generation|Media)/, "generation"],
   [/^server\/agent\/(tools\/(Asset|Workspace|LogicalWorkspace)|runtime\/Mention)/, "permissions", "consistency"],
   [/^packages\/file\//, "consistency"],
 ];
@@ -52,6 +65,7 @@ function groupsFor(path) {
   if (/^(docs\/.*|[^/]+)\.md$/i.test(path)) return [];
   const tests = all.filter(name =>
     suites[name].browser.some(spec => path === "tests/e2e/react/" + spec + ".spec.ts") ||
+    suites[name].root?.some(spec => path === "tests/e2e/" + spec + ".spec.ts") ||
     suites[name].java.some(test => path.startsWith("apps/server/src/test/") && path.endsWith("/" + test + ".java")));
   if (tests.length) return tests;
   const source = path.replace(/^apps\/web\/src\//, "web/")
@@ -96,7 +110,7 @@ function checkTargets(java, browser) {
     }
   }
   for (const name of browser) {
-    const file = "tests/e2e/react/" + name + ".spec.ts";
+    const file = "tests/e2e/" + name + ".spec.ts";
     if (!/^\s*test\s*\(/m.test(readFileSync(file, "utf8"))) throw new Error("未找到浏览器测试 " + file);
   }
 }
@@ -114,10 +128,13 @@ function main() {
   }
   console.log("回归组", groups.join(", "));
   const java = [...new Set(groups.flatMap(name => suites[name].java)), "BrowserIT"];
-  const browser = [...new Set(groups.flatMap(name => suites[name].browser))];
+  const react = [...new Set(groups.flatMap(name => suites[name].browser))];
+  const root = [...new Set(groups.flatMap(name => suites[name].root ?? []))];
+  const browser = [...react.map(name => "react/" + name), ...root];
   checkTargets(java, browser);
   console.log("Playwright", browser.map(name => name + ".spec.ts").join(", "));
-  const grep = String.raw`react[\\/](${browser.join("|")})\.spec\.ts\b`;
+  const targets = [String.raw`react[\\/](${react.join("|")})`, ...root];
+  const grep = String.raw`(?:^|\s)(?:${targets.join("|")})\.spec\.ts\b`;
   const commands = [
     ["bun", "run", "build"],
     ["node", "node_modules/typescript/bin/tsc", "-p", "tests/e2e"],

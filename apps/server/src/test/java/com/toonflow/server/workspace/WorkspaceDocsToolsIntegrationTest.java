@@ -151,8 +151,8 @@ class WorkspaceDocsToolsIntegrationTest extends AbstractServerIntegrationTest {
 
         var canvas = put(alice, projectId, PATH, """
                 {"toonflowCanvas":true,"nodes":[
-                  {"id":"outline","type":"textNode","position":{"x":0,"y":0},"data":{"label":"分集大纲"}},
-                  {"id":"story","type":"textNode","position":{"x":20,"y":0},"data":{"label":"正文"}}
+                  {"id":"outline","type":"textNode","position":{"x":0,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"分集大纲"}},
+                  {"id":"story","type":"textNode","position":{"x":20,"y":0},"width":300,"height":200,"data":{"prompt":"","mentions":[],"parameters":{},"label":"正文"}}
                 ],"edges":[],"viewport":{"x":0,"y":0,"zoom":1}}
                 """, null);
         assertThat(canvas.status()).as(canvas.raw()).isEqualTo(200);

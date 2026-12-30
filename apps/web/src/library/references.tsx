@@ -1,6 +1,5 @@
 import { Button } from "@heroui/react";
 import { PersonalButton } from "./personal";
-import { SubjectForm } from "./subjects";
 import { PlacementDialog, type ReferenceSelection } from "./placement";
 import { useState } from "react";
 import { MediaPlayer } from "../media/player";
@@ -9,7 +8,7 @@ import { assetUrl, type Upload } from "./upload";
 type Kind = Upload["mediaType"];
 type Part = { kind: Kind; mimeType: string; durationMs: number | null; role: string; inputIndex: number | null; keyframe: boolean };
 export type Reference = {
-  sourceId: string; kind: Kind | "subject"; name: string; category: string | null;
+  sourceId: string; kind: Kind; name: string; category: string | null;
   description: string | null; parts: Part[];
 };
 export type Snapshot = {
@@ -47,7 +46,7 @@ export function References({ item }: { item: Work }) {
             {ref.description && <p className="col-span-2 max-h-24 overflow-auto text-xs leading-5 whitespace-pre-wrap text-muted wrap-anywhere">{ref.description}</p>}
             {ref.parts.map((part, index) => {
               const url = referenceUrl(item, ordinal, index);
-              const sent = part.inputIndex == null ? "未发送" : numbers[part.kind] + " " + part.inputIndex;
+              const sent = part.inputIndex == null ? "未发送" : numbers[part.kind] + " " + (part.inputIndex + 1);
               const name = ref.name + " · " + part.role;
               return <figure key={url} className={part.kind === "image" && ref.parts.filter(p => p.kind === "image").length > 1
                 ? "min-w-0" : "col-span-2 min-w-0"}>
@@ -66,19 +65,10 @@ export function References({ item }: { item: Work }) {
 }
 
 function ReferenceActions({ reference, source }: { reference: ReferenceSelection; source: Reference }) {
-  const [action, change] = useState<"place" | "save">();
-  const [done, saved] = useState(false);
-  const subject = source.kind === "subject";
+  const [place, change] = useState(false);
   return <div className="col-span-2 flex flex-wrap items-center gap-2">
-    <Button size="sm" onPress={() => change("place")}>{subject ? "放入主体" : "放入参考"}</Button>
-    {subject ? <Button size="sm" variant="secondary" onPress={() => { saved(false); change("save"); }}>
-      另存主体
-    </Button> : <PersonalButton reference={reference} sources={[{ ...reference, displayName: source.name }]} />}
-    {done && <span role="status" className="text-xs text-muted">已存入个人库</span>}
-    {action === "place" && <PlacementDialog reference={reference} sources={[]} close={() => change(undefined)} />}
-    {action === "save" && <SubjectForm action={{ reference, name: source.name }} close={result => {
-      saved(!!result);
-      change(undefined);
-    }} />}
+    <Button size="sm" onPress={() => change(true)}>放入参考</Button>
+    <PersonalButton reference={reference} sources={[{ ...reference, displayName: source.name }]} />
+    {place && <PlacementDialog reference={reference} sources={[]} close={() => change(false)} />}
   </div>;
 }

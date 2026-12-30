@@ -100,7 +100,7 @@ public class AgentToolkitAssembler {
 
         registerWorkspace(toolkit, context);
         registerAssets(toolkit, context);
-        CallBoundTool.register(toolkit, context, bound -> new CompositionToolkit(bound, compositionService, objectMapper));
+        new CompositionToolkit(context, compositionService, objectMapper).register(toolkit);
         toolkit.registerTool(new FfmpegToolkit(
                 context, ffmpegExecuteService, ffmpegPathGuard, objectMapper, workspaceFileService));
         toolkit.registerTool(new SkillToolkit(context, skillService, objectMapper));
@@ -119,8 +119,7 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(canvasToolkit);
             CallBoundTool.register(toolkit, context, bound -> new StoryboardToolkit(bound, workspaceFileService, search,
                     objectMapper, mediaEngine, mediaTaskService, authGate.forCall(bound)));
-            toolkit.registerTool(new TimelineToolkit(context, workspaceFileService, search, objectMapper));
-            toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
+            toolkit.registerTool(new CompositionInputs(context, workspaceFileService, search, objectMapper));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
                     canvasToolkit.registerDynamicNodeTool(toolkit, spec);
@@ -154,7 +153,7 @@ public class AgentToolkitAssembler {
             registerAssets(toolkit, context);
         }
         if (effectiveRole.allows("ffmpeg")) {
-            CallBoundTool.register(toolkit, context, bound -> new CompositionToolkit(bound, compositionService, objectMapper));
+            new CompositionToolkit(context, compositionService, objectMapper).register(toolkit);
             toolkit.registerTool(new FfmpegToolkit(
                     context, ffmpegExecuteService, ffmpegPathGuard, objectMapper, workspaceFileService));
         }
@@ -173,8 +172,8 @@ public class AgentToolkitAssembler {
             CallBoundTool.register(toolkit, context, bound -> new MediaGenerationToolkit(
                     bound, mediaEngine, mediaTaskService, authGate.forCall(bound), objectMapper));
         }
-        if (context.canvasSession() != null && (effectiveRole.allows("canvas") || effectiveRole.allows("timeline"))) {
-            toolkit.registerTool(new TimelineToolkit(context, workspaceFileService, search, objectMapper));
+        if (context.canvasSession() != null && (effectiveRole.allows("canvas") || effectiveRole.allows("composition"))) {
+            toolkit.registerTool(new CompositionInputs(context, workspaceFileService, search, objectMapper));
         }
         if (effectiveRole.allows("canvas") && context.canvasSession() != null) {
             CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
@@ -182,7 +181,6 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(canvasToolkit);
             if (effectiveRole.allows("media")) CallBoundTool.register(toolkit, context, bound -> new StoryboardToolkit(
                     bound, workspaceFileService, search, objectMapper, mediaEngine, mediaTaskService, authGate.forCall(bound)));
-            toolkit.registerTool(new SubjectToolkit(context, workspaceFileService, search, objectMapper, authGate));
             if (dynamicNodeTools != null) {
                 for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
                     canvasToolkit.registerDynamicNodeTool(toolkit, spec);

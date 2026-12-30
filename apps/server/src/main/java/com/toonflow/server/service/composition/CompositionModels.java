@@ -1,6 +1,5 @@
 package com.toonflow.server.service.composition;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import java.util.List;
@@ -11,27 +10,20 @@ public final class CompositionModels {
 
     public record CanvasVersion(String id, String revision) {}
 
-    public record Target(long projectId, String canvasPath, String canvasFileId, String canvasRevision,
-                         String editorNodeId, String name) {}
+    public record Target(long projectId, String canvasPath, String canvasFileId, String canvasRevision) {}
 
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Clip(String id, String sourceCanvasId, String sourceNodeId, String assetId, long adoptedVersion,
-                       long startMs, long trimStartMs, long durationMs, double volume, boolean muted) {}
+    public record Clip(String nodeId, String resultId, long version, long startMs, long endMs) {
+        public long durationMs() { return endMs - startMs; }
+    }
 
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Audio(String id, String trackId, String sourceCanvasId, String sourceNodeId, String assetId,
-                        long startMs, long durationMs, double volume, boolean muted, long fadeInMs, long fadeOutMs) {}
+    public record Spec(Target target, List<Clip> clips, boolean keepOriginalAudio, String aspectRatio) {
+        public long durationMs() { return clips.stream().mapToLong(Clip::durationMs).sum(); }
+    }
 
     public record Output(String format, int width, int height, int fps) {}
 
-    public record Tracks(List<Clip> clips, List<Audio> audio,
-                         List<com.toonflow.server.service.workspacefile.CanvasTimeline.Subtitle> subtitles,
-                         Output output, long durationMs) {}
-
-    public record Spec(Target target, Tracks tracks, boolean assistant, double editorX, double editorY) {}
-
-    public record Result(String assetId, String format, int width, int height, int fps, long durationMs, long sizeBytes,
-                         String sha256, boolean hasThumbnail, boolean hasPreview) {}
+    public record Result(String assetId, String exportedNodeId, String format, int width, int height, int fps,
+                         long durationMs) {}
 
     public record JobView(String id, long projectId, long createdBy, String status, String errorCode,
                           String errorMessage, String idempotencyKey, String outputAssetId, JsonNode result,

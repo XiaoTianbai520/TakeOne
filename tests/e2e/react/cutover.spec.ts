@@ -2,30 +2,14 @@ import { createServer } from "node:http";
 import { expect, test, type APIResponse, type Page } from "../browserTest";
 import { loginOrBootstrapAdmin } from "../e2eAdmin";
 import { configuredMember } from "./account";
-import { saveNodeText, unboundTextNodes } from "./canvasFixture";
+import { placeFixtures, uploadFixture } from "./placement";
+import { editableCanvas, saveNodeText } from "./canvasFixture";
 
 const projects = "/api/workspaces/projects";
 const files = "/api/workspaces/files/";
 const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
-const art = "assets/station/result.png";
 const script = "assets/story/content.md";
 const canvas = "第一集/开场.json";
-const scene = {
-  toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
-  nodes: [
-    { id: "story", type: "textNode", position: { x: 120, y: 160 }, data: { label: "开场", textPath: script } },
-    // 只有成品，没有当时的生成输入。保留原画和关联草稿，不从正文或私人对话补写提示词。
-    { id: "station", type: "imageGenerationNode", position: { x: 650, y: 160 }, data: { label: "车站" } },
-    { id: "original", type: "imageNode", position: { x: 120, y: 470 }, data: {
-      label: "车站原画", outputs: { image: { dataType: "IMAGE", value: { url: art, mimeType: "image/png" } } },
-    } },
-  ],
-  edges: [
-    { id: "link", source: "story", sourceHandle: "text", target: "station", targetHandle: "in" },
-    { id: "ref", source: "original", sourceHandle: "image", target: "station", targetHandle: "in" },
-  ],
-};
-
 async function result(request: Promise<APIResponse>) {
   const response = await request;
   await expect(response).toBeOK();
@@ -77,24 +61,35 @@ async function prepareProject(owner: Page, username: string, endpoint: string) {
     params: { projectId, path, exclusive: true }, headers: { "Content-Type": "application/octet-stream" }, data,
   });
   expect((await put(script, Buffer.from("列车进站。"))).status()).toBe(415);
-  await expect(await put(art, image)).toBeOK();
-  const nodes = unboundTextNodes(scene.nodes);
-  // 普通原画没有生成记录，不能仅凭文件路径登记为生成结果。
-  const unverified = {
-    ...scene, edges: [scene.edges[0]],
-    nodes: [nodes[0], { ...nodes[1], data: { ...nodes[1].data, outputs: scene.nodes[2].data.outputs } }],
-  };
-  const rejected = await put(canvas, Buffer.from(JSON.stringify(unverified)));
+  const story = { id: "story", type: "textNode", width:304, height:172, position: { x:120, y:160 },
+    data:{ label:"开场", prompt:"", mentions:[], parameters:{} } };
+  const station = { id:"station", type:"imageNode", width:304, height:178, position:{ x:650, y:160 },
+    data:{ label:"车站", prompt:"", mentions:[], parameters:{} } };
+  const viewport = {x:0, y:0, zoom:1};
+  const forged = { ...station, data: { ...station.data, outputs: {
+    image: { dataType:"IMAGE", value:{ url:"assets/station/result.png", mimeType:"image/png" } },
+  } } };
+  const rejected = await put(canvas, Buffer.from(JSON.stringify({ toonflowCanvas:true, viewport, nodes:[story, forged], edges:[] })));
   expect(rejected.status()).toBe(400);
-  expect((await rejected.json()).data.code).toBe("INVALID_CANVAS_SOURCE");
-  const created = await result(put(canvas, Buffer.from(JSON.stringify({ ...scene, nodes }))));
-  const source = await saveNodeText(owner, { projectId, path: canvas, fileId: created.id, revision: created.revision }, "story", "列车进站。");
+  expect((await rejected.json()).data.code).toBe("INVALID_CANVAS");
+  const [id] = await placeFixtures(owner, projectId, canvas,
+    [await uploadFixture(owner, projectId, "车站原画.png", image)], true);
+  const {doc, write} = await editableCanvas(owner, projectId, canvas);
+  const original = doc.nodes[0];
+  expect(original.id).toBe(id);
+  original.position = {x:120,y:470};
+  const art = original.data.outputs.image.value.url;
+  const scene = { toonflowCanvas:true, viewport, nodes:[story, {...station, data:{...station.data,
+    prompt:"@开场 @车站原画", mentions:[{sourceId:"story",start:0,end:3},{sourceId:id,start:4,end:9}] } },original],
+    edges:[{id:"link",source:"story",target:"station"},{id:"ref",source:id,target:"station"}] };
+  const source = await saveNodeText(owner, await write(scene), "story", "列车进站。");
+  Object.assign(story.data, {textPath: script});
   const { file } = await result(api.post("/api/agent/create", { data: { projectId } }));
   const chat = { projectId, sessionFile: file };
   await expect(await api.post("/api/agent", { data: {
     ...chat, providerId: "local", modelId: "studio", prompt: "私人分镜意见",
   } })).toBeOK();
-  return { projectId, members, personal, shared, chat, settings, source };
+  return { projectId, members, personal, shared, chat, settings, source, art, scene };
 }
 
 test("现行项目切换演练，双人编辑重开只改变指定正文和布局，离组撤销共享读取", async ({ page, browser }) => {
@@ -129,7 +124,7 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     const owner = await configuredMember(page, "cutover_owner108");
     const peer = await configuredMember(editor, "cutover_editor108");
     const versions = await prepareWorkflow(page, admin, owner.id, endpoint);
-    const { projectId, members, personal, shared, chat, settings, source } = await prepareProject(page, peer.username, endpoint);
+    const { projectId, members, personal, shared, chat, settings, source, art, scene } = await prepareProject(page, peer.username, endpoint);
     const get = (url: string, params = {}) => result(page.request.get(url, { params }));
     const file = (actor: Page, path: string) => actor.request.get(files + "read", { params: { projectId, path } });
     const snapshot = async () => ({

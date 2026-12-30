@@ -22,6 +22,10 @@ public class WorkspaceGuard {
         return projects.authorize(projectId, identity.resolve(request));
     }
 
+    public ProjectAccess requireCanvas(long projectId, HttpServletRequest request) {
+        return projects.authorizeCanvas(projectId, identity.resolve(request));
+    }
+
     /** 只解析用户（不带目录的接口，如媒体模型列表、余额）。 */
     public long requireUser(HttpServletRequest request) {
         return identity.resolve(request);

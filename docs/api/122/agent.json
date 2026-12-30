@@ -26,6 +26,15 @@
           "runId": "run-prepare"
         },
         {
+          "type": "canvasCall",
+          "callId": "00000000-0000-4000-8000-000000000009",
+          "name": "canvasCommitted",
+          "args": {
+            "expected": "9",
+            "committed": "10"
+          }
+        },
+        {
           "type": "text",
           "delta": "已准备两镜，尚未生成。"
         },

@@ -1,9 +1,6 @@
 import { z } from "zod";
 import type { CanvasDocument, CanvasNode } from "./files";
-import { label, kind } from "./node";
-import { hasNodeOutput, removeEditorSourceClips } from "./connections";
-import { completeSubject, removeSubjectInput } from "./subject";
-
+import { label, kind } from "./nodeTypes";
 // 坐标同 textarea.selectionStart、Java String，UTF-16 左闭右开，包括 @。
 const schema = z.array(z.strictObject({ sourceId: z.string().min(1), start: z.int().nonnegative(), end: z.int().positive() }));
 export type Mention = z.infer<typeof schema>[number];
@@ -14,18 +11,9 @@ export function promptOf(node: CanvasNode): Prompt {
   return { prompt, mentions: schema.safeParse(node.data?.mentions).data ?? [] };
 }
 
-export function fileInputs(node: CanvasNode) {
-  return z.array(z.object({sourceId:z.string(),role:z.string()})).safeParse(node.data?.fileInputs).data ?? [];
-}
-
 export function available(source: CanvasNode, target: CanvasNode) {
   const output = kind(source)?.output;
-  if (fileInputs(target).some(item => item.sourceId === source.id)) return false;
-  if (!output || source.id === target.id || !kind(target)?.inputs.includes(output)) return false;
-  if (output === "subject") return !!completeSubject(source);
-  if (output === "text") return true;
-  if (source.type?.endsWith("GenerationNode")) return true;
-  return hasNodeOutput(source, output);
+  return !!output && source.id !== target.id && !!kind(target)?.inputs.includes(output);
 }
 
 // 仅改写已标注的区间。同名手写文字、粘贴内容、标点与换行逐字保留。
@@ -45,29 +33,14 @@ export function mapMentions(input: Prompt, change: (item: Mention, text: string)
   return { prompt: prompt + input.prompt.slice(offset), mentions };
 }
 
-function promptChange(node: CanvasNode, input: Prompt) {
-  const speakers = node.data?.speakers;
-  const previous = promptOf(node).mentions;
-  const removed = new Set(previous.map(item => item.sourceId));
-  for (const item of input.mentions) removed.delete(item.sourceId);
-  return {
-    prompt: input.prompt, mentions: input.mentions.length || node.data?.fileInputs ? input.mentions : undefined,
-    ...(Array.isArray(speakers) && removed.size ? { speakers: speakers.filter(id => !removed.has(id)) } : {}),
-  };
-}
-
 export function rewriteReferences(current: CanvasDocument, sourceId: string, name?: string, targetId?: string) {
   const nodes = current.nodes.map(node => {
     if (targetId && node.id !== targetId) return node;
-    const files = fileInputs(node);
-    if (!name && files.some(item => item.sourceId === sourceId)) {
-      return { ...node, data: { ...node.data, fileInputs: files.filter(item => item.sourceId !== sourceId) } };
-    }
     if (!node.data?.mentions) return node;
     const input = promptOf(node);
     if (!input.mentions.some(item => item.sourceId === sourceId)) return node;
     const next = mapMentions(input, (item, text) => item.sourceId === sourceId ? name ? "@" + name : null : text);
-    return { ...node, data: { ...node.data, ...promptChange(node, next), mentions: next.mentions } };
+    return { ...node, data: { ...node.data, ...next } };
   });
   return { ...current, nodes, edges: name ? current.edges : current.edges.filter(edge =>
     edge.source !== sourceId || (targetId && edge.target !== targetId)) };
@@ -102,36 +75,10 @@ export function setPrompt(current: CanvasDocument, targetId: string, input: Prom
   for (const source of ids) {
     const node = current.nodes.find(item => item.id === source);
     if (!node || !available(node, target)) return current;
-    edges.push({ id: crypto.randomUUID(), source, target: targetId, sourceHandle: kind(node)?.output, targetHandle: "in" });
+    edges.push({ id: crypto.randomUUID(), source, target: targetId });
   }
-  // 仅有普通文字时不凭已有手工连线补造绑定。未绑定的输入由模型预览提示处理。
-  const change = promptChange(target, input);
-  const nodes = current.nodes.map(node => node === target ? { ...node, data: { ...node.data, ...change } } : node);
+  const nodes = current.nodes.map(node => node === target ? { ...node, data: { ...node.data, ...input } } : node);
   return { ...current, nodes, edges };
-}
-
-// 同一镜头重复提及共用一份副本和一条线。使用新名称重算区间，再由 setPrompt 同步边。
-export function replaceSubject(current: CanvasDocument, targetId: string, sourceId: string, nextId: string) {
-  const target = current.nodes.find(item => item.id === targetId);
-  const source = current.nodes.find(item => item.id === sourceId);
-  const next = current.nodes.find(item => item.id === nextId);
-  if (!target || !source || !completeSubject(source) || !next || next === source || !available(next, target)) return current;
-  const subject = completeSubject(next);
-  const input = promptOf(target);
-  if (!subject || !input.mentions.some(item => item.sourceId === sourceId)) return current;
-  const speakers = target.data?.speakers;
-  const speaking = Array.isArray(speakers) && speakers.includes(sourceId);
-  if (speaking && !subject.voice) return current;
-
-  const renamed = mapMentions(input, (item, text) => item.sourceId === sourceId ? "@" + label(next) : text);
-  const updated = setPrompt(current, targetId, {
-    prompt: renamed.prompt,
-    mentions: renamed.mentions.map(item => item.sourceId === sourceId ? { ...item, sourceId: nextId } : item),
-  });
-  if (!speaking) return updated;
-  const ids = [...new Set(speakers.map(id => id === sourceId ? nextId : id))];
-  return { ...updated, nodes: updated.nodes.map(item => item.id === targetId
-    ? { ...item, data: { ...item.data, speakers: ids } } : item) };
 }
 
 export function connectReference(current: CanvasDocument, sourceId: string, targetId: string) {
@@ -147,11 +94,5 @@ export function connectReference(current: CanvasDocument, sourceId: string, targ
 export function disconnect(current: CanvasDocument, edgeId: string) {
   const edge = current.edges.find(item => item.id === edgeId);
   if (!edge) return current;
-  const { source, target } = edge;
-  const node = current.nodes.find(item => item.id === target);
-  if (node?.type === "videoEditorNode") return removeEditorSourceClips(current, target, source);
-  if (node?.type !== "subjectNode") return rewriteReferences(current, source, undefined, target);
-  const next = removeSubjectInput(current, source, target);
-  const updated = next.nodes.find(item => item.id === target);
-  return updated && completeSubject(updated) ? next : rewriteReferences(next, target);
+  return rewriteReferences(current, edge.source, undefined, edge.target);
 }

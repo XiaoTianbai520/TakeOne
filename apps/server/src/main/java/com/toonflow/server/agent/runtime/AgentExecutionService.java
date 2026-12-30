@@ -498,16 +498,15 @@ public class AgentExecutionService {
                 + "再用 writeCanvasText 原样提交 source。内部计划、进度和工作记录只留在本人对话。\n");
         sb.append("选材使用 searchLibraryAssets。搜索结果仅供本次选择，不能把库中素材或私人信息直接写入共享项目。"
                 + "权限不足时请用户在输入区的本次选材中明确扩展来源。\n");
-        sb.append("剪辑时先用 getVideoEditorDraft 读取当前画布的剪辑器，再用 updateVideoEditorDraft 一次提交整批编辑。"
-                + "遇到冲突，重新读取并保留人工修改。只有明确要求时才替换版本或导出成片。\n");
+        sb.append("拼接时先用 getCompositionInputs 核对画布、视频结果与版本。至少选择两个已有视频，按要求排序、裁剪并保留或关闭原声。\n");
         sb.append("【多智能体协作编排能力】\n");
         sb.append("- 简单单步任务直接自行完成；遇到复杂多阶段制作或相互独立的并行子任务，可调用 subAgent（并行委派）或 runPipeline（串行流水线）调度专职子 Agent：\n");
         sb.append("  1. scriptwriter（剧本分镜师）：小说改编、分集大纲与分镜拆解；\n");
         sb.append("  2. prompt_designer（视觉提示词设计师）：角色三视图、场景光影与运镜提示词优化；\n");
         sb.append("  3. canvas_director（画布编排执行官）：创建文本节点、编排已有节点与多模态生成；\n");
-        sb.append("  4. post_editor（剪辑后期师）负责画布上的粗剪、混音、字幕和成片导出。\n");
+        sb.append("  4. post_editor（剪辑后期师）负责将画布上已有的视频按顺序裁剪和拼接。\n");
         sb.append("- 并行委派时禁止多个子 Agent 同时写同一画布。有先后依赖的工作请使用 runPipeline 顺序衔接。\n");
-        sb.append("成片仅由已保存的剪辑器通过 composeVideo 导出。用 getComposition 查原任务，成功后定位 canvasVideo 的原画布和视频节点。\n");
+        sb.append("只有明确获准时才用 composeVideo 拼接。用 getComposition 查原任务，成功后定位 canvasVideo 的原画布和视频节点。\n");
         try {
             List<SkillService.SkillSummary> skills = projectId == null
                     ? skillService.get(userId)

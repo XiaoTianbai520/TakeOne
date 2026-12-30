@@ -84,7 +84,7 @@ test("画布导入 Markdown 创建可编辑正文并保留原件，拒绝其他�
   await expect(card).toContainText("列车靠站。");
 
   // 修改正文不影响保留原件
-  await button(page, "编辑正文").click();
+  await card.getByRole("button",{name:"编辑正文",exact:true}).click();
   await body(page).press("Control+End");
   const saved = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/workspaces/text/save")
     && r.request().postDataJSON().nodeId === source.nodeId);
@@ -107,6 +107,20 @@ test("画布导入 Markdown 创建可编辑正文并保留原件，拒绝其他�
   const edited = await files.read(nodes[0].data.textPath);
   expect(edited).toMatchObject({ fileId: source.fileId, revision: updated.revision });
   expect(edited.text).toContain("新补写。");
+  const copied = page.waitForResponse(r => r.url().endsWith("/api/workspaces/text/copy"));
+  await button(page, "复制 原稿").click();
+  await expect(page.getByRole("heading", {name:"原稿 1",exact:true})).toBeVisible();
+  const copy = await copied;
+  expect(copy.status()).toBe(200);
+  const ref = (await copy.json()).data;
+  expect(ref.fileId).not.toBe(source.fileId);
+  const latest = JSON.parse((await files.read(source.canvas.path)).text);
+  expect(latest.nodes).toHaveLength(2);
+  const duplicate = latest.nodes[1];
+  expect(duplicate.id).toBe(ref.nodeId);
+  expect(duplicate.data).not.toHaveProperty("originalPath");
+  expect(duplicate.data).not.toHaveProperty("originalName");
+  expect(await files.read(duplicate.data.textPath)).toMatchObject({fileId:ref.fileId,text:edited.text});
 });
 
 test("私人 Markdown 附件标示本人与助手可读，拒绝其他文档，确认前不可见且取消无副作用", async ({ page, browser }) => {

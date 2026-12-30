@@ -37,7 +37,7 @@ export function itemName(item: MediaItem) {
 }
 
 const parameters = {
-  ratio: "画面比例", size: "分辨率", resolution: "分辨率", n: "请求张数",
+  ratio: "画面比例", size: "分辨率", resolution: "分辨率",
   duration: "时长", generateAudio: "生成声音", voice: "音色", sampleRate: "采样率",
   speed: "语速", volume: "音量", pitch: "音调", language: "语言", format: "格式",
   negativePrompt: "反向提示词", seed: "种子", steps: "步数",
@@ -60,7 +60,7 @@ export function composedFields(item: GenerationDetail) {
     ];
 
   fields.push(
-    ["来源", "剪辑器合成"],
+    ["来源", "视频拼接"],
     ["时长", formatExportDuration(item.durationMs)],
     ["分辨率", item.width && item.height ? `${item.width} × ${item.height}` : "未记录"],
     ["帧率", item.fps != null ? `${item.fps} fps` : "未记录"],

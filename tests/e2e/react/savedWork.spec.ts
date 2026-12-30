@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
-import { dressScene, recordingProvider } from "./modelInput";
+import { dressScene, recordingProvider, submitImage } from "./modelInput";
 import { uploadFixture } from "./placement";
 
-test("个人作品随附完整主体，离开项目后可独立分享或另存", async ({ browser, page }) => {
+test("个人作品保留直接参考与授权快照，离开项目后可独立分享或另存", async ({ browser, page }) => {
   const provider = await recordingProvider();
   const member = await browser.newPage();
   const button = (name: string) => member.getByRole("button", { name, exact: true });
@@ -16,18 +16,9 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     const { projectId, path } = scene;
     await page.goto("/#/home");
     const doc = await scene.read();
-    Object.assign(doc.nodes.at(-1).data, { model: JSON.stringify(["atelier", "color"]), ratio: "4:3", n: 1 });
+    Object.assign(doc.nodes.at(-1).data, { providerId: "atelier", modelId: "color", parameters: { ratio: "4:3" } });
     await scene.write(doc);
-    const { fileId, revision } = (await (await page.request.get("/api/workspaces/files/read", {
-      params: { projectId, path, snapshot: true },
-    })).json()).data;
-    const input = { projectId, mediaType: "image", providerId: "atelier", modelId: "color", ratio: "4:3", n: 1,
-      canvasInput: { path, fileId, revision, nodeId: "shot" } };
-    const preview = await page.request.post("/api/ai/media/preview", { data: input });
-    await expect(preview).toBeOK();
-    await expect(await page.request.post("/api/ai/media/tasks", {
-      data: { ...input, ...(await preview.json()).data.fields, idempotencyKey: crypto.randomUUID() },
-    })).toBeOK();
+    await submitImage(page, projectId, path);
     const guest = await configuredMember(member, "saved_guest_98");
     const members = "/api/workspaces/projects/" + projectId + "/members";
     await expect(await page.request.post(members, { data: { username: guest.username } })).toBeOK();
@@ -45,7 +36,7 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     await button("确认保存").click();
     await expect(member.getByText("已存入「我保存的」")).toBeVisible();
     expect((await read(saved)).total).toBe(1);
-    expect((await read(base + "subjects")).total).toBe(0);
+    expect((await member.request.get(base + "subjects")).status()).toBe(404);
     const copy = (await read(saved)).items[0];
     const target = (await (await member.request.post("/api/workspaces/projects", { data: { name: "第二集" } })).json()).data.id;
     await expect(await member.request.post("/api/workspaces/projects/" + target + "/members",
@@ -65,10 +56,10 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
       expect((await member.request.get(url)).status()).toBe(404);
     }
     const reference = { id: copy.id, version: copy.version, ordinal: 0 };
-    const part = base + "assets/" + copy.id + "/references/0/2?version=" + copy.version;
+    const part = base + "assets/" + copy.id + "/references/0/0?version=" + copy.version;
     expect((await page.request.get(part)).status()).toBe(404);
-    const voice = await (await member.request.get(part)).body();
-    expect(voice.toString("ascii", 0, 4)).toBe("OggS");
+    const image = await (await member.request.get(part)).body();
+    expect(image.toString("ascii", 1, 4)).toBe("PNG");
     await member.reload();
     await button("素材库").click();
     await button("我保存的").click();
@@ -79,20 +70,20 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     await expect(detail).toContainText("4:3");
     const group = member.getByLabel("直接参考");
     await group.getByText("夏禾", { exact: true }).click();
-    await expect(group.getByText("专属音色 · 未发送")).toBeVisible();
-    await expect(group.getByRole("slider")).toHaveAttribute("aria-disabled", "false");
+    await expect(group.getByText("参考图 · 图 1")).toBeVisible();
+    await expect(group.getByRole("img")).toHaveJSProperty("naturalWidth", 1);
     await member.screenshot({ path: ".tmp/react/saved-work.png" });
     const [download] = await Promise.all([member.waitForEvent("download"),
-      group.getByRole("link", { name: "下载 夏禾 · 专属音色" }).click()]);
-    expect(await readFile(await download.path())).toEqual(voice);
+      group.getByRole("link", { name: "下载 夏禾 · 参考图" }).click()]);
+    expect(await readFile(await download.path())).toEqual(image);
     const pick = async () => {
-      await button("放入主体").click();
+      await button("放入参考").click();
       await button("第二集").click();
       await button("新建画布").click();
       await member.getByLabel("画布名称").fill("重逢");
       await button("下一步").click();
       const plan = member.getByRole("dialog", { name: "确认添加到画布" });
-      for (const label of ["saved_owner_98", guest.username, "主图", "辅助图 1", "专属音色"]) {
+      for (const label of ["saved_owner_98", guest.username, "夏禾", "仅添加所选媒体"]) {
         await expect(plan).toContainText(label);
       }
     };
@@ -101,27 +92,29 @@ test("个人作品随附完整主体，离开项目后可独立分享或另存",
     const params = { projectId: target, path: "重逢.json" };
     const files = "/api/workspaces/files/read";
     expect((await member.request.get(files, { params })).status()).toBe(404);
-    expect((await read(base + "subjects")).total).toBe(0);
+    expect((await member.request.get(base + "subjects")).status()).toBe(404);
     await pick();
     await button("确认分享并添加").click();
     await expect(member).toHaveURL(/#\/workspace/);
     const canvas = await (await page.request.get(files, { params })).json();
     expect(canvas.nodes).toHaveLength(1);
-    expect(canvas.nodes[0].data).toMatchObject({ label: "夏禾", subject: { category: "角色", description: "短发" } });
-    const subject = canvas.nodes[0].data.subject;
-    expect(subject.images).toHaveLength(2);
-    expect(await (await page.request.get(files, { params: { ...params, path: subject.voice.file.url } })).body()).toEqual(voice);
+    expect(canvas.nodes[0]).toMatchObject({ type: "imageNode", data: { label: "夏禾", prompt: "", mentions: [] } });
+    expect(canvas.edges).toEqual([]);
+    expect(await (await page.request.get(files, { params: { ...params, path: canvas.nodes[0].data.outputs.image.value.url } })).body()).toEqual(image);
     expect((await page.request.get(part)).status()).toBe(404);
-    expect((await member.request.post(saved + "/from-reference", { data: { name: "拆分", reference } })).status()).toBe(400);
+    expect((await member.request.post(saved + "/from-reference", {
+      data: { name: "拆分", reference: { ...reference, ordinal: 99 } },
+    })).status()).toBe(404);
     await button("素材库").click();
     await button("我保存的").click();
     await button("查看 回眸").click();
     await group.getByText("夏禾", { exact: true }).click();
-    await button("另存主体").click();
+    await button("另存参考").click();
     await button("确认保存").click();
-    await expect.poll(async () => (await read(base + "subjects")).total).toBe(1);
-    expect((await read(base + "subjects")).items[0].parts).toEqual(["image", "image", "audio"]);
-    expect((await read(saved)).total).toBe(1);
+    await expect.poll(async () => (await read(saved)).total).toBe(2);
+    const separate = (await read(saved)).items.find((item: { displayName: string }) => item.displayName === "夏禾");
+    expect(separate.mediaType).toBe("image");
+    expect(await (await member.request.get(base + "assets/" + separate.id + "/raw")).body()).toEqual(image);
     expect(provider.requests).toHaveLength(1);
   } finally {
     provider.close();

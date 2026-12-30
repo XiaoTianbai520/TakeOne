@@ -21,8 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class GenerationReferences {
     public record Selection(String id, long version, Integer ordinal) implements AssetDtos.StrictAssetRequest {}
 
-    public record Reference(String sourceId, String name, String kind, String category, String description,
-            @JsonIgnore boolean fileInput, List<Part> parts) {}
+    public record Reference(String sourceId, String name, String kind, String resultId, Long version,
+                            List<Part> parts) {}
     public record Part(String kind, String mimeType, Long durationMs, String role, Integer inputIndex,
             boolean keyframe, @JsonIgnore String objectKey, @JsonIgnore long sizeBytes, @JsonIgnore String sha256) {}
 
@@ -35,22 +35,22 @@ public class GenerationReferences {
     }
 
     private static final String COPY = """
-            INSERT INTO generation_reference(asset_id,canvas_file_id,source_id,ordinal,name,category,description,
+            INSERT INTO generation_reference(asset_id,canvas_file_id,source_id,ordinal,name,result_id,result_version,
                 part_index,kind,role,input_index,keyframe,object_key,mime_type,size_bytes,sha256,duration_ms)
-            SELECT ?,canvas_file_id,source_id,ordinal,name,category,description,
+            SELECT ?,canvas_file_id,source_id,ordinal,name,result_id,result_version,
                 part_index,kind,role,input_index,keyframe,object_key,mime_type,size_bytes,sha256,duration_ms
             FROM generation_reference
             """;
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void publish(String taskId, List<AssetRow> outputs) {
-        // 任务与发布者已由收录服务锁定。最后一份转移而非释放，避免无意义的清理入队。
-        for (int i = 1; i < outputs.size(); i++) {
-            jdbc.update(COPY + " WHERE task_id=?", outputs.get(i).id(), taskId);
-        }
+    public void publish(String taskId, AssetRow output) {
+        // 项目正文不进入公开媒体列表，不随另存个人作品复制。
+        jdbc.update("""
+                UPDATE generation_text_reference SET task_id=NULL,asset_id=? WHERE task_id=?
+                """, output.id(), taskId);
         jdbc.update("""
                 UPDATE generation_reference SET task_id=NULL,source_path=NULL,asset_id=? WHERE task_id=?
-                """, outputs.getFirst().id(), taskId);
+                """, output.id(), taskId);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -93,26 +93,25 @@ public class GenerationReferences {
         jdbc.query("SELECT * FROM generation_reference WHERE asset_id=? ORDER BY ordinal,part_index",
                 (RowCallbackHandler) rs -> {
             String kind = rs.getString("kind");
-            if (rs.getInt("part_index") == 0) {
-                String category = rs.getString("category");
-                result.add(new Reference(rs.getString("source_id"), rs.getString("name"),
-                        category == null ? kind : "subject", category, rs.getString("description"),
-                        rs.getString("canvas_file_id") == null, new ArrayList<>()));
+            if (rs.getString("category") != null || rs.getInt("part_index") != 0) {
+                throw be(400, "此作品含退役的组合参考，请单独核对存量作品", "UNSUPPORTED_FIELD");
             }
+            result.add(new Reference(rs.getString("source_id"), rs.getString("name"), kind,
+                    rs.getString("result_id"), rs.getObject("result_version", Long.class), new ArrayList<>()));
             result.getLast().parts().add(new Part(kind, rs.getString("mime_type"), rs.getObject("duration_ms", Long.class),
-                    rs.getString("role"), rs.getObject("input_index", Integer.class), rs.getBoolean("keyframe"),
+                    rs.getString("role"), rs.getObject("input_index", Integer.class) == null ? null : rs.getInt("input_index") - 1, rs.getBoolean("keyframe"),
                     rs.getString("object_key"), rs.getLong("size_bytes"), rs.getString("sha256")));
         }, id);
         return result;
     }
 
     @Transactional
-    public PersonalSubjectService.Preview preview(long user, String id, long version, int ordinal, int index, String range) {
+    public AssetPreview preview(long user, String id, long version, int ordinal, int index, String range) {
         authorize(user, id, version, true);
         return jdbc.query("""
                 SELECT object_key,size_bytes,mime_type FROM generation_reference
-                WHERE asset_id=? AND ordinal=? AND part_index=?
-                """, (rs, i) -> PersonalSubjectService.Preview.open(storage, rs.getString(1), rs.getLong(2),
+                WHERE asset_id=? AND ordinal=? AND part_index=? AND category IS NULL AND part_index=0
+                """, (rs, i) -> AssetPreview.open(storage, rs.getString(1), rs.getLong(2),
                 rs.getString(3), range), id, ordinal, index).stream().findFirst().orElseThrow(GenerationReferences::missing);
     }
 

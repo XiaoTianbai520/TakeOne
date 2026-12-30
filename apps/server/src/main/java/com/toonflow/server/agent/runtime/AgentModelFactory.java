@@ -2,7 +2,9 @@ package com.toonflow.server.agent.runtime;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.common.ModelFields;
 import com.toonflow.server.entity.AiLanguageProvider;
 import com.toonflow.server.mapper.AiLanguageProviderMapper;
 import io.agentscope.core.model.GenerateOptions;
@@ -44,6 +46,37 @@ public class AgentModelFactory {
 
     /** 解析用户模型配置并构造 AgentScope {@link Model}，按 thinkingLevel 映射推理参数。 */
     public ResolvedModel resolve(long userId, String providerId, String modelId, String thinkingLevel) {
+        var provider = provider(userId, providerId, modelId);
+        String id = trimToEmpty(modelId);
+        var definition = modelDefinition(provider.getModels(), id);
+        int context = readPositiveInt(definition, "contextWindow", DEFAULT_CONTEXT_WINDOW);
+        int output = readPositiveInt(definition, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS);
+        return new ResolvedModel(buildChatModel(provider, id, context, output, thinkingLevel),
+                trimToEmpty(providerId), id, trimToEmpty(provider.getProtocol()).toLowerCase(Locale.ROOT), context, output);
+    }
+
+    /** 只按本人配置的精确 ID 解析。写作专用 Responses 不改变助手的路由。 */
+    public WritingModel resolveWriting(long userId, String providerId, String modelId) {
+        if (!ModelFields.canonicalId(modelId) || !ModelFields.canonicalId(providerId)) {
+            throw new BusinessException(400, "请指定有效的模型供应商与模型", null);
+        }
+        var provider = provider(userId, providerId, modelId);
+        var definition = modelDefinition(provider.getModels(), modelId);
+        if (definition.isMissingNode()) throw new BusinessException(404, "未在供应商配置中找到指定模型", null);
+        String protocol = provider.getProtocol();
+        var inputs = ModelFields.writingInputs(protocol, definition);
+        String key = trimToEmpty(provider.getApiKey());
+        String url = normalizeBaseUrl(provider.getApiUrl());
+        if (key.isBlank() || url.isBlank()) throw new BusinessException(400, "请补全模型 API 地址和密钥", null);
+        int output = readPositiveInt(definition, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS);
+        if ("openai-responses".equals(protocol)) {
+            return new WritingModel(inputs, new ResponsesWriter(url, key, modelId, output));
+        }
+        int context = readPositiveInt(definition, "contextWindow", DEFAULT_CONTEXT_WINDOW);
+        return WritingModel.chat(inputs, buildChatModel(provider, modelId, context, output, null), output);
+    }
+
+    private AiLanguageProvider provider(long userId, String providerId, String modelId) {
         String normalizedProviderId = trimToEmpty(providerId);
         String normalizedModelId = trimToEmpty(modelId);
         if (normalizedProviderId.isEmpty() || normalizedModelId.isEmpty()) {
@@ -61,20 +94,7 @@ public class AgentModelFactory {
             throw new BusinessException(400, "指定的模型供应商未启用", null);
         }
 
-        ModelLimits limits = resolveModelLimits(provider.getModels(), normalizedModelId);
-        Model chatModel = buildChatModel(
-                provider,
-                normalizedModelId,
-                limits.contextWindow(),
-                limits.maxOutputTokens(),
-                thinkingLevel);
-        return new ResolvedModel(
-                chatModel,
-                normalizedProviderId,
-                normalizedModelId,
-                trimToEmpty(provider.getProtocol()).toLowerCase(Locale.ROOT),
-                limits.contextWindow(),
-                limits.maxOutputTokens());
+        return provider;
     }
 
     /** 快捷方法：直接创建 AgentScope {@link Model}。 */
@@ -178,20 +198,15 @@ public class AgentModelFactory {
         throw new BusinessException(400, "不支持的模型协议: " + protocol, null);
     }
 
-    private ModelLimits resolveModelLimits(JsonNode models, String modelId) {
+    private JsonNode modelDefinition(JsonNode models, String modelId) {
         if (models == null || !models.isArray() || models.isEmpty()) {
-            return new ModelLimits(DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_OUTPUT_TOKENS);
+            return MissingNode.getInstance();
         }
         for (JsonNode item : models) {
             if (!item.isObject()) {
                 continue;
             }
-            String id = trimToEmpty(item.path("id").asText(""));
-            if (modelId.equals(id)) {
-                return new ModelLimits(
-                        readPositiveInt(item, "contextWindow", DEFAULT_CONTEXT_WINDOW),
-                        readPositiveInt(item, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS));
-            }
+            if (modelId.equals(item.path("id").textValue())) return item;
         }
         throw new BusinessException(404, "未在供应商配置中找到指定模型", null);
     }
@@ -238,9 +253,6 @@ public class AgentModelFactory {
 
     private static String trimToEmpty(String value) {
         return value == null ? "" : value.trim();
-    }
-
-    private record ModelLimits(int contextWindow, int maxOutputTokens) {
     }
 
     public record ResolvedModel(

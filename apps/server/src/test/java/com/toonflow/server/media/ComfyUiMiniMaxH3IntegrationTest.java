@@ -697,22 +697,31 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
     @Order(2)
     void canvasBindsOnlyOrdinaryImagesToRequiredFrameSlots() throws Exception {
         int before = submittedPrompts.size();
+        for (var invalid : List.<Map<String, Object>>of(Map.of("duration", 5.9), Map.of("duration", "5"),
+                Map.of("generateAudio", 1), Map.of("sampleRate", 24000), Map.of("voice", "other"))) {
+            var bad = CanvasWorkflowFixture.request(creator, projectId, instanceId, "h3T2v", "video", invalid, List.of());
+            var preview = creator.request("POST", "/api/ai/media/preview", bad);
+            assertThat(preview.status()).as("%s %s", invalid, preview.raw()).isEqualTo(400);
+            assertThat(preview.errorCode()).isEqualTo("MODEL_INPUT_INVALID");
+        }
         for (String model : List.of("h3L2v", "h3I2v", "h3Fl2v")) {
             var paths = model.equals("h3Fl2v") ? List.of("assets/first.png", "assets/last.png")
                     : List.of(model.equals("h3L2v") ? "assets/last.png" : "assets/first.png");
             var request = CanvasWorkflowFixture.request(creator, projectId, instanceId, model, "video",
-                    Map.of("duration", 5, "resolution", "352p", "ratio", "16:9"), paths);
+                    Map.of("duration", 5, "resolution", "352p", "ratio", "16:9"), java.util.Collections.nCopies(paths.size(), VALID_PNG));
             var preview = creator.request("POST", "/api/ai/media/preview", request);
             assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
             var fields = preview.data().path("fields");
             assertThat(fields.has("images")).isFalse();
             assertThat(fields.has("firstFrame")).isEqualTo(paths.contains("assets/first.png"));
             assertThat(fields.has("lastFrame")).isEqualTo(paths.contains("assets/last.png"));
-            if (fields.has("firstFrame")) assertThat(fields.at("/firstFrame/path").asText()).isEqualTo("assets/first.png");
-            if (fields.has("lastFrame")) assertThat(fields.at("/lastFrame/path").asText()).isEqualTo("assets/last.png");
+            if (fields.has("firstFrame")) assertThat(fields.at("/firstFrame/path").asText()).isEqualTo(preview.data().at("/images/0/file/url").asText());
+            if (fields.has("lastFrame")) assertThat(fields.at("/lastFrame/path").asText()).isEqualTo(preview.data().path("images").path(paths.size() - 1).at("/file/url").asText());
             fields.properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
+            CanvasWorkflowFixture.arm(creator, creatorId, request, "frames-" + model);
             request.put("firstFrame", Map.of("path", "assets/char1.png"));
-            assertThat(creator.request("POST", "/api/ai/media/tasks", request).status()).isEqualTo(400);
+            assertThat(creator.request("POST", "/api/ai/media/tasks", request).status())
+                    .isEqualTo(fields.has("firstFrame") ? 409 : 400);
         }
         assertThat(submittedPrompts).hasSize(before);
     }

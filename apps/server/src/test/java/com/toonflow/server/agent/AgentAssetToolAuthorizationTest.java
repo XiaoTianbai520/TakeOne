@@ -113,8 +113,9 @@ class AgentAssetToolAuthorizationTest {
         assertThat(Files.readString(root.resolve("workflow/SKILL.md"))).contains(
                 "需审批", "自主模式", "arrangeStoryboard", "generateStoryboard", "readCanvasText", "writeCanvasText");
         assertThat(Files.readString(root.resolve("workflow/references/ffmpegAssembly.md"))).contains(
-                "getVideoEditorDraft", "updateVideoEditorDraft", "expectedFileId", "expectedRevision", "composeVideo",
-                "getComposition", "idempotencyKey");
+                "getCompositionInputs", "canvasFileId", "canvasRevision", "composeVideo",
+                "getComposition", "idempotencyKey", "clips", "keepOriginalAudio", "aspectRatio")
+                .doesNotContain("getVideoEditorDraft", "updateVideoEditorDraft", "editorId");
     }
 
     private static AgentToolkitAssembler newAssembler() {

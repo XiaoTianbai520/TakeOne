@@ -1,6 +1,5 @@
 package com.toonflow.server.media.service;
 
-import static com.toonflow.server.service.asset.GeneratedAssetCaptureService.MAX_IMAGE_OUTPUTS;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -13,7 +12,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /** 目录与提交共用的 HTTP 输入契约。只允许模板和平台适配器都能表达的完整组合。 */
-record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
+record MediaInputs(List<JsonNode> modes, String reason) {
     private static final Pattern LIMIT = Pattern.compile("(image|video|audio|voice)Reference:([1-9][0-9]?)");
     private static final Set<String> FRAME_MODES = Set.of(
             "singleImage", "startEndRequired", "startFrameOptional", "endFrameOptional");
@@ -51,7 +50,7 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
                 || Set.of("GET", "DELETE").contains(endpoint.path("method").asText("POST").toUpperCase(java.util.Locale.ROOT))
                 || (!format.isBlank() && !body.isObject())
                 || !(content || binds(body, "prompt"))) {
-            return new MediaInputs(List.of(), "生成端点尚未适配提示词", false);
+            return new MediaInputs(List.of(), "生成端点尚未适配提示词");
         }
         var accepted = new ArrayList<JsonNode>();
         JsonNode declared = model.path("mode");
@@ -82,7 +81,7 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         String reason = accepted.isEmpty() ? "尚无已验证的输入模式"
                 : accepted.size() < declared.size() ? "部分输入模式尚未适配"
                 : accepted.size() == 1 && accepted.getFirst().asText().equals("text") ? "尚未适配媒体参考" : "";
-        return new MediaInputs(List.copyOf(accepted), reason, type.equals("image") && binds(body, "n"));
+        return new MediaInputs(List.copyOf(accepted), reason);
     }
 
     static void requireControls(JsonNode request, java.util.function.Predicate<String> supported) {
@@ -126,7 +125,7 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
 
     /** 有多个可用模式时，优先选择足以容纳全部参考的最小一档。 */
     JsonNode referenceMode(String type, int images, int videos, int audios, int voices) {
-        return modes.stream().filter(mode -> (mode.isArray() || "image".equals(type))
+        return modes.stream().filter(mode -> (mode.isArray() || "image".equals(type) || "singleImage".equals(mode.asText()))
                 && imageLimit(mode) >= images && limit(mode, "video") >= videos
                 && limit(mode, "audio") >= audios && limit(mode, "voice") >= voices)
                 .min(java.util.Comparator.comparingInt(MediaInputs::imageLimit)).orElse(null);
@@ -144,7 +143,7 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
     }
 
     int maxImages(String type) {
-        return modes.stream().filter(mode -> mode.isArray() || "image".equals(type)).mapToInt(MediaInputs::imageLimit).max().orElse(0);
+        return modes.stream().filter(mode -> mode.isArray() || "image".equals(type) || "singleImage".equals(mode.asText())).mapToInt(MediaInputs::imageLimit).max().orElse(0);
     }
 
     private static boolean validReferenceMode(JsonNode mode, boolean wan) {
@@ -181,6 +180,17 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
     }
 
     static void validateParameters(String type, JsonNode options, JsonNode payload) {
+        if (payload.has("canvasInput")) {
+            if (payload.has("other") || payload.has("referenceAudioTranscript") || payload.has("format") || payload.has("language")) {
+                throw unsupported("工作流参数");
+            }
+            if (!"audio".equals(type) && List.of("voice", "speed", "volume", "pitch", "sampleRate").stream().anyMatch(payload::has)) {
+                throw unsupported("音频参数");
+            }
+            if (!"video".equals(type) && List.of("duration", "resolution", "generateAudio").stream().anyMatch(payload::has)) {
+                throw unsupported("视频参数");
+            }
+        }
         if ("image".equals(type)) {
             // 画布上的原值可能来自另一模型。预览和提交只接受当前目录明确支持的参数。
             boolean canvas = payload.has("canvasInput");
@@ -283,15 +293,12 @@ record MediaInputs(List<JsonNode> modes, String reason, boolean batch) {
         boolean first = payload.hasNonNull("firstFrame");
         boolean last = payload.hasNonNull("lastFrame");
         JsonNode selection = payload.get("mode");
-        if (payload.has("n") && (!payload.get("n").isIntegralNumber() || !payload.get("n").canConvertToInt()
-                || payload.path("n").asInt() < 1 || payload.path("n").asInt() > (batch ? MAX_IMAGE_OUTPUTS : 1))) {
-            throw new BusinessException(400, "模型不支持该请求数量", null);
-        }
+        if (payload.has("n")) throw unsupported("请求数量");
         for (JsonNode mode : modes) {
             if (selection != null && !selection.equals(mode) && !subset(selection, mode)) continue;
             boolean fits = switch (mode.asText()) {
                 case "text" -> !first && !last && images + videos + audios == 0;
-                case "singleImage" -> type.equals("image") ? images == 1 && !first && !last && videos + audios == 0
+                case "singleImage" -> type.equals("image") || payload.has("canvasInput") && !first ? images == 1 && !first && !last && videos + audios == 0
                         : first && !last && images + videos + audios == 0;
                 case "multiReference" -> images > 0 && !first && !last && videos + audios == 0;
                 case "startEndRequired" -> first && last && images + videos + audios == 0;

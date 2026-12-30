@@ -108,7 +108,7 @@ function GenerationQuestion({ assistant, prompt, sessionFile, subAgentName }: Qu
         {shot.frames?.map(frame => <figure key={frame.sourceId} className="grid gap-1 rounded-md border border-border p-2">
           <img alt={frame.name + " · 视频关键帧"} className="max-h-36 w-full object-contain"
             src={"data:image/jpeg;base64," + frame.jpeg} />
-          <figcaption className="text-xs text-muted">{frame.name} · 当前模型仅接受图片参考，将提取此关键帧作为图片参考提交，保留原视频主体</figcaption>
+          <figcaption className="text-xs text-muted">{frame.name} · 当前模型仅接受图片参考，将提取此关键帧作为图片参考提交，保留原视频</figcaption>
         </figure>)}
         <details open><summary className="cursor-pointer text-xs text-muted">提示词原文</summary>
           <p aria-label="提示词原文" className="mt-1 whitespace-pre-wrap text-xs">{shot.prompt}</p>

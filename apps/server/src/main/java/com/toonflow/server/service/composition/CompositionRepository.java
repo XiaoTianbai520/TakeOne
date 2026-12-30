@@ -100,6 +100,19 @@ public class CompositionRepository {
             rs.getString("source_canvas_id"),
             rs.getObject("created_at", OffsetDateTime.class));
 
+    record HistorySource(String id, String origin) {}
+
+    /** 仍持有的同项目历史作品沿用删除预检保护。上传与跨项目副本只保护独立画布对象。 */
+    HistorySource lockHistory(String file, String media, long project) {
+        return jdbc.query("""
+                SELECT a.id,a.origin FROM canvas_media m JOIN asset_item a ON a.id=m.source_asset_id
+                WHERE m.file_id=:file AND m.media_id=:media AND m.result_version=a.version AND m.object_key=a.object_key
+                  AND a.scope='project' AND a.project_id=:project AND a.origin IN ('generated','composed')
+                  AND a.status='ready' AND a.deleted_at IS NULL FOR SHARE OF a
+                """, Map.of("file", file, "media", media, "project", project),
+                (rs, row) -> new HistorySource(rs.getString(1), rs.getString(2))).stream().findFirst().orElse(null);
+    }
+
     /** 插入新作业；同一用户+幂等键已存在时不覆盖，返回 0。 */
     public int insertJob(JobRow row) {
         String sql = """
@@ -267,7 +280,7 @@ public class CompositionRepository {
     public int markCancelled(String id, OffsetDateTime now) {
         return jdbc.update("""
                 UPDATE composition_job
-                SET status = 'cancelled', error_code = 'CANCELLED', error_message = '作业已由项目成员取消',
+                SET status = 'cancelled', error_code = NULL, error_message = NULL,
                     finished_at = :now, updated_at = :now
                 WHERE id = :id AND status IN ('queued', 'running')
                 """, new MapSqlParameterSource().addValue("id", id).addValue("now", now));

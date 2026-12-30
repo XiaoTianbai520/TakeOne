@@ -1,3 +1,4 @@
+import { editableCanvas } from "./canvasFixture";
 import { chooseOption } from "./selection";
 import { createServer } from "node:http";
 import { expect, test, type Page } from "../browserTest";
@@ -13,12 +14,11 @@ async function prepare(page: Page, account: string, source?: string) {
   await placeFixtures(page, id, "分镜.json", [asset], true);
   await page.goto("/#/workspace?projectId=" + id);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await button("添加图片生成节点").click();
-  await button("编辑图片生成").click();
-  const prompt = page.getByRole("textbox",{name:"原始提示词"});
+  await button("添加图片节点").click();
+  const prompt = page.getByRole("textbox",{name:"创作提示词"});
   async function mention() {
     await prompt.press("@");
-    await button("提及 夏禾").click({timeout:5000});
+    await button("图片 · 夏禾").click({timeout:5000});
   }
   return { id, button, prompt, mention };
 }
@@ -30,47 +30,47 @@ test("画布提及仅绑定所选副本，保留粘贴、同名手写文字和�
   await page.evaluate(value => navigator.clipboard.writeText(value), text);
   await prompt.press("Control+v");
   await expect(prompt).toHaveValue(text);
-  await expect(button("提及 夏禾")).toHaveCount(0);
+  await expect(button("图片 · 夏禾")).toHaveCount(0);
   await mention();
   await page.keyboard.insertText("和");
   await mention();
   await expect(prompt).toHaveValue(text+"@夏禾和@夏禾");
-  await button("查看提及 夏禾").first().click();
-  await expect(page.getByRole("dialog",{name:"提及详情"}).getByRole("img",{name:"夏禾"})).toBeVisible();
-  await button("关闭详情").click();
-  await button("关闭编辑").click();
+  const bound = button("移除参考 夏禾");
+  await expect(bound).toHaveCount(1);
+  await expect(bound.locator("img")).toHaveJSProperty("naturalWidth", 1);
+  await page.getByLabel("创作提示词").press("Escape");
   const saved = () => expect(page.getByText("已保存",{exact:true})).toBeVisible();
   await saved();
   await page.reload();
-  const edge = page.getByLabel("夏禾 → 图片生成",{exact:true});
+  const edge = page.getByLabel("夏禾 → 图片",{exact:true});
   await expect(edge).toHaveCount(1);
   await button("重命名 夏禾").click();
   await page.getByLabel("资产名称").fill("青禾子");
   await button("确定").click();
-  await button("编辑图片生成").click();
+  await page.getByRole("heading",{name:"图片",exact:true}).click();
   const renamed = text+"@青禾子和@青禾子";
   await expect(prompt).toHaveValue(renamed);
   await prompt.focus();
   await prompt.press("Control+End");
   await prompt.press("Backspace");
   await expect(prompt).toHaveValue(text+"@青禾子和");
-  await button("关闭编辑").click();
-  await expect(page.getByLabel("青禾子 → 图片生成",{exact:true})).toHaveCount(1);
-  await button("编辑图片生成").click();
+  await page.getByLabel("创作提示词").press("Escape");
+  await expect(page.getByLabel("青禾子 → 图片",{exact:true})).toHaveCount(1);
+  await page.getByRole("heading",{name:"图片",exact:true}).click();
   await prompt.press("Control+End");
   await prompt.press("ArrowLeft");
   await prompt.press("Backspace");
   await expect(prompt).toHaveValue(text+"和");
-  await button("关闭编辑").click();
-  await expect(page.getByLabel("青禾子 → 图片生成",{exact:true})).toHaveCount(0);
+  await page.getByLabel("创作提示词").press("Escape");
+  await expect(page.getByLabel("青禾子 → 图片",{exact:true})).toHaveCount(0);
   await button("撤销").click();
   await button("撤销").click();
   await button("删除 青禾子").click();
-  await button("编辑图片生成").click();
+  await page.getByRole("heading",{name:"图片",exact:true}).click();
   await expect(prompt).toHaveValue(text+"和");
-  await button("关闭编辑").click();
+  await page.getByLabel("创作提示词").press("Escape");
   await button("撤销").click();
-  await button("编辑图片生成").click();
+  await page.getByRole("heading",{name:"图片",exact:true}).click();
   await expect(prompt).toHaveValue(renamed);
 });
 
@@ -93,13 +93,14 @@ test("画布提及的图片预览、供应商实际请求和历史原文", async
       endpoints:{ image:{ path:"/create",b64Path:"images", inputFormat:"modelVerseImage",body:{prompt:"{{prompt}}"} } },
       models:[{id:"v1", label:"描摹",type:"image",mode:["singleImage"]}],
     }));
-    await chooseOption(page, "生成模型", "描摹 · 画册");
+    await chooseOption(page, "模型", "描摹");
     await prompt.fill("  🌙 @夏禾\n");
     await mention();
     await page.keyboard.insertText("和");
     await mention();
+    await button("更多设置").click();
     await page.getByText("模型输入预览").click();
-    const text = "  🌙 @夏禾\n夏禾（图 1）和夏禾（图 1）";
+    const text = "  🌙 @夏禾\n图1和图1";
     await expect(page.getByLabel("模型收到的文字")).toHaveJSProperty("textContent",text);
     const image = page.getByRole("img",{name:"图 1 · 夏禾 · 参考图"});
     await expect(image).toBeInViewport({ratio:1});
@@ -112,7 +113,7 @@ test("画布提及的图片预览、供应商实际请求和历史原文", async
     const rejected: number[] = [];
     await page.route("**/api/ai/media/tasks",async route => {
       const request = route.request().postDataJSON();
-      for (const patch of [{prompt:"错位"},{images:[{path:"assets/canvas-media/unknown"}]}]) {
+      for (const patch of [{prompt:"错位"},{images:[{path:"assets/canvas-media/unknown"}]},{subjects:[]}]) {
         const response = await page.request.post("/api/ai/media/tasks",{
           data:{...request, ...patch, idempotencyKey:crypto.randomUUID()},
         });
@@ -121,12 +122,13 @@ test("画布提及的图片预览、供应商实际请求和历史原文", async
       await route.continue();
     });
     const sent = page.waitForRequest(r => r.method()==="POST" && r.url().endsWith("/api/ai/media/tasks"));
-    await button("生成图片").click();
+    await button("生成").click();
     const request = (await sent).postDataJSON();
     await expect.poll(() => calls).toEqual([{prompt:text,image:bytes}]);
-    await expect(page.getByRole("img",{name:"当前结果"})).toBeVisible();
-    await button("关闭编辑").click();
-    expect(rejected).toEqual([400,400]);
+    await expect(page.getByRole("img",{name:"图片",exact:true})).toBeVisible();
+    await page.getByLabel("创作提示词").press("Escape");
+    await page.getByLabel("创作提示词").press("Escape");
+    expect(rejected).toEqual([409,409,400]);
     await expect(page.getByText("已保存",{exact:true})).toBeVisible();
     await button("素材库").click();
     await button("生成历史").click();
@@ -144,12 +146,9 @@ test("画布提及的图片预览、供应商实际请求和历史原文", async
 test("画布提及拒绝错位、越界、重叠和缺失连线", async ({page}) => {
   const {id, mention, button} = await prepare(page, "mentions_invalid_88");
   await mention();
-  await button("关闭编辑").click();
+  await page.getByLabel("创作提示词").press("Escape");
   await expect(page.getByText("已保存",{exact:true})).toBeVisible();
-  const suffix = "?projectId="+id+"&path="+encodeURIComponent("分镜.json");
-  const doc = await (await page.request.get("/api/workspaces/files/read"+suffix)).json();
-  const write = async (data: object) => (await page.request.put("/api/workspaces/files/write" + suffix,
-    {data:Buffer.from(JSON.stringify(data)),headers:{"Content-Type":"application/octet-stream"}})).status();
+  const {doc,writeStatus:write} = await editableCanvas(page,id,"分镜.json");
   expect(await write({...doc,edges:[]})).toBe(400);
   const data = doc.nodes[1].data;
   const ref = data.mentions[0];
@@ -169,35 +168,36 @@ test("画布提及拖线、单击断线、键盘断线与撤销", async ({page})
   const source = page.getByLabel("夏禾输出");
   await expect(source).toBeVisible();
   await page.mouse.dblclick(1040,340);
-  await page.getByRole("menuitem",{name:"图片生成"}).click();
+  await page.getByRole("menuitem",{name:"图片"}).click();
+  await page.getByLabel("创作提示词").press("Escape");
   const start = (await source.boundingBox())!;
-  const end = (await page.getByLabel("图片生成输入").boundingBox())!;
+  const end = (await page.getByLabel("图片输入").boundingBox())!;
   await page.mouse.move(start.x+6,start.y+6);
   await page.mouse.down();
   await page.mouse.move(end.x+6,end.y+6,{steps:12});
   await page.mouse.up();
-  const edge = page.getByLabel("夏禾 → 图片生成",{exact:true});
+  const edge = page.getByLabel("夏禾 → 图片",{exact:true});
   await expect(edge).toBeVisible();
-  await button("编辑图片生成").click();
-  const prompt = page.getByRole("textbox",{name:"原始提示词"});
+  await page.getByRole("heading",{name:"图片",exact:true}).click();
+  const prompt = page.getByRole("textbox",{name:"创作提示词"});
   await expect(prompt).toHaveValue("@夏禾");
   await prompt.press("Control+End");
   await page.keyboard.insertText(" 夏禾 ");
   await prompt.press("@");
-  await button("提及 夏禾").click();
-  await button("关闭编辑").click();
+  await button("图片 · 夏禾").click();
+  await page.getByLabel("创作提示词").press("Escape");
   for (const key of ["click","Delete"]) {
     await edge.locator("path.react-flow__edge-interaction").click();
     if (key === "click") await button("断开连线").click();
     else await page.keyboard.press(key);
     await expect(edge).toHaveCount(0);
-    await button("编辑图片生成").click();
+    await page.getByRole("heading",{name:"图片",exact:true}).click();
     await expect(prompt).toHaveValue(" 夏禾 ");
-    await button("关闭编辑").click();
+    await page.getByLabel("创作提示词").press("Escape");
     await button("撤销").click();
     await expect(edge).toBeVisible();
-    await button("编辑图片生成").click();
+    await page.getByRole("heading",{name:"图片",exact:true}).click();
     await expect(prompt).toHaveValue("@夏禾 夏禾 @夏禾");
-    await button("关闭编辑").click();
+    await page.getByLabel("创作提示词").press("Escape");
   }
 });

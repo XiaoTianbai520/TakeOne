@@ -76,21 +76,29 @@ test("画布工作流校验完整参考、动态绑定、断流重开和定向�
     await expect(await page.request.post(workflow + "/publish",{data:{}})).toBeOK();
     await page.reload();
     const button = (name:string) => page.getByRole("button",{name,exact:true});
-    await button("编辑图片生成").click();
-    await chooseOption(page, "生成模型", /四图试拍/);
-    const generate = button("生成图片");
+    await page.getByRole("heading",{name:"造型",exact:true}).click();
+    await chooseOption(page, "模型", /四图试拍/);
+    const generate = button("生成");
     await expect(generate).toBeDisabled();
     await page.getByLabel("采样步数").fill("18");
+    await button("更多设置").click();
     await page.getByText("模型输入预览").click();
-    const text = "夏禾（图 1、图 2，短发）穿青衣（图 3、图 4），夏禾（图 1、图 2，短发）回眸";
+    const text = "图1穿图2，图1回眸图3图4";
     await expect(page.getByLabel("模型收到的文字")).toHaveText(text);
-    await expect(page.getByRole("img",{name:"图 4 · 青衣 · 辅助图 1"})).toBeVisible();
+    await expect(page.getByRole("img",{name:"图 4 · 雨伞 · 参考图"})).toBeVisible();
     expect(uploaded).toHaveLength(0);
     const submitted = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks"));
     await generate.click();
     const body = (await submitted).postDataJSON();
     for (const change of [{other:{steps:21}}, {images:body.images.slice(1)}, {workflowVersionId:"forged"}]) {
-      expect((await page.request.post("/api/ai/media/tasks",{data:{...body,...change,idempotencyKey:crypto.randomUUID()}})).status()).toBe(400);
+      const rejected = await page.request.post("/api/ai/media/tasks",{data:{...body,...change,idempotencyKey:crypto.randomUUID()}});
+      if ("workflowVersionId" in change) {
+        expect(rejected.status()).toBe(400);
+        expect((await rejected.json()).data.code).toBe("UNSUPPORTED_FIELD");
+      } else {
+        expect(rejected.status()).toBe(409);
+        expect((await rejected.json()).data.code).toBe("FILE_VERSION_CONFLICT");
+      }
     }
     await expect.poll(() => prompts).toEqual([expect.objectContaining({
       1:expect.objectContaining({inputs:{image:"reference1.png"}}),4:expect.objectContaining({inputs:{image:"reference4.png"}}),
@@ -102,37 +110,36 @@ test("画布工作流校验完整参考、动态绑定、断流重开和定向�
     await expect(page.getByText(/正在重连/)).toBeVisible({timeout:12000});
     await page.unroute("**/api/ai/media/tasks/by-key?*");
     await expect(page.getByText(/v1.*生成中/)).toBeVisible({timeout:8000});
-    await button("编辑图片生成").click();
+    await page.getByRole("heading",{name:"造型",exact:true}).click();
     await expect(page.getByLabel("采样步数")).toHaveValue("18");
     await page.screenshot({path:".tmp/react/comfy-queue.png",animations:"disabled"});
     finish = true;
-    await expect(page.getByRole("img",{name:"当前结果"})).toBeVisible({timeout:10000});
+    await expect(page.getByRole("img",{name:"造型",exact:true})).toBeVisible({timeout:10000});
     expect(prompts).toHaveLength(1);
     const history = "/api/asset-library/generation-history";
     const item = (await (await page.request.get(history,{params:{projectId}})).json()).data.items[0];
     const detail = (await (await page.request.get(history + "/" + item.id)).json()).data;
     expect(detail).toMatchObject({originalPrompt:prompt,parameters:{other:{steps:18}},modelLabel:"studio86"});
-    expect(detail.references).toHaveLength(2);
+    expect(detail.references).toHaveLength(4);
     finish = false;
-    await generate.click();
+    await button("重新生成").click();
     await expect.poll(() => prompts.length).toBe(2);
     await button("取消任务").click();
     await expect(page.getByText("生成已取消",{exact:true})).toBeVisible();
     expect(cancelled).toEqual(["/api/jobs/shot2/cancel"]);
     expect(prompts).toHaveLength(2);
-    await button("重试生成").click();
+    await button("重新生成").click();
     await expect(page.getByText(/ComfyUI 执行失败/)).toBeVisible({timeout:10000});
     expect(prompts).toHaveLength(3);
-    await chooseOption(page, "生成模型", "水彩 · 画室");
-    await expect(generate.or(button("重试生成"))).toBeDisabled();
+    await chooseOption(page, "模型", "水彩");
+    await expect(button("重新生成")).toBeDisabled();
+    await button("更多设置").click();
     await button("移除参数 steps").click();
-    await chooseOption(page, "分辨率", "默认");
-    await button("取消调整").click();
-    await expect(button("移除参数 steps")).toBeVisible();
-    await button("移除参数 steps").click();
-    await chooseOption(page, "分辨率", "默认");
-    await button("确认调整").click();
     await expect(button("移除参数 steps")).toHaveCount(0);
+    await expect(page.getByRole("alert")).toContainText("分辨率 1K 不可用");
+    await expect(button("重新生成")).toBeDisabled();
+    await chooseOption(page,"分辨率","默认");
+    await expect(button("重新生成")).toBeEnabled();
     expect(prompts).toHaveLength(3);
   } finally {
     server.closeAllConnections();

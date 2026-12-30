@@ -82,7 +82,7 @@ public class WorkspaceFileService {
 
     /** 只从活动画布派生目录。即便递归发现画布，也不枚举其他项目内容。 */
     public FileListing list(Long projectId, String path, boolean recursive, long userId) {
-        long pid = projects.authorize(projectId, userId).projectId();
+        long pid = projects.authorizeCanvas(projectId, userId).projectId();
         String dir = WorkspacePaths.requireDirectoryOrRoot(path);
         ProjectAccessService.requireOwnAgentSessions(dir, userId, true);
         String prefix = dir.isEmpty() ? "" : dir + "/";
@@ -113,15 +113,16 @@ public class WorkspaceFileService {
 
     /** 画布、媒体以及按身份绑定的正文或原件。 */
     public FileView stat(Long projectId, String path, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
+        ProjectAccess access = projects.authorizeCanvas(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
         return FileView.of(requireActiveFile(pid, p));
     }
 
-    void verifyCanvasSources(CanvasInput input) {
-        media.verifySources(input.fileId(), input.sources());
+    CanvasInput resolveInput(TextSource.Canvas canvas, long user,
+                             java.util.function.Function<com.fasterxml.jackson.databind.JsonNode, CanvasInput> expand) {
+        return tx.execute(status -> expand.apply(canvasDocument(lockCanvas(canvas, user))));
     }
 
     /** 读取文本快照（正文 + 编码 + 乐观锁 revision + sha256）。超过 maxBytes 或文件体积上限 → 413；二进制 → 415。 */
@@ -132,7 +133,7 @@ public class WorkspaceFileService {
 
     public TextSnapshotView readSnapshot(Long projectId, String path, Integer maxBytes, long userId,
             String expectedFileId, String expectedRevision) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
+        ProjectAccess access = projects.authorizeCanvas(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -142,13 +143,14 @@ public class WorkspaceFileService {
         }
         FileRow row = requireReadVersion(pid, p, expectedFileId, expectedRevision);
         byte[] bytes = storageCall(() -> storage.readAll(row.objectKey(), limit));
+        if ("canvas".equals(row.kind())) CanvasMedia.requireDocument(media.parse(bytes));
         WorkspaceTextCodec.Snapshot snapshot = WorkspaceTextCodec.snapshot(bytes);
         return new TextSnapshotView(snapshot.text(), snapshot.encoding(), Long.toString(row.revision()), row.sha256(), row.id());
     }
 
     /** 打开二进制内容流（服务端鉴权后用于流式响应或后续内部复用）。 */
     public OpenedFile open(Long projectId, String path, long userId) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
+        ProjectAccess access = projects.authorizeCanvas(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -163,7 +165,7 @@ public class WorkspaceFileService {
      */
     public void readBinary(Long projectId, String path, String rangeHeader, long userId,
             String expectedFileId, String expectedRevision, HttpServletResponse response) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
+        ProjectAccess access = projects.authorizeCanvas(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, true);
@@ -293,7 +295,7 @@ public class WorkspaceFileService {
     }
 
     public List<FileEntryView> mediaInputs(long projectId, long userId) {
-        long project = projects.authorize(projectId, userId).projectId();
+        long project = projects.authorizeCanvas(projectId, userId).projectId();
         return repo.mediaInputs(project).stream().map(FileEntryView::file).toList();
     }
 
@@ -308,7 +310,7 @@ public class WorkspaceFileService {
     private FileWriteResult write(Long projectId, String path, long userId, InputStream body,
             long contentLength, boolean exclusive, String expectedRevision, String encoding,
             String expectedFileId, String expectedSha256, WriteScope scope) throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
+        ProjectAccess access = projects.authorizeCanvas(projectId, userId);
         long pid = access.projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
@@ -335,6 +337,9 @@ public class WorkspaceFileService {
         byte[] bytes = encoding == null ? raw : WorkspaceTextCodec.encode(raw, encoding);
         if (scope != WriteScope.INTERNAL) {
             String kind = WorkspaceFileKinds.requireCanvasOrMedia(p, bytes);
+            if ("canvas".equals(kind) && expected != null && !TextSource.version(expected)) {
+                throw new BusinessException(400, "画布版本必须是十进制正整数", Map.of("code", "INVALID_REVISION"));
+            }
             if (scope == WriteScope.MEDIA && !WorkspaceFileKinds.isMedia(kind)) {
                 throw new BusinessException(415, "FFmpeg 只允许写入媒体", null);
             }
@@ -347,14 +352,16 @@ public class WorkspaceFileService {
     }
 
     /** 仅撤回指定画布、节点和本人未入队的恢复键。在与任务提交相同的画布锁内重读最新人工改动。 */
-    public void withdrawDraftKey(long pid, String path, String fileId, long userId, String nodeId, String key,
-                                 java.util.function.BooleanSupplier submitted) {
-        projects.authorize(pid, userId);
-        tx.executeWithoutResult(status -> {
-            lockWriter(pid, userId);
-            media.lockFile(fileId, pid, path, null);
-            if (submitted.getAsBoolean()) return;
-            var source = requireReadVersion(pid, path, fileId, null);
+    public String withdrawDraftKey(TextSource.Canvas canvas, long userId, String nodeId, String key,
+                                   java.util.function.BooleanSupplier submitted) {
+        return tx.execute(status -> {
+            long project = projects.authorizeCanvas(canvas.projectId(), userId).projectId();
+            lockWriter(project, userId);
+            // 版本不符只返回冲突码，不附带当前文件摘要、修改人等详情。
+            media.lockFile(canvas.fileId(), project, canvas.path(),
+                    canvas.revision() == null ? null : Long.valueOf(canvas.revision()));
+            if (submitted.getAsBoolean()) return null;
+            var source = requireReadVersion(project, canvas.path(), canvas.fileId(), canvas.revision());
             var doc = canvasDocument(source);
             for (var node : doc.path("nodes")) {
                 if (!nodeId.equals(node.path("id").textValue())
@@ -364,9 +371,10 @@ public class WorkspaceFileService {
                         || userId != data.at("/generation/owner").longValue()) continue;
                 data.remove("generation");
                 byte[] bytes = doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                writeBytes(pid, path, userId, bytes, false, Long.toString(source.revision()), fileId, source.sha256(), "utf-8");
-                return;
+                return writeBytes(canvas.projectId(), canvas.path(), userId, bytes, false,
+                        Long.toString(source.revision()), canvas.fileId(), source.sha256(), "utf-8").revision();
             }
+            return null;
         });
     }
 
@@ -381,7 +389,7 @@ public class WorkspaceFileService {
 
     /** 先锁项目、成员及画布，正文读写、选段复制和分享确认在调用方事务内完成。 */
     FileRow lockCanvas(TextSource.Canvas canvas, long userId) {
-        long pid = projects.authorize(canvas.projectId(), userId).projectId();
+        long pid = projects.authorizeCanvas(canvas.projectId(), userId).projectId();
         lockWriter(pid, userId);
         media.lockFile(canvas.fileId(), pid, canvas.path(), null);
         return requireReadVersion(pid, canvas.path(), canvas.fileId(), canvas.revision());
@@ -391,6 +399,31 @@ public class WorkspaceFileService {
         media.bindText(fileId, document);
     }
 
+    CanvasMedia.Result writingReference(TextSource.Canvas canvas, String source, JsonNode value) {
+        return media.binding(canvas.projectId(), canvas.fileId(), source,
+                value.get("resultId").textValue(), value.get("version").longValue());
+    }
+
+    /** 每件单独锁定成员、文件和当前结果。读取完成即释放锁，不将对象键带出事务。 */
+    byte[] writingOriginal(TextSource.Canvas canvas, long user, CanvasTextService.WritingReference ref) {
+        return tx.execute(status -> {
+            lockCanvas(canvas, user);
+            var result = media.binding(canvas.projectId(), canvas.fileId(), ref.entry().sourceId(),
+                    ref.resultId(), ref.version());
+            if (!ref.mimeType().equals(result.mimeType()) || ref.sizeBytes() != result.sizeBytes()
+                    || !ref.sha256().equals(result.sha256())) throw CanvasMedia.changed();
+            try {
+                byte[] data = storage.readAll(result.objectKey(), result.sizeBytes());
+                if (data.length != result.sizeBytes() || !sha256(data).equals(result.sha256())) throw CanvasMedia.changed();
+                return data;
+            } catch (StorageExceptions.StorageObjectNotFoundException | StorageExceptions.StorageObjectTooLargeException e) {
+                throw CanvasMedia.changed();
+            } catch (StorageExceptions.StorageUnavailableException e) {
+                throw storageFailure(e);
+            }
+        });
+    }
+
     TextSnapshotView lockedText(long pid, String path, long userId, String fileId, String revision) throws IOException {
         repo.lockScript(pid, path).orElseThrow(TextSource::conflict);
         return readSnapshot(pid, path, null, userId, fileId, revision);
@@ -398,7 +431,7 @@ public class WorkspaceFileService {
 
     /** 第一次写正文和建立节点引用共享画布锁和事务，任一步失败都会回滚新对象。 */
     public ScriptCreated createScript(Script request, long userId) {
-        long pid = projects.authorize(request.projectId(), userId).projectId();
+        long pid = projects.authorizeCanvas(request.projectId(), userId).projectId();
         String path = WorkspacePaths.requireFile(request.path());
         ProjectAccessService.requireOwnAgentSessions(path, userId, false);
         if (request.fileId() == null || request.revision() == null || request.nodeId() == null
@@ -412,7 +445,7 @@ public class WorkspaceFileService {
             media.lockFile(request.fileId(), pid, path, null);
             var source = requireReadVersion(pid, path, request.fileId(), request.revision());
             var doc = canvasDocument(source);
-            String body = CanvasScripts.attach(doc, request.nodeId(), request.text());
+            String body = CanvasScripts.attach(doc, request.nodeId());
             var created = writeBytes(pid, body, userId, text, true, null, null, null, "utf-8");
             media.bindText(source.id(), doc);
             byte[] json = doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -425,6 +458,7 @@ public class WorkspaceFileService {
     com.fasterxml.jackson.databind.node.ObjectNode canvasDocument(FileRow source) {
         var document = parseCanvas(source);
         media.verifyText(source.id(), document);
+        media.verifySources(source.id(), document.path("nodes"));
         return document;
     }
 
@@ -457,7 +491,7 @@ public class WorkspaceFileService {
                 throw conflictFor(p, current);
             }
             try {
-                bytes = prepareDraft(pid, bytes, kind, current, encoding, expectedFileId != null && expected != null);
+                validateCanvasWrite(bytes, kind, current, expectedFileId != null && expected != null);
                 return tryUpdate(current, pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
             } catch (StaleWrite stale) {
                 throw conflict(pid, p);
@@ -470,7 +504,7 @@ public class WorkspaceFileService {
                 throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
             }
             try {
-                bytes = prepareDraft(pid, bytes, kind, null, encoding, true);
+                validateCanvasWrite(bytes, kind, null, true);
                 return tryCreate(pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
             } catch (PathExistsRace race) {
                 throw new BusinessException(409, "目标路径已存在", Map.of("code", "EEXIST", "path", p));
@@ -484,11 +518,11 @@ public class WorkspaceFileService {
         for (int attempt = 0; attempt < UNCONDITIONAL_WRITE_ATTEMPTS; attempt++) {
             Optional<FileRow> current = repo.findFile(pid, p);
             try {
-                byte[] prepared = prepareDraft(pid, bytes, kind, current.orElse(null), encoding, false);
+                validateCanvasWrite(bytes, kind, current.orElse(null), false);
                 if (current.isEmpty()) {
-                    return tryCreate(pid, p, userId, prepared, sha256(prepared), kind, mimeType, encoding);
+                    return tryCreate(pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
                 }
-                return tryUpdate(current.get(), pid, p, userId, prepared, sha256(prepared), kind, mimeType, encoding);
+                return tryUpdate(current.get(), pid, p, userId, bytes, sha256(bytes), kind, mimeType, encoding);
             } catch (PathExistsRace race) {
                 // 并发创建竞争失败：重新读取当前版本后按乐观更新重试。
             } catch (StaleWrite stale) {
@@ -500,26 +534,29 @@ public class WorkspaceFileService {
         throw new BusinessException(409, "文件正被并发写入，请重试", Map.of("code", "FILE_VERSION_CONFLICT", "path", p));
     }
 
-    private byte[] prepareDraft(long pid, byte[] bytes, String kind, FileRow current, String encoding, boolean bound) {
-        var document = "canvas".equals(kind) ? CanvasMedia.requireDocument(media.parse(bytes)) : null;
-        boolean editing = CanvasDraft.hasEditor(document);
-        if (!editing && bound) return bytes;
-        var previous = current != null && "canvas".equals(current.kind()) ? parseCanvas(current) : null;
-        if (current != null && !bound && (editing || CanvasDraft.hasEditor(previous))) {
-            throw conflictFor(current.logicalPath(), current);
-        }
-        if (!editing) return bytes;
-        prepareTimeline(pid, current == null ? null : current.id(), document, previous);
-        byte[] prepared = WorkspaceTextCodec.encode(document.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), encoding);
-        if (prepared.length > MAX_WRITE_BYTES) throw tooLarge();
-        return prepared;
+    private void validateCanvasWrite(byte[] bytes, String kind, FileRow current, boolean bound) {
+        if (!"canvas".equals(kind)) return;
+        if (!bound && current != null) throw conflictFor(current.logicalPath(), current);
+        CanvasMedia.requireDocument(media.parse(bytes));
     }
 
-    /** 仅在内存中推导保存时的时间轴。批量生成也对已确认的画布和实际产物使用相同规则。 */
-    public void prepareTimeline(long projectId, String fileId, JsonNode document, JsonNode previous) {
-        if (!CanvasDraft.hasEditor(document)) return;
-        media.completeTimelineDurations(projectId, fileId, document);
-        CanvasDraft.prepare(document, previous, media.emptyUndo(fileId));
+    public FileWriteResult saveStoryboard(long project, String path, long user, TextSnapshotView file, byte[] bytes,
+                                          java.util.Map<String, String> numbers, Runnable check) {
+        return tx.execute(status -> {
+            lockCanvas(new TextSource.Canvas(project, path, file.fileId(), file.revision()), user);
+            check.run();
+            var result = writeBytes(project, path, user, bytes, false, file.revision(), file.fileId(), file.sha256(), "utf-8");
+            numbers.forEach((node, number) -> media.bindShot(file.fileId(), node, number));
+            check.run();
+            return result;
+        });
+    }
+
+    public String shotNumber(long project, String path, long user, String fileId, String revision, String node) {
+        return tx.execute(status -> {
+            lockCanvas(new TextSource.Canvas(project, path, fileId, revision), user);
+            return media.shotNumber(fileId, node);
+        });
     }
 
     /** 创建新文件：先 PUT 不可变对象，再在单事务内插入 file(revision=1) 与 revision 历史；失败清理本次对象。 */
@@ -541,7 +578,7 @@ public class WorkspaceFileService {
                 }
                 repo.insertRevision(new WorkspaceFileRepository.RevisionRow(fileId.toString(), pid, 1L, objectKey,
                         bytes.length, sha, mimeType, encoding, userId, now));
-                media.reconcile(created.id(), kind, bytes, () -> null);
+                media.reconcile(created.id(), userId, kind, bytes, () -> null);
                 return created;
             });
             return FileWriteResult.of(row);
@@ -578,7 +615,7 @@ public class WorkspaceFileService {
                 }
                 repo.insertRevision(new WorkspaceFileRepository.RevisionRow(current.id(), pid, newRevision, objectKey,
                         bytes.length, sha, mimeType, encoding, userId, OffsetDateTime.now()));
-                media.reconcile(current.id(), kind, bytes, () -> "canvas".equals(current.kind())
+                media.reconcile(current.id(), userId, kind, bytes, () -> "canvas".equals(current.kind())
                         ? storageCall(() -> storage.readAll(current.objectKey(), MAX_WRITE_BYTES)) : null);
                 return rows;
             });
@@ -651,7 +688,7 @@ public class WorkspaceFileService {
     /** 仅解除一个指定版本的画布或媒体。保留版本及底层持有，绝不递归删除。 */
     public void removeConditional(Long projectId, String path, boolean recursive, long userId,
             String expectedRevision, String expectedFileId, String expectedSha256) throws IOException {
-        long pid = projects.authorize(projectId, userId).projectId();
+        long pid = projects.authorizeCanvas(projectId, userId).projectId();
         String p = WorkspacePaths.requireFile(path);
         ProjectAccessService.requireOwnAgentSessions(p, userId, false);
         if (recursive || expectedFileId == null || expectedFileId.isBlank()
@@ -689,7 +726,7 @@ public class WorkspaceFileService {
 
     public ImageImportResult importImage(Long projectId, String basePath, String url, long userId, Runnable requireActive)
             throws IOException {
-        ProjectAccess access = projects.authorize(projectId, userId);
+        ProjectAccess access = projects.authorizeCanvas(projectId, userId);
         long pid = access.projectId();
         String prefix;
         if (basePath == null || basePath.isBlank()) {
@@ -753,7 +790,8 @@ public class WorkspaceFileService {
 
     private FileRow requireActiveFile(long pid, String path) {
         if (WorkspacePaths.isSameOrUnder(".agent", path)) throw notFound(path);
-        var row = media.read(pid, path).or(() -> repo.findFile(pid, path)).orElseThrow(() -> notFound(path));
+        var row = (path.startsWith(CanvasMedia.PREFIX) ? media.read(pid, path) : repo.findFile(pid, path))
+                .orElseThrow(() -> notFound(path));
         if ("canvas".equals(row.kind()) || WorkspaceFileKinds.isMedia(row.kind())
                 || "document".equals(row.kind()) && repo.boundText(pid, row.id())) return row;
         throw notFound(path);

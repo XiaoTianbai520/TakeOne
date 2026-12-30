@@ -20,16 +20,24 @@ export async function uploadFixture(page: Page, projectId: number, fileName = "å
 
 export async function placeFixtures(page: Page, projectId: number, path: string,
   sources: { id: string; version: number }[], create = false) {
+  return (await placeFixtureReceipt(page, projectId, path, sources, create)).nodeIds;
+}
+
+export async function placeFixtureReceipt(page: Page, projectId: number, path: string,
+  sources: { id: string; version: number }[], create = false, targetNodeId?: string) {
   const url = "/api/asset-library/placements";
   const file = create ? undefined : (await (await page.request.get("/api/workspaces/files/stat", {
     params: {projectId, path},
   })).json()).data;
   const plan = await page.request.post(url + "/prepare", {
-    data: { projectId, path, create, sources, expectedFileId: file?.id, expectedRevision: file?.revision, idempotencyKey: crypto.randomUUID() },
+    data: { projectId, path, create, sources, targetNodeId, expectedFileId: file?.id, expectedRevision: file?.revision, idempotencyKey: crypto.randomUUID() },
   });
   await expect(plan).toBeOK();
   const token = (await plan.json()).data.token;
   const result = await page.request.post(url, { data: { token, confirm: true } });
   await expect(result).toBeOK();
-  return (await result.json()).data.nodeIds as string[];
+  const receipt: { nodeIds: string[]; revision: string } = (await result.json()).data;
+  expect(receipt.revision).toMatch(/^\d+$/);
+  if (targetNodeId) expect(receipt.nodeIds).toEqual([targetNodeId]);
+  return receipt;
 }

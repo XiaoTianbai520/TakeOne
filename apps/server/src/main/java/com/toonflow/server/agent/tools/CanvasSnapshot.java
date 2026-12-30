@@ -9,7 +9,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
-/** 浏览器只负责保存本地修改。读取分镜和剪辑草稿前，按本轮的实时许可核验回传版本。 */
+/** 浏览器只负责保存本地修改。读取分镜或拼接来源前，按本轮的实时许可核验回传版本。 */
 final class CanvasSnapshot {
     private CanvasSnapshot() {}
 

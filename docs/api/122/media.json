@@ -585,5 +585,78 @@
         "message": "成功"
       }
     }
+  },
+  "withdraw": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks/withdraw-draft",
+      "body": {
+        "projectId": 8,
+        "path": "book.json",
+        "fileId": "canvas-id",
+        "revision": "10",
+        "nodeId": "v1",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "withdrawn": true,
+          "revision": "11"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "withdrawConflict": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks/withdraw-draft",
+      "body": {
+        "projectId": 8,
+        "path": "book.json",
+        "fileId": "canvas-id",
+        "revision": "10",
+        "nodeId": "v1",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 409,
+      "body": {
+        "code": 409,
+        "data": {
+          "code": "FILE_VERSION_CONFLICT"
+        },
+        "message": "内容已变化，请保留草稿并重读"
+      }
+    }
+  },
+  "withdrawDenied": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/tasks/withdraw-draft",
+      "body": {
+        "projectId": 8,
+        "path": "book.json",
+        "fileId": "canvas-id",
+        "revision": "10",
+        "nodeId": "v1",
+        "idempotencyKey": "make-1"
+      }
+    },
+    "response": {
+      "status": 403,
+      "body": {
+        "code": 403,
+        "data": {
+          "code": "ACCESS_DENIED"
+        },
+        "message": "无项目访问权限"
+      }
+    }
   }
 }

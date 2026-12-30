@@ -1,15 +1,14 @@
 import { Button, Checkbox, Modal } from "@heroui/react";
-import { AudioLines, Image, UserRound, Video, X } from "lucide-react";
+import { AudioLines, Image, Video, X } from "lucide-react";
 import { useState } from "react";
 import { errorText, queryClient, request } from "../session";
 import { formatDurationClock, isComposedHistoryItem, itemName, type MediaItem } from "./history";
 import { FolderPicker, PersonalButton, savedUrl } from "./personal";
 import { PlacementButton } from "./placement";
-import { subjectPreview, type PersonalSubject } from "./subjects";
 import { mediaCoverUrl, mediaNames } from "./upload";
 
-export type LibraryItem = MediaItem | PersonalSubject;
-const icons = { image: Image, audio: AudioLines, video: Video, subject: UserRound };
+export type LibraryItem = MediaItem;
+const icons = { image: Image, audio: AudioLines, video: Video };
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const calendar = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit" });
 
@@ -22,12 +21,12 @@ export function itemDay(item: LibraryItem) {
 }
 
 export function itemKey(item: LibraryItem) {
-  return ("parts" in item ? "subject:" : "media:") + item.id;
+  return item.id;
 }
 
 function caption(item: LibraryItem, showProject: boolean) {
   if ("savedAt" in item) {
-    const kind = "parts" in item ? item.category : mediaNames[item.mediaType];
+    const kind = mediaNames[item.mediaType];
     return kind + " · " + (item.folderName ?? "根目录");
   }
   return [
@@ -38,15 +37,14 @@ function caption(item: LibraryItem, showProject: boolean) {
 }
 
 function Cover({ item }: { item: LibraryItem }) {
-  const subject = "parts" in item;
-  const kind = subject ? item.parts[0] : item.mediaType;
-  const Icon = icons[subject ? "subject" : item.mediaType];
+  const kind = item.mediaType;
+  const Icon = icons[item.mediaType];
   const composed = "origin" in item && isComposedHistoryItem(item);
-  const duration = subject || kind === "image" ? "" : formatDurationClock(item.durationMs);
-  const src = subject ? subjectPreview(item, 0) : mediaCoverUrl(item);
+  const duration = kind === "image" ? "" : formatDurationClock(item.durationMs);
+  const src = mediaCoverUrl(item);
   return <span className="lib-cover">
     {kind === "audio" ? <span className="lib-cover-audio"><AudioLines size={24} /></span>
-      : kind === "video" && (subject || !item.hasThumbnail)
+      : kind === "video" && (!item.hasThumbnail)
         ? <video src={src} preload="metadata" muted />
         : <img loading="lazy" alt="" src={src} />}
     <span className="lib-type-badge"><Icon size={13} /></span>
@@ -58,11 +56,10 @@ function Cover({ item }: { item: LibraryItem }) {
 export function LibraryTile({ item, checked, toggle, inspect, showProject }: {
   item: LibraryItem; checked: boolean; toggle: () => void; inspect: () => void; showProject: boolean;
 }) {
-  const subject = "parts" in item;
-  const name = subject ? item.name : itemName(item);
+  const name = itemName(item);
   const sub = caption(item, showProject);
   return <article className={"lib-tile" + (checked ? " picked" : "")}>
-    <Button className="lib-tile-btn" variant="ghost" aria-label={(subject ? "查看主体 " : "查看 ") + name} onPress={inspect}>
+    <Button className="lib-tile-btn" variant="ghost" aria-label={"查看 " + name} onPress={inspect}>
       <Cover item={item} />
       <span className="lib-tile-meta">
         <span className="lib-tile-title" title={name}>{name}</span>
@@ -89,7 +86,7 @@ function MoveSelection({ items, done }: { items: LibraryItem[]; done: (text: str
         method: "POST", url: savedUrl + "/move", data: {
           folderId: folder,
           items: items.map(item => ({
-            kind: "parts" in item ? "subject" : "media", id: item.id, expectedVersion: item.version,
+            kind: "media", id: item.id, expectedVersion: item.version,
           })),
         },
       });
@@ -112,7 +109,7 @@ function MoveSelection({ items, done }: { items: LibraryItem[]; done: (text: str
             <div className="flex items-center gap-2"><FolderPicker value={folder} onChange={value => { setFolder(value); report(""); }} disabled={busy} /></div>
             <ul className="max-h-40 overflow-auto">
               {items.map(item => <li key={itemKey(item)} className="wrap-anywhere">
-                {"parts" in item ? "主体 · " + item.name : mediaNames[item.mediaType] + " · " + itemName(item)}
+                {mediaNames[item.mediaType] + " · " + itemName(item)}
               </li>)}
             </ul>
             <p className="text-muted">遇到重名或内容已变更时，整批保留在原位置。</p>
@@ -131,13 +128,11 @@ function MoveSelection({ items, done }: { items: LibraryItem[]; done: (text: str
 export function SelectionBar({ items, saved, done }: {
   items: LibraryItem[]; saved: boolean; done: (text: string) => void;
 }) {
-  const media = items.filter((item): item is MediaItem => !("parts" in item));
   return <section className="lib-batch-bar" aria-label="批量操作">
     <span role="status">已选 {items.length} 项</span>
     {saved ? <MoveSelection items={items} done={done} /> :
-      <PersonalButton sources={media} onDone={() => done(items.length + " 份已存入「我保存的」")} />}
-    {media.length === items.length ? <PlacementButton sources={media} /> :
-      <span className="text-xs text-muted">主体请从详情单独添加到画布</span>}
+      <PersonalButton sources={items} onDone={() => done(items.length + " 份已存入「我保存的」")} />}
+    <PlacementButton sources={items} />
     <Button aria-label="取消全选" variant="ghost" size="sm" isIconOnly onPress={() => done("")}><X size={15} /></Button>
   </section>;
 }

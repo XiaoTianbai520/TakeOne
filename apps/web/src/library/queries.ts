@@ -6,7 +6,7 @@ import { uploadsKey, uploadsUrl } from "./upload";
 
 type MediaPage = { items: MediaItem[]; total: number; page: number; size: number };
 
-export function useLibraryMedia({ userId, saved, generated, membership, source, folder, mediaType, origin, usage, q }: {
+export function useLibraryMedia({ userId, saved, generated, membership, source, folder, mediaType, origin, q }: {
   userId: number;
   saved?: boolean;
   generated: boolean;
@@ -15,11 +15,9 @@ export function useLibraryMedia({ userId, saved, generated, membership, source, 
   folder: string;
   mediaType: string;
   origin: string;
-  usage?: { canvasFileId: string; subjectId: string };
   q?: string;
 }) {
   return useInfiniteQuery({
-    enabled: mediaType !== "subject",
     queryKey: [
       ...(saved ? [savedUrl, folder] : generated ? ["generationHistory"] : uploadsKey),
       userId,
@@ -27,7 +25,6 @@ export function useLibraryMedia({ userId, saved, generated, membership, source, 
       source,
       mediaType,
       generated ? origin : "",
-      usage,
       q,
     ],
     gcTime: 0,
@@ -35,7 +32,6 @@ export function useLibraryMedia({ userId, saved, generated, membership, source, 
     queryFn: ({ signal, pageParam }) => request<MediaPage>({
       url: saved ? savedUrl : generated ? generationUrl : uploadsUrl, signal,
       params: {
-        ...usage,
         q,
         projectId: source,
         folderId: saved ? folder : undefined,

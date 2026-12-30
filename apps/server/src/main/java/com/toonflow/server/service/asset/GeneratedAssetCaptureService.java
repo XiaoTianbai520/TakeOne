@@ -41,7 +41,6 @@ public class GeneratedAssetCaptureService {
     private static final String SCOPE_PROJECT = "project";
     private static final String ORIGIN_GENERATED = "generated";
     private static final String SOURCE_DRY_RUN = "dry_run";
-    public static final int MAX_IMAGE_OUTPUTS = 100;
 
     private final AssetRepository repository;
     private final GenerationReferences references;
@@ -85,13 +84,22 @@ public class GeneratedAssetCaptureService {
 
     /** 已完成任务的成功通知，重复通知只读取已有产物。 */
     public List<CapturedAsset> capture(CaptureRequest request) {
-        return capture(request, null, null);
+        return capture(request, null, (Runnable) null);
     }
 
     /** 交付工作区文件后，在同一事务内提交任务成功终态及历史。终态更新失败必须抛出。 */
     public List<CapturedAsset> capture(CaptureRequest request, Consumer<List<CapturedAsset>> deliver,
             Runnable complete) {
         if ((deliver == null) != (complete == null)) throw new IllegalArgumentException("必须同时指定交付和完成操作");
+        return capture(request, deliver, complete == null ? null : row -> complete.run());
+    }
+
+    public List<CapturedAsset> captureCanvas(CaptureRequest request, Consumer<AssetRow> complete) {
+        return capture(request, null, complete);
+    }
+
+    private List<CapturedAsset> capture(CaptureRequest request, Consumer<List<CapturedAsset>> deliver,
+                                        Consumer<AssetRow> complete) {
         validateRequest(request);
         List<PreparedOutput> prepared = new ArrayList<>(request.outputs().size());
         for (int i = 0; i < request.outputs().size(); i++) {
@@ -144,7 +152,7 @@ public class GeneratedAssetCaptureService {
                 var info = mediaProbe.inspect(out.mediaType(), () -> new ByteArrayInputStream(out.bytes()));
                 rows.add(new AssetRow(assetUuid.toString(), SCOPE_PROJECT, null, request.projectId(), ORIGIN_GENERATED,
                         out.mediaType(), out.displayName(), out.mimeType(), out.bytes().length, objectKey, null, null,
-                        out.sha256(), null, null, info == null ? null : info.durationMs(), null,
+                        out.sha256(), null, null, info == null ? null : info.playableDurationMs(), null,
                         "[]", false, "ready", 1L,
                         null, null, null, null, null, null, null,
                         request.taskId(), metadataJson, request.userId(), now, now, null, null, false));
@@ -158,9 +166,11 @@ public class GeneratedAssetCaptureService {
     }
 
     private List<CapturedAsset> persistRows(List<AssetRow> rows, long userId,
-            Runnable complete) {
+            Consumer<AssetRow> complete) {
         List<AssetRow> persisted = transactionTemplate.execute(status -> {
-            if (complete != null) complete.run();
+            projectAccessService.authorize(rows.getFirst().projectId(), userId);
+            projectAccessService.lockMembership(rows.getFirst().projectId(), userId);
+            if (complete != null) complete.accept(rows.getFirst());
             repository.lockCompletedGeneration(rows.getFirst().generationTaskId(), rows.getFirst().projectId(), userId);
             int inserted = 0;
             for (int i = 0; i < rows.size(); i++) {
@@ -170,7 +180,7 @@ public class GeneratedAssetCaptureService {
             if (rowsInDb.size() != rows.size()) {
                 throw be(500, "生成产物收录不完整", "CAPTURE_INCOMPLETE");
             }
-            if (inserted > 0) references.publish(rows.getFirst().generationTaskId(), rowsInDb);
+            if (inserted > 0) references.publish(rows.getFirst().generationTaskId(), rowsInDb.getFirst());
             return rowsInDb;
         });
         if (persisted == null) {
@@ -202,8 +212,8 @@ public class GeneratedAssetCaptureService {
         if (request.outputs() == null || request.outputs().isEmpty()) {
             throw be(502, "生成任务没有可收录的产物", "EMPTY_OUTPUTS");
         }
-        if (request.outputs().size() > ("image".equals(request.mediaType()) ? MAX_IMAGE_OUTPUTS : 16)) {
-            throw be(502, "生成产物数量超出收录上限", "TOO_MANY_OUTPUTS");
+        if (request.outputs().size() != 1) {
+            throw be(502, "每个任务必须且只能返回一份结果", "TOO_MANY_OUTPUTS");
         }
         if (request.mediaType() == null || !Set.of("image", "video", "audio").contains(request.mediaType())) {
             throw be(400, "生成产物的媒体类型非法", "INVALID_MEDIA_TYPE");

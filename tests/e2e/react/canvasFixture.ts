@@ -31,7 +31,7 @@ export async function editableCanvas(page: Page, projectId: number, path: string
   return { doc: JSON.parse(text), write, writeStatus: async (doc: object) => (await submit(doc)).status() };
 }
 
-// 保留分组、坐标和其他节点字段，正文路径只能由首次保存生成。
+// 保留尺寸、坐标和其他节点字段，正文路径只能由首次保存生成。
 export function unboundTextNodes(nodes: { id: string; type: string; data: { label: string; textPath?: string } }[]) {
   const copy = structuredClone(nodes);
   for (const node of copy) if (node.type === "textNode") delete node.data.textPath;
@@ -45,7 +45,8 @@ export async function textCanvas(page: Page, projectId: number, fixture: {
   const { path, nodeId, label, text, position } = fixture;
   const scene = {
     toonflowCanvas: true, viewport: { x: 0, y: 0, zoom: 1 },
-    nodes: [{ id: nodeId, type: "textNode", position, data: { label } }], edges: [],
+    nodes: [{ id: nodeId, type: "textNode", position, width: 304, height: 172,
+      data: { label, prompt: "", mentions: [], parameters: {} } }], edges: [],
   };
   const guard: Record<string, string | boolean> = previous
     ? { expectedFileId: previous.fileId, expectedRevision: previous.revision }

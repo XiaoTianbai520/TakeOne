@@ -12,10 +12,10 @@ import {
 import { PlacementDialog, type PlacementSource } from "../library/placement";
 import { uploadExternalMedia } from "../library/upload";
 import { errorText, queryClient, useUser, type AuthUser } from "../session";
-import { connectUploadedMedia, positionUploadedMedia } from "./attachMedia";
+import { positionUploadedMedia } from "./attachMedia";
 import { useEditor } from "./editor";
 import type { CanvasNode } from "./files";
-import { kind } from "./node";
+import { kind, nodeLabels } from "./nodeTypes";
 
 type Batch = {
   jobs: { file: File; key: string }[];
@@ -30,7 +30,7 @@ type MarkdownImportState = {
 };
 
 function accepted(node?: CanvasNode) {
-  return ["image", "video", "audio"].filter(type => !node || kind(node)?.inputs.includes(type));
+  return ["image", "video", "audio"].filter(type => !node || kind(node)?.output === type);
 }
 
 function isMediaFile(file: File, types: string[]) {
@@ -38,7 +38,7 @@ function isMediaFile(file: File, types: string[]) {
   return types.some(type => mime.startsWith(type + "/"));
 }
 
-export function MediaUpload({ node, compact, ref }: { ref?: React.Ref<HTMLButtonElement>; node?: CanvasNode; compact?: boolean }) {
+export function MediaUpload({ node, ref }: { ref?: React.Ref<HTMLButtonElement>; node?: CanvasNode }) {
   const editor = useEditor();
   const { id: account } = useUser();
   const flow = useReactFlow();
@@ -48,7 +48,7 @@ export function MediaUpload({ node, compact, ref }: { ref?: React.Ref<HTMLButton
   const [markdownImport, setMarkdownImport] = useState<MarkdownImportState>();
   const [error, report] = useState("");
   const [retry, setRetry] = useState(false);
-  const title = node ? (compact ? "上传节点参考" : "上传参考媒体") : "上传到画布";
+  const title = node ? "上传" + nodeLabels[node.type as keyof typeof nodeLabels] : "上传到画布";
   const tooltip = node ? title : "上传到画布（图片、视频、音频或 Markdown）";
 
   async function sendMedia(current: Batch) {
@@ -109,6 +109,10 @@ export function MediaUpload({ node, compact, ref }: { ref?: React.Ref<HTMLButton
   function start(files: FileList, target?: CanvasNode, point?: XYPosition) {
     if (!files.length || batch || markdownImport || progress) return;
     const list = Array.from(files);
+    if (target && list.length !== 1) {
+      setBatch({ jobs: [], sources: [], node: target, point });
+      return report("每个节点只能上传一份作品");
+    }
     if (list.length > 100) {
       setBatch({ jobs: [], sources: [], node: target, point });
       return report("一次最多上传 100 份文件");
@@ -153,7 +157,7 @@ export function MediaUpload({ node, compact, ref }: { ref?: React.Ref<HTMLButton
       event.preventDefault();
       if (event.type === "drop") {
         const id = el.closest(".react-flow__node")?.getAttribute("data-id");
-        const target = editor.store.getState().document.nodes.find(n => n.id === id && n.type?.endsWith("GenerationNode"));
+        const target = editor.store.getState().document.nodes.find(n => n.id === id && n.type !== "textNode");
         start(event.dataTransfer.files, target, target ? undefined : flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
       }
     } else if (event.clipboardData?.files.length && (el === document.body || el.closest(".canvasStage, .canvasIsland, .ws-rail, .ws-bl, .ws-empty"))) {
@@ -187,16 +191,17 @@ export function MediaUpload({ node, compact, ref }: { ref?: React.Ref<HTMLButton
   ].join(",");
 
   return <>
-    <input ref={input} hidden type="file" multiple accept={acceptAttr}
+    <input ref={input} hidden type="file" multiple={!node} accept={acceptAttr}
       onChange={event => {
         if (event.target.files) start(event.target.files, node);
         event.target.value = "";
       }} />
     <span title={tooltip} className="nodrag nopan">
-      <Button ref={ref} isIconOnly={!node || compact} size={node ? "sm" : "md"} variant="ghost" aria-label={title}
+      {node ? <Button variant="ghost" onClick={() => input.current?.click()}><Upload size={15} />{title}</Button> :
+      <Button ref={ref} isIconOnly size={node ? "sm" : "md"} variant="ghost" aria-label={title}
         onPress={() => input.current?.click()}>
-        <Upload size={node ? 15 : 19} />{node && !compact && title}
-      </Button>
+        <Upload size={19} />
+      </Button>}
     </span>
     {markdownImport && (error || progress) && (
       <Modal.Backdrop isOpen isDismissable={!progress} variant="opaque" onOpenChange={open => !open && !progress && close()}>
@@ -223,8 +228,7 @@ export function MediaUpload({ node, compact, ref }: { ref?: React.Ref<HTMLButton
           </Modal.Footer>}
         </Modal.Dialog>
       </Modal.Container>
-    </Modal.Backdrop> : <PlacementDialog sources={batch.sources} close={close} arrange={(doc, ids) => {
-      if (batch.node) return connectUploadedMedia(doc, ids, batch.node.id);
+    </Modal.Backdrop> : <PlacementDialog targetNodeId={batch.node?.id} sources={batch.sources} close={close} arrange={(doc, ids) => {
       return batch.point ? positionUploadedMedia(doc, ids, batch.point) : doc;
     }} />)}
   </>;

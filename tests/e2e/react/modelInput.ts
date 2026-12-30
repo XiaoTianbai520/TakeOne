@@ -10,6 +10,7 @@ const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AA
 export async function recordingProvider(waitForOutput?: Promise<void>) {
   const requests: Record<string, unknown>[] = [];
   const shots: object[] = [];
+  let sequence = 0;
   const searches: string[] = [];
   type Item = {assetId:string;name:string};
   const tools: {args:object; select?:(items:Item[]) => object[]}[] = [];
@@ -19,7 +20,7 @@ export async function recordingProvider(waitForOutput?: Promise<void>) {
     if (req.url?.endsWith("/chat/completions")) {
       const last = JSON.parse(raw).messages.at(-1);
       const search = last.role === "user" && tools[0];
-      const selected = last.tool_call_id === "select_materials";
+      const selected = last.tool_call_id?.startsWith("select_materials_");
       if (selected) {
         // AgentScope 将 String 工具返回值作为 JSON 字符串写入 tool 消息。
         const content = JSON.parse(typeof last.content === "string" ? last.content : last.content[0].text);
@@ -28,7 +29,7 @@ export async function recordingProvider(waitForOutput?: Promise<void>) {
         if (select) shots.push(...select(JSON.parse(content).items));
       }
       const invoke = last.role === "user" || selected;
-      const tool = { index:0, id:search ? "select_materials" : "subject_call", type:"function",
+      const tool = { index:0, id:(search ? "select_materials_" : "generation_call_") + ++sequence, type:"function",
         function:search ? {name:"searchLibraryAssets",arguments:JSON.stringify(search.args)}
           : {name:"generateMediaBatch",arguments:JSON.stringify({shots})} };
       res.writeHead(200, {"Content-Type":"text/event-stream"});
@@ -80,37 +81,28 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
   await placeFixtures(page, projectId, path, [
     await uploadFixture(page, projectId, "正面.png"),
     await uploadFixture(page, projectId, "侧面.png", Buffer.from(pixel, "base64")),
+    await uploadFixture(page, projectId, "站台.png", Buffer.from(pixel, "base64")),
+    await uploadFixture(page, projectId, "雨伞.png"),
     await uploadFixture(page, projectId, "声音.ogg", readFileSync("tests/e2e/react/fixtures/tone-2.ogg"), "audio/ogg"),
   ], true);
   const read = async () => (await page.request.get("/api/workspaces/files/read", {params})).json();
   const { doc, write } = await editableCanvas(page, projectId, path);
-  const connect = (source: string, target: string, sourceHandle = "subject") =>
-    doc.edges.push({id: source + "-" + target, source, target, sourceHandle, targetHandle: "in"});
-  const part = (target: string, i: number, kind = "image") => {
+  const names = ["夏禾","青衣","站台","雨伞","声音"];
+  const ids = names.map((name,i) => {
     const node = doc.nodes[i];
-    connect(node.id, target, kind);
-    const { url, mimeType } = node.data.outputs[kind].value;
-    return {sourceId: node.id, file: {url, mimeType}};
-  };
-  const prompt = "@夏禾穿@青衣，@夏禾回眸";
-  const mentions = [{sourceId:"xia",start:0,end:3},{sourceId:"coat",start:4,end:7},{sourceId:"xia",start:8,end:11}];
-  doc.nodes.push(
-    {id:"xia",type:"subjectNode",position:{x:520,y:80},data:{label:"夏禾",subject:{
-      category:"角色",description:"短发",images:[part("xia",0),part("xia",1)],voice:part("xia",2,"audio"),
-    }}},
-    {id:"coat",type:"subjectNode",position:{x:520,y:440},data:{label:"青衣",subject:{
-      category:"服装",description:"",images:[part("coat",1),part("coat",0)],
-    }}},
-    {id:"shot",type:"imageGenerationNode",position:{x:900,y:120},data:{label:"造型",prompt,mentions}},
-  );
-  connect("xia","shot");
-  connect("coat","shot");
-  await write(doc);
-  // 上游已换成新结果，主体中的主图仍应固定在首次选中的文件。
-  doc.nodes[0].data.outputs = doc.nodes[1].data.outputs;
+    node.position = {x:100+(i%2)*340,y:105+Math.floor(i/2)*360};
+    node.data.label = name;
+    return node.id as string;
+  });
+  const prompt = "@夏禾穿@青衣，@夏禾回眸@站台@雨伞";
+  const mentions = [{sourceId:ids[0],start:0,end:3},{sourceId:ids[1],start:4,end:7},{sourceId:ids[0],start:8,end:11},
+    {sourceId:ids[2],start:13,end:16},{sourceId:ids[3],start:16,end:19}];
+  doc.nodes.push({id:"shot",type:"imageNode",width:304,height:178,position:{x:840,y:120},
+    data:{label:"造型",prompt,mentions,parameters:{}}});
+  for (const source of ids.slice(0,4)) doc.edges.push({id:source+"-shot",source,target:"shot"});
   await write(doc);
   await page.goto("/#/workspace?projectId=" + projectId);
-  return {projectId, path, read, write, prompt, mentions};
+  return {projectId, path, read, write, prompt, mentions,ids};
 }
 
 export async function switchApprovalMode(page: Page, mode: "需审批" | "自主模式") {
@@ -157,10 +149,39 @@ export async function autonomousScene(
     }
     await button("完成选择").click();
   }
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材生成镜头");
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材，生成镜头");
+  const stream = page.waitForResponse(r => r.url().endsWith("/api/agent") && r.request().method() === "POST");
   await button("发送消息").click();
+  const response = await stream;
+  expect(response.status()).toBe(200);
+  await expect(page.getByRole("region", { name:"对话消息" }).getByRole("article").last()).toContainText("已处理",{timeout:30000});
   await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
   return {
     text: (await page.getByRole("region", { name: "对话消息" }).textContent()) ?? "",
   };
+}
+
+/** 与真实工作台相同的条件保存、预览和单件提交。仅用于没有打开工作台的契约场景。 */
+export async function submitImage(page:Page, projectId:number, path:string, nodeId="shot", replay=false) {
+  const { doc, write } = await editableCanvas(page,projectId,path);
+  const target = doc.nodes.find((node:{id:string})=>node.id===nodeId);
+  const {providerId,modelId,parameters} = target.data;
+  const owner = (await (await page.request.get("/api/auth/me")).json()).data.id;
+  const snapshot = (await (await page.request.get("/api/workspaces/files/read",{params:{projectId,path,snapshot:true}})).json()).data;
+  expect(JSON.parse(snapshot.text)).toEqual(doc);
+  const canvasInput = {path,nodeId,fileId:snapshot.fileId,revision:snapshot.revision};
+  const input = {projectId,mediaType:"image",providerId,modelId,...parameters,canvasInput};
+  const preview = await page.request.post("/api/ai/media/preview",{data:input});
+  await expect(preview).toBeOK();
+  const idempotencyKey = crypto.randomUUID();
+  target.data.generation = {owner,key:idempotencyKey};
+  const saved = await write(doc);
+  expect(saved.fileId).toBe(canvasInput.fileId);
+  const data = {...input,...(await preview.json()).data.fields,idempotencyKey,
+    canvasInput:{...canvasInput,revision:saved.revision}};
+  const post = () => page.request.post("/api/ai/media/tasks",{data});
+  const tasks = await Promise.all(replay ? [post(),post()] : [post()]);
+  for (const response of tasks) await expect(response).toBeOK();
+  if (replay) expect((await tasks[1]!.json()).data.id).toBe((await tasks[0].json()).data.id);
+  return {projectId,idempotencyKey};
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -15,6 +15,7 @@ test("权限回归覆盖撤权、跨账号、授权过期和同名重建，清�
   assert.match(output, /admin\.spec\.ts/);
   assert.match(output, /ProjectAssetScopeIntegrationTest/);
   assert.match(output, /AssetDeleteConfirmationIntegrationTest/);
+  assert.match(output, /AssetDeleteAssistantIntegrationTest/);
   assert.match(output, /PersonalSpaceIsolationRegressionTest/);
   assert.match(output, /files\.spec\.ts/);
   assert.doesNotMatch(output, /autonomousQuota\.spec\.ts/);
@@ -27,19 +28,28 @@ test("组合回归去重构建、快照和历史用例，经过同一个受管 M
   const classes = output.match(/-Dtest=(\S+)/)[1].split(",");
   assert.equal(classes.length, new Set(classes).size);
   for (const name of ["BrowserIT", "WorkspaceFileIntegrationTest", "StorageLifecycleIntegrationTest",
-    "GeneratedAssetCaptureIntegrationTest", "GeneratedTextCaptureIntegrationTest"]) assert.ok(classes.includes(name), name);
+    "GeneratedAssetCaptureIntegrationTest", "GeneratedTextCaptureIntegrationTest",
+    "CanvasTextIntegrationTest", "CanvasMediaTest", "CanvasCallBridgeTest", "WorkflowSnapshotIntegrationTest",
+    "MediaPhase3Test", "StoryboardIntegrationTest", "ConversationApprovalIntegrationTest", "ConversationPolicyTest",
+    "CompositionIntegrationTest", "CompositionAssistantIntegrationTest", "ExportIntegrationTest",
+    "CompositionInputProtectionIntegrationTest", "CutoverManifestIntegrationTest", "CutoverIntegrationTest"]) assert.ok(classes.includes(name), name);
   const grep = new RegExp(output.match(/-De2e\.grep=(\S+)/)[1]);
   for (const spec of ["script", "references", "generation", "modelInput", "draft", "assistant",
-    "autonomousQuota", "autonomy"]) {
+    "autonomousQuota", "autonomy", "pairedWorkflow", "pairedExport", "composition", "subject", "subjectLinks",
+    "subjectMedia", "subjectVideoInput", "canvas", "canvasMedia", "avGeneration", "comfyQueue"]) {
     assert.ok(grep.test("react/" + spec + ".spec.ts"), spec);
     assert.ok(grep.test("react\\" + spec + ".spec.ts"), spec);
+  }
+  for (const root of ["comfyuiBreezeTts","comfyuiDynamicBindings","comfyuiQwen","comfyuiMiniMaxH3"]) {
+    assert.ok(grep.test(root + ".spec.ts"));
+    assert.equal(grep.test("react/" + root + ".spec.ts"), false);
   }
   assert.equal(grep.test("react/othergeneration.spec.ts"), false);
 });
 
 test("Playwright 实际发现的文件和清单逐项一致，不启动浏览器", () => {
   const output = list("permissions", "consistency", "generation", "autonomy");
-  const files = output.match(/^Playwright (.+)$/m)[1].split(", ").map(name => "react/" + name);
+  const files = output.match(/^Playwright (.+)$/m)[1].split(", ");
   const grep = output.match(/-De2e\.grep=(\S+)/)[1];
   // 配置要求合法端口，--list 仅收集用例，不连接应用。
   const report = JSON.parse(execFileSync(process.execPath, [
@@ -47,6 +57,8 @@ test("Playwright 实际发现的文件和清单逐项一致，不启动浏览器
     "--list", "--forbid-only", "--reporter=json", "--grep", grep,
   ], { env: { ...process.env, E2E_PORT: "1" }, encoding: "utf8" }));
   assert.deepEqual(report.suites.map(suite => suite.file).sort(), files.sort());
+  const discovered = readdirSync("tests/e2e",{ recursive:true }).filter(name => name.endsWith(".spec.ts"));
+  assert.deepEqual(discovered.map(name=>name.split("\\").join("/")).sort(),files);
 });
 
 function checkout(t) {
@@ -108,12 +120,18 @@ test("空选明确跳过，后端按业务分组，未知代码保守全选", t 
   write(server + "media/service/GenerationInputs.java");
   write(server + "service/workspace/ProjectAccessService.java");
   write("tests/e2e/react/references.spec.ts");
+  write("tests/e2e/react/pairedExport.spec.ts");
+  write("apps/web/src/canvas/splice.tsx");
+  write("tests/e2e/comfyuiQwen.spec.ts");
   write("apps/server/src/main/resources/db/migration/V2__change.sql");
   const output = changed();
   assert.match(output, /AutonomousStore\.java → autonomy\n/);
   assert.match(output, /CanvasScripts\.java.*consistency/);
   assert.match(output, /ProjectAccessService\.java → permissions\n/);
   assert.match(output, /GenerationInputs\.java → generation/);
+  assert.match(output, /pairedExport\.spec\.ts → consistency, generation\n/);
+  assert.match(output, /splice\.tsx → consistency, generation\n/);
+  assert.match(output, /comfyuiQwen\.spec\.ts → generation\n/);
   assert.match(output, /references\.spec\.ts → consistency, generation\n/);
   assert.match(output, /V2__change.sql.*permissions, consistency, generation, autonomy/);
 });

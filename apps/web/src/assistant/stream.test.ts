@@ -60,7 +60,7 @@ test("question 帧将生成确认卡绑定到对应工具，done 帧结束未完
       modelLabel: "镜头图",
       prompt: "  雨夜\n远景",
       parameters: { ratio: "16:9" },
-      count: 2,
+      count: 1,
       references: ["海面 · 视频关键帧"],
       frames: [{ sourceId: "sea", name: "海面", sha256: "abc", jpeg: "Zm9v" }],
     }],

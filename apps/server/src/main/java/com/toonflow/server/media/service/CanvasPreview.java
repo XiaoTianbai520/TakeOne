@@ -1,7 +1,6 @@
 package com.toonflow.server.media.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.workspacefile.CanvasInput;
@@ -10,14 +9,10 @@ import java.util.List;
 /** 仅向页面返回可见输入。原始节点、供应商模板和配置不属于预览响应。 */
 public record CanvasPreview(ObjectNode fields, String text, List<CanvasInput.Reference> images,
                             List<CanvasInput.Reference> videos, List<CanvasInput.Reference> audios,
-                            List<Frame> frames, String problem) {
-    public record Frame(String sourceId, String name, String sha256, String jpeg) {}
-
-    public ArrayNode confirmations() {
-        var result = fields.arrayNode();
-        for (var frame : frames) result.addObject().put("sourceId", frame.sourceId()).put("sha256", frame.sha256());
-        return result;
-    }
+                            String problem) {
+    /** 配对契约中的保留空列表。实际工作流首尾帧引用由 images 按顺序描述。 */
+    @com.fasterxml.jackson.annotation.JsonProperty("frames")
+    public List<Void> frames() { return List.of(); }
 
     static String conflict(CanvasInput input, String type, MediaInputs capabilities) {
         int limit = capabilities.maxImages(type);
@@ -48,11 +43,10 @@ public record CanvasPreview(ObjectNode fields, String text, List<CanvasInput.Ref
 
     void verify(JsonNode request) {
         requireReady();
-        if (frames.isEmpty() ? request.has("confirmedFrames") : !confirmations().equals(request.get("confirmedFrames"))) {
-            throw new BusinessException(400, "请重新核对视频主体并确认使用关键帧", null);
-        }
         for (var key : List.of("prompt", "mode", "images", "videos", "audios", "firstFrame", "lastFrame", "revision")) {
-            if (!fields.path(key).equals(request.path(key))) throw CanvasInput.invalid();
+            if (!fields.path(key).equals(request.path(key))) {
+                throw new BusinessException(409, "模型或参考已变化，请重新预览", java.util.Map.of("code", "FILE_VERSION_CONFLICT"));
+            }
         }
     }
 }

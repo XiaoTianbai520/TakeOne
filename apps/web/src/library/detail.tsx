@@ -1,6 +1,6 @@
 import { Button, Modal } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Film, LocateFixed } from "lucide-react";
+import { Download, LocateFixed } from "lucide-react";
 import { useContext, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { createStore, useStore } from "zustand";
@@ -95,20 +95,31 @@ function MediaInfo({ item, closeDetail, onEdited, onDeleted }: {
         }
         : null,
     )
-    : { canLocate: false, canOpenEditor: false, exportedNodeMissing: false, sourceEditorMissing: false };
+    : { canLocate: false, exportedNodeMissing: false };
 
-  async function jumpToCanvas(mode: "locate" | "videoEditor") {
+  async function jumpToCanvas() {
     if (!isComposed || "savedAt" in item) return;
     const detailItem = item as GenerationDetail & { projectId: number };
     const targetPath = detailItem.canvasPath;
-    const targetNodeId = mode === "locate" ? detailItem.exportedNodeId : detailItem.sourceEditorNodeId;
-    if (!targetPath || !targetNodeId) return;
+    const targetNodeId = detailItem.exportedNodeId;
+    if (!targetPath || !targetNodeId || !detailItem.canvasFileId) return;
     setJumpError("");
 
-    const expected = detailItem.canvasFileId ? { canvasFileId: detailItem.canvasFileId } : undefined;
+    const expected = { canvasFileId: detailItem.canvasFileId, composed:true };
+    try {
+      const latest = await request<typeof detailItem>({ url: generationUrl + "/" + item.id });
+      if (!isComposedHistoryItem(latest) || latest.id !== item.id || latest.projectId !== detailItem.projectId ||
+          latest.canvasPath !== targetPath || latest.canvasFileId !== expected.canvasFileId ||
+          latest.exportedNodeId !== targetNodeId || !latest.canLocateOnCanvas) {
+        throw new Error("原成片已移除或替换，请重新打开详情");
+      }
+    } catch (err) {
+      setJumpError(permissionErrorText(err,"detail"));
+      return;
+    }
     if (opener && editor && detailItem.projectId === editor.files.projectId) {
       try {
-        const opened = await opener.openNode(targetPath, targetNodeId, mode, expected);
+        const opened = await opener.openNode(targetPath, targetNodeId, "locate", expected);
         if (opened) {
           closeDetail();
           closeLibrary?.();
@@ -127,8 +138,8 @@ function MediaInfo({ item, closeDetail, onEdited, onDeleted }: {
     navigate(workspacePath(detailItem.projectId), {
       state: {
         path: targetPath,
-        ...(detailItem.canvasFileId ? { canvasFileId: detailItem.canvasFileId } : {}),
-        ...(mode === "locate" ? { locateNodeId: targetNodeId } : { openVideoEditorId: targetNodeId }),
+        ...expected,
+        locateNodeId: targetNodeId,
       },
     });
   }
@@ -181,34 +192,20 @@ function MediaInfo({ item, closeDetail, onEdited, onDeleted }: {
         </div>)}
         {isComposed && (
           <div className="mt-3 space-y-1 rounded-xl border border-border bg-background p-3 text-xs leading-5 text-muted">
-            <p>成片独立于剪辑草稿保存；修改草稿、断开上游或删除剪辑器不会改变此版本。</p>
-            {jumpTargets.exportedNodeMissing && <p>· 原导出的视频节点已不存在，已隐藏「定位到画布」。</p>}
-            {jumpTargets.sourceEditorMissing && <p>· 原剪辑器已不存在，已隐藏「打开剪辑器」；仍可播放、下载或添加到画布。</p>}
+            <p>成片独立保存。修改或删除原片，不会改变此版本。</p>
+            {jumpTargets.exportedNodeMissing && <p>· 原成片节点已被移除或替换，已隐藏「定位到画布」。</p>}
           </div>
         )}
         {jumpError && <p role="alert" className="text-xs text-danger">{jumpError}</p>}
       </dl>
       <footer className="grid shrink-0 gap-2 border-t border-border p-5">
-        {isComposed && (jumpTargets.canLocate || jumpTargets.canOpenEditor) && (
-          <div className={`grid gap-2 ${jumpTargets.canLocate && jumpTargets.canOpenEditor ? "grid-cols-2" : "grid-cols-1"}`}>
-            {jumpTargets.canLocate && (
-              <Button size="sm" variant="secondary" aria-label="定位到画布" onPress={() => void jumpToCanvas("locate")}>
-                <LocateFixed size={14} />定位到画布
-              </Button>
-            )}
-            {jumpTargets.canOpenEditor && (
-              <Button size="sm" variant="primary" aria-label="打开剪辑器" onPress={() => void jumpToCanvas("videoEditor")}>
-                <Film size={14} />打开剪辑器
-              </Button>
-            )}
-          </div>
-        )}
+        {isComposed && jumpTargets.canLocate &&
+          <Button size="sm" variant="secondary" aria-label="定位到画布" onPress={() => void jumpToCanvas()}>
+            <LocateFixed size={14} />定位到画布
+          </Button>}
         {"savedAt" in item && <PersonalButton item={item} onDone={onEdited} />}
         {!("savedAt" in item) && <PersonalButton sources={[item]} />}
-        {isGeneratedSnapshot && (item as GenerationDetail).canRestore ? <div className="grid grid-cols-2 gap-2">
-          <PlacementButton sources={[item]} />
-          <PlacementButton draft={item} />
-        </div> : <PlacementButton sources={[item]} />}
+        <PlacementButton sources={[item]} />
         <a className="flex items-center justify-center gap-2 rounded-full bg-accent p-2 text-sm text-accent-foreground"
           href={raw} download={name}><Download size={16} />下载</a>
         {(!("generatedAt" in item) || ("canDelete" in item && item.canDelete)) && <DeleteButton

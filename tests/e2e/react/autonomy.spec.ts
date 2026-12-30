@@ -25,9 +25,12 @@ test("对话内审批切换跨消息保留、新对话复位，停止与关页�
       return;
     }
     chats++;
-    const prompts = batchMode === "three" ? ["月台", "站牌", "末班车"] : ["雨巷"];
+    // 将剩余两镜作为后续批次，首批在途停止后不允许继续，独立同批并发由分镜场景验证。
+    const prompts = batchMode === "three" ? ["月台"] : ["雨巷"];
     const shots = prompts.map(prompt => ({ mediaType: "image", providerId: "ink", modelId: "v1", prompt }));
-    const invoke = body.messages.at(-1).role === "user";
+    const initial = body.messages.at(-1).role === "user";
+    const invoke = initial || batchMode === "three" && body.messages.filter((m:{role:string}) => m.role === "tool").length === 1;
+    if (!initial && invoke) shots.splice(0,1,...["站牌","末班车"].map(prompt => ({mediaType:"image",providerId:"ink",modelId:"v1",prompt})));
     const tool = {
       index: 0,
       id: "series_" + chats,
@@ -69,7 +72,7 @@ test("对话内审批切换跨消息保留、新对话复位，停止与关页�
       data: { username: colleague.username },
     })).toBeOK();
     const path = "镜头.json";
-    await placeFixtures(page, projectId, path, [await uploadFixture(page, projectId)], true);
+    const [originalId] = await placeFixtures(page, projectId, path, [await uploadFixture(page, projectId)], true);
     const url = "/#/workspace?projectId=" + projectId;
     const button = (name: string) => page.getByRole("button", { name, exact: true });
 
@@ -148,8 +151,9 @@ test("对话内审批切换跨消息保留、新对话复位，停止与关页�
     await page.goto(url);
     await expect.poll(async () => {
       const doc = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path } })).json();
-      return doc.nodes.filter((node: { type: string; data?: { outputs?: { image?: { value?: { url?: string } } } } }) =>
-        node.type === "imageGenerationNode" && node.data?.outputs?.image?.value?.url).length;
+      expect(doc.nodes[0]).toMatchObject({ id:originalId, type:"imageNode", data:{outputs:{image:{value:{url:expect.any(String)}}}} });
+      return doc.nodes.filter((node: { id:string; type: string; data?: { outputs?: { image?: { value?: { url?: string } } } } }) =>
+        node.id !== originalId && node.type === "imageNode" && node.data?.outputs?.image?.value?.url).length;
     }, { timeout: 20000 }).toBe(2);
     expect(sent).toEqual(["月台", "月台"]);
   } finally {

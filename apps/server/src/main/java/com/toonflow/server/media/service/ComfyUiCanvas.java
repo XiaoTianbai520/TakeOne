@@ -30,9 +30,9 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         var explicit = inputs.has("modes") ? inputs.get("modes") : inputs.path("mode");
         if (explicit.isArray() && !explicit.isEmpty()) {
             // 显式模式只可进一步限制槽位。编译前仍要核验各槽位，尤其是首帧回退。
-            return new MediaInputs(explicit.valueStream().toList(), "", false);
+            return new MediaInputs(explicit.valueStream().toList(), "");
         }
-        return new MediaInputs(List.of(available), "", false);
+        return new MediaInputs(List.of(available), "");
     }
 
     static boolean bound(JsonNode definition, String key) {
@@ -42,18 +42,39 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         return definition.path("bindings").valueStream().anyMatch(item -> key.equals(item.path("source").textValue()));
     }
 
+    private void validateTypes(JsonNode request) {
+        String type = definition.get("mediaType").asText();
+        if (!"audio".equals(type) && List.of("sampleRate", "language", "format", "voice", "speed", "pitch",
+                "volume", "referenceAudioTranscript").stream().anyMatch(request::has)
+                || !"video".equals(type) && List.of("generateAudio", "resolution", "duration").stream().anyMatch(request::has)
+                || !"image".equals(type) && request.has("size") || "audio".equals(type) && request.has("ratio")
+                || request.has("generateAudio") && !request.get("generateAudio").isBoolean()) throw CanvasInput.invalid();
+        for (String key : List.of("duration", "sampleRate")) {
+            var value = request.get(key);
+            if (value != null && (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() <= 0)) {
+                throw CanvasInput.invalid();
+            }
+        }
+        for (String key : List.of("ratio", "size", "resolution")) {
+            var value = request.get(key);
+            if (value != null && (!value.isTextual() || value.asText().isBlank())) throw CanvasInput.invalid();
+        }
+    }
+
     void validate(CanvasInput input, JsonNode request) {
+        if (!input.data().at("/parameters/other").equals(request.path("other"))) throw CanvasInput.invalid();
+        validateDraft(request);
+    }
+
+    void validateDraft(JsonNode request) {
+        validateTypes(request);
         MediaInputs.requireControls(request, key -> bound(definition, key));
         MediaInputs.rejectClaims(request);
-        if (request.has("text") || request.has("mask") || request.has("n") && (!request.get("n").isInt() || request.get("n").intValue() != 1)) {
+        if (request.has("text") || request.has("mask") || request.has("n")) {
             throw CanvasInput.invalid();
-        }
-        if (input.audios().stream().anyMatch(audio -> CanvasInput.VOICE.equals(audio.role()))) {
-            throw new BusinessException(400, "此工作流没有独立的角色音色绑定，请取消发声或更换模型", null);
         }
         if ("audio".equals(request.path("mediaType").textValue())) validateAudio(request);
         var custom = request.path("other");
-        if (!input.data().path("other").equals(custom)) throw CanvasInput.invalid();
         if (!request.has("other")) return;
         if (!custom.isObject()) throw CanvasInput.invalid();
         Set<String> names = new HashSet<>();
@@ -88,7 +109,7 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
     }
 
     String transcript(CanvasInput input) {
-        var value = input.data().path("referenceAudioTranscript");
+        var value = input.data().at("/parameters/referenceAudioTranscript");
         if (value.isMissingNode() || value.isTextual() && value.textValue().isBlank()) return null;
         if (!value.isTextual() || value.textValue().length() > 2000 || input.audios().size() != 1
                 || !"audio".equals(definition.path("mediaType").asText())
@@ -98,18 +119,16 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         return value.textValue().trim();
     }
 
-    /** 只有专用帧槽与声明模式一致时才按首次提及顺序绑定。主体图、关键帧和混合参考不作推断。 */
+    /** 只有专用帧槽与声明模式一致时才按首次提及顺序绑定普通图片。 */
     CanvasPreview framePreview(CanvasInput input, JsonNode request, String revision) {
         var slots = definition.at("/inputs/referenceInputs");
         boolean first = slots.at("/firstFrame/enabled").asBoolean();
         boolean last = slots.at("/lastFrame/enabled").asBoolean();
-        boolean explicit = input.images().stream().anyMatch(ref -> "首帧".equals(ref.role()) || "尾帧".equals(ref.role()));
-        if (!explicit && ((!first && !last) || slots.at("/images/enabled").asBoolean() || input.images().isEmpty())) return null;
-        if (explicit && !first && !last) throw new BusinessException(400, "工作流不支持原有的首尾帧用途", null);
-        if (!input.audios().isEmpty() || !input.videos().isEmpty()
-                || input.images().size() != (first && last ? 2 : 1)
-                || !explicit && input.images().stream().anyMatch(ref -> !"参考图".equals(ref.role()))) {
-            throw new BusinessException(400, "请按工作流首尾帧要求选择普通图片，主体不能用作首尾帧", null);
+        if ((!first && !last) || slots.at("/images/enabled").asBoolean() || input.images().isEmpty()) return null;
+        if (!input.audios().isEmpty() || !input.videos().isEmpty() || input.images().size() != (first && last ? 2 : 1)) {
+            throw new BusinessException(400, "请按工作流首尾帧要求选择普通图片或更换模型",
+                    java.util.Map.of("code", "MODEL_INPUT_INVALID", "field", "images",
+                            "nodeId", request.at("/canvasInput/nodeId").asText(), "sourceId", input.images().getLast().sourceId()));
         }
         String mode = first ? (last ? "startEndRequired" : "singleImage") : "startFrameOptional";
         if (capabilities().modes().stream().noneMatch(item -> mode.equals(item.textValue()))) {
@@ -121,12 +140,11 @@ record ComfyUiCanvas(JsonNode definition, ComfyUiWorkflowService workflows) {
         for (int i = 0; i < input.images().size(); i++) {
             var image = input.images().get(i);
             boolean start = first && i == 0;
-            if (explicit && !(start ? "首帧" : "尾帧").equals(image.role())) throw CanvasInput.invalid();
             fields.putObject(start ? "firstFrame" : "lastFrame").put("path", image.file().url());
             images.add(new CanvasInput.Reference(image.sourceId(), image.name(), start ? "首帧" : "尾帧", image.file()));
         }
         var text = compile(((ObjectNode) request).deepCopy().setAll(fields));
-        return new CanvasPreview(fields, text, List.copyOf(images), List.of(), List.of(), List.of(), "");
+        return new CanvasPreview(fields, text, List.copyOf(images), List.of(), List.of(), "");
     }
 
     String compile(ObjectNode payload) {

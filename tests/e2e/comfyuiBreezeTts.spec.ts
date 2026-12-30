@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { editableCanvas } from "./react/canvasFixture";
+import { placeFixtures, uploadFixture } from "./react/placement";
 import { createServer } from "node:http";
 import { expect, test } from "./browserTest";
 import { installCreatorPresets, openGenerator } from "./comfyuiPresetFixture";
@@ -23,15 +26,9 @@ function buildMinimalWav(): Buffer {
 }
 
 const validWav = buildMinimalWav();
-const validFlac = Buffer.from([
-  0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22,
-  0x10, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04,
-]);
-const validMp3 = Buffer.from([
-  0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0xff, 0xfb, 0x90, 0x00, 0x00, 0x00,
-]);
+// 服务端和画布均需要可解码、可探测时长的音频，不能只返回文件头。
+const validFlac = readFileSync("tests/e2e/react/fixtures/silence.flac");
+const validMp3 = readFileSync("tests/e2e/react/fixtures/silence.mp3");
 
 const breezeObjectInfoJson = JSON.stringify({
   BreezeTTS2LoadModel: {
@@ -236,85 +233,42 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
   await expect(createProjRes).toBeOK();
   const project = ((await createProjRes.json()) as { data: { id: number } }).data;
 
-  await expect(await page.request.post("/api/workspaces/files/mkdir", {
-    data: { projectId: project.id, path: "assets" },
-  })).toBeOK();
-
-  await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "assets/ref-speaker.wav" })}`,
-    { headers: { "Content-Type": "application/octet-stream" }, data: validWav },
-  )).toBeOK();
-
-  const audioCanvas = JSON.stringify({
-    toonflowCanvas: true,
-    nodes: [
-      {
-        id: "ref-audio-1",
-        type: "audioNode",
-        position: { x: 60, y: 140 },
-        data: {
-          label: "参考原声",
-          outputs: {
-            audio: { dataType: "AUDIO", value: { url: "assets/ref-speaker.wav", mimeType: "audio/wav" } },
-          },
-        },
+  const path = "画布1.json";
+  const ref = await uploadFixture(page,project.id,"ref-speaker.wav",Buffer.from(validWav),"audio/wav");
+  const [sourceId] = await placeFixtures(page,project.id,path,[ref],true);
+  const {doc,write} = await editableCanvas(page,project.id,path);
+  doc.nodes[0].data.label = "参考原声";
+  doc.nodes[0].position = {x:40,y:140};
+  doc.nodes.push(
+    {id:"breeze-design",type:"audioNode",width:304,height:178,position:{x:380,y:140},data:{
+      label:"Breeze 声音设计",providerId:instanceId,modelId:"breezeTtsDesign",prompt:"欢迎收听 TakeOne 声音设计测试。",
+      mentions:[],parameters:{
+        voice: "一位沉稳的中年男性，中低音，语速平缓，语气可信。",
+        language: "zh-CN",
+        sampleRate: 24000,
+        format: "wav",
       },
-      {
-        id: "breeze-design",
-        type: "audioGenerationNode",
-        position: { x: 380, y: 100 },
-        data: {
-          label: "Breeze 声音设计",
-          model: JSON.stringify([instanceId, "breezeTtsDesign"]),
-          voice: "一位沉稳的中年男性，中低音，语速平缓，语气可信。",
-          language: "zh-CN",
-          sampleRate: 24000,
-          format: "wav",
-          prompt: "欢迎收听 TakeOne 声音设计测试。",
-          outputs: {},
-        },
+    }},
+    {id:"breeze-direction",type:"audioNode",width:304,height:178,position:{x:810,y:140},data:{
+      label:"Breeze 声音导演",providerId:instanceId,modelId:"breezeTtsDirection",prompt:"@参考原声 嘘，别说话，安静听。",
+      mentions:[{sourceId,start:0,end:5}],parameters:{
+        voice: "用气声耳语的方式说话，音量很低，像在耳边轻声讲。",
+        language: "zh-CN",
+        sampleRate: 24000,
+        format: "mp3",
+        referenceAudioTranscript: "参考原声台词文本",
       },
-      {
-        id: "breeze-direction",
-        type: "audioGenerationNode",
-        position: { x: 820, y: 100 },
-        data: {
-          label: "Breeze 声音导演",
-          model: JSON.stringify([instanceId, "breezeTtsDirection"]),
-          voice: "用气声耳语的方式说话，音量很低，像在耳边轻声讲。",
-          language: "zh-CN",
-          sampleRate: 24000,
-          format: "mp3",
-          referenceAudioTranscript: "参考原声台词文本",
-          prompt: "@参考原声 嘘，别说话，安静听。",
-          mentions: [{ sourceId: "ref-audio-1", start: 0, end: 5 }],
-          outputs: {},
-        },
-      },
-    ],
-    edges: [
-      {
-        id: "e-ref-to-dir",
-        source: "ref-audio-1",
-        sourceHandle: "audio",
-        target: "breeze-direction",
-        targetHandle: "in",
-      },
-    ],
-    viewport: { x: 0, y: 0, zoom: 0.78 },
-  }, null, 2);
-
-  await expect(await page.request.put(
-    `/api/workspaces/files/write?${new URLSearchParams({ projectId: String(project.id), path: "画布1.json" })}`,
-    { headers: { "Content-Type": "application/octet-stream" }, data: Buffer.from(audioCanvas, "utf8") },
-  )).toBeOK();
-
-  // 打开画布 -> 选中声音设计节点 -> 无需重选模型直接生成，验证 BreezeTTS2VoiceDesign 图与音频产物渲染
+    }}
+  );
+  doc.edges.push({id:"reference",source:sourceId,target:"breeze-direction"});
+  doc.viewport.zoom = 0.78;
+  await write(doc);
+  const card = (label:string) => page.getByRole("article").filter({has:page.getByRole("heading",{name:label})});
   await page.goto("/#/workspace?projectId=" + project.id);
-  const first = await openGenerator(page, "音频", "Breeze 声音设计");
+  const first = await openGenerator(page, "Breeze 声音设计", "Breeze 声音设计");
 
   const promptsBeforeDesign = submittedPrompts.length;
-  await first.getByRole("button", { name: "生成音频", exact: true }).click();
+  await first.getByRole("button", { name: "生成", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeDesign);
 
   const designPrompt = submittedPrompts[submittedPrompts.length - 1]?.prompt;
@@ -326,12 +280,12 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
   expect(designPrompt?.["9"]?.class_type).toBe("SaveAudioAdvanced");
   expect(designPrompt?.["9"]?.inputs?.format).toBe("flac");
 
-  await expect(first.locator("audio")).toBeAttached({ timeout: 20000 });
-  await first.getByRole("button", { name: "关闭编辑" }).click();
-  const second = await openGenerator(page, "音频", "Breeze 声音导演", 1);
+  await expect(card("Breeze 声音设计").locator("audio")).toBeAttached({ timeout: 20000 });
+  await first.getByLabel("创作提示词").press("Escape");
+  const second = await openGenerator(page, "Breeze 声音导演", "Breeze 声音导演");
   const uploadsBeforeDir = uploadCount;
   const promptsBeforeDir = submittedPrompts.length;
-  await second.getByRole("button", { name: "生成音频", exact: true }).click();
+  await second.getByRole("button", { name: "生成", exact: true }).click();
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(promptsBeforeDir);
   expect(uploadCount).toBeGreaterThan(uploadsBeforeDir);
 
@@ -346,5 +300,5 @@ test("ComfyUI Breeze TTS 三种预设安装、音频画布生成与参考音频�
   expect(dirPrompt?.["9"]?.inputs?.format).toBe("mp3");
   expect(dirPrompt?.["9"]?.inputs?.["format.quality"]).toBe("V0");
 
-  await expect(second.locator("audio")).toBeAttached({ timeout: 20000 });
+  await expect(card("Breeze 声音导演").locator("audio")).toBeAttached({ timeout: 20000 });
 });

@@ -1,6 +1,7 @@
 import { syncGenerationResults } from "../canvas/generationTask";
 import { scriptCall } from "./script";
 import type { AgentEvent, AgentGeneration } from "@/lib/agentTypes";
+import { newContentNode } from "../canvas/nodeTypes";
 import { nextAssetName } from "../canvas/assetActions";
 import type { CanvasEditor } from "../canvas/editor";
 import type { CanvasDocument } from "../canvas/files";
@@ -8,7 +9,7 @@ import { setPrompt, type Mention } from "../canvas/mentions";
 import { errorText, request } from "../session";
 
 type Call = Extract<AgentEvent, { type: "canvasCall" }>;
-const labels = { image: "图片生成", video: "视频生成", audio: "音频生成" };
+const labels = { image: "图片", video: "视频", audio: "音频" };
 
 function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
   const nodes = doc.nodes.slice();
@@ -20,16 +21,12 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
         && Math.abs(node.position.y - position.y) < 230)) position.x += 320;
     const parameters = { ...shot.parameters };
     delete parameters.mentions;
-    delete parameters.generation;
-    delete parameters.outputs;
-    nodes.push({
-      id: shot.nodeId, type: shot.mediaType + "GenerationNode", position,
-      data: {
-        ...parameters, label: nextAssetName(nodes, labels[shot.mediaType]), prompt: shot.prompt,
-        model: JSON.stringify([shot.providerId, shot.modelId]), modelLabel: shot.modelLabel,
-        ...(shot.mediaType === "image" ? { n: shot.count } : {}),
-      },
-    });
+    if (shot.count !== 1 || "n" in parameters || "batch" in parameters) throw new Error("每个节点只能生成一份作品");
+    const name = nextAssetName(nodes, labels[shot.mediaType]);
+    const node = newContentNode(`${shot.mediaType}Node`, position, name, shot.nodeId);
+    nodes.push({ ...node, data: {
+      ...node.data, parameters, prompt: shot.prompt, providerId: shot.providerId, modelId: shot.modelId,
+    } });
   }
   let current = { ...doc, nodes };
   for (const shot of shots) {
@@ -43,32 +40,43 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
 }
 
 async function run(editor: CanvasEditor, owner: number, { name, args }: Call, signal: AbortSignal) {
-  if (name === "prepareSubject" || name === "prepareComposition" || name === "generationBatchSettled") {
+  signal.throwIfAborted();
+  if (name === "prepareComposition" || name === "generationBatchSettled") {
     await syncGenerationResults(editor, owner, args.nodeIds as string[], signal);
     if (!await editor.flush()) throw new Error("请先处理画布冲突");
     if (name === "generationBatchSettled") return editor.revision();
-    if (name === "prepareSubject" && editor.store.getState().scriptId === args.scriptNodeId) throw new Error("正在编辑剧本，请稍后重读正文");
     return { fileId: editor.fileId, revision: editor.revision() };
   }
-  if (name === "subjectCommitted") {
+  if (name === "canvasCommitted") {
     await editor.acceptPlacement(String(args.expected), String(args.committed));
     return editor.revision();
   }
   if (name === "prepareGeneration") {
-    editor.edit(doc => prepare(doc, args.shots as AgentGeneration[]), true);
+    const result = await editor.commitUndoable(doc => {
+      signal.throwIfAborted();
+      return prepare(doc, args.shots as AgentGeneration[]);
+    });
+    if (!result.ok) throw new Error(result.error);
   } else if (name === "checkGeneration") {
     if (!await editor.flush() || editor.fileId !== args.fileId || editor.revision() !== args.revision) {
       throw new Error("画布已更改，请重新确认");
     }
     const jobs = args.jobs as { nodeId: string; key: string }[];
+    signal.throwIfAborted();
+    const keys = new Map(jobs.map(job => [job.nodeId,job.key]));
+    const targets = editor.store.getState().document.nodes.filter(node =>
+      keys.has(node.id) && !!node.type && ["imageNode","videoNode","audioNode"].includes(node.type));
+    if (!jobs.length || targets.length !== jobs.length || new Set(keys.values()).size !== jobs.length ||
+        jobs.some(job => !job.key)) throw new Error("生成目标已更改，请重新确认");
+    // 服务端预检已核对上一份任务终态。重试必须在同一画布版本一起替换各节点的旧标记。
     editor.edit(doc => ({ ...doc, nodes: doc.nodes.map(node => {
-      const job = jobs.find(item => item.nodeId === node.id);
-      if (!job || node.data?.generation) return node;
-      return { ...node, data: { ...node.data, generation: { owner, key: job.key } } };
+      const key = keys.get(node.id);
+      return key ? { ...node, data: { ...node.data, generation: { owner, key } } } : node;
     }) }));
   } else return scriptCall(editor, { name, args }, signal);
   if (!await editor.flush()) throw new Error("画布未保存，请先处理冲突");
-  return editor.identity();
+  const {fileId,revision} = editor.identity();
+  return {fileId,revision};
 }
 
 // 固定发送时的编辑器。只有 Java 端能发起助手生成，浏览器在确认后、入队前持久化恢复标记。

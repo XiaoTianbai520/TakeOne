@@ -140,8 +140,7 @@ export function stripMarkdownPreview(text: string, maxLength = 320): string {
   return joined.length > maxLength ? joined.slice(0, maxLength) + "…" : joined;
 }
 
-export function offsetToPmPos(doc: PmLikeDoc, offset: number, newline: string): number {
-  const nl = newline.length;
+export function offsetToPmPos(doc: PmLikeDoc, offset: number, text: string): number {
   let pmCursor = 0;
   let strCursor = 0;
   for (let i = 0; i < doc.childCount; i++) {
@@ -150,6 +149,7 @@ export function offsetToPmPos(doc: PmLikeDoc, offset: number, newline: string): 
     if (offset <= strCursor + len) {
       return pmCursor + 1 + Math.max(0, offset - strCursor);
     }
+    const nl = text.startsWith("\r\n",strCursor + len) ? 2 : 1;
     if (i < doc.childCount - 1 && offset < strCursor + len + nl) {
       return pmCursor + 1 + len;
     }
@@ -159,8 +159,7 @@ export function offsetToPmPos(doc: PmLikeDoc, offset: number, newline: string): 
   return Math.max(1, pmCursor - 1);
 }
 
-export function pmPosToOffset(doc: PmLikeDoc, pmPos: number, newline: string): number {
-  const nl = newline.length;
+export function pmPosToOffset(doc: PmLikeDoc, pmPos: number, text: string): number {
   let pmCursor = 0;
   let strCursor = 0;
   for (let i = 0; i < doc.childCount; i++) {
@@ -169,7 +168,7 @@ export function pmPosToOffset(doc: PmLikeDoc, pmPos: number, newline: string): n
     if (pmPos <= pmCursor + 1) return strCursor;
     if (pmPos <= pmCursor + 1 + len) return strCursor + (pmPos - (pmCursor + 1));
     pmCursor += child.nodeSize;
-    strCursor += len + nl;
+    strCursor += len + (text.startsWith("\r\n",strCursor + len) ? 2 : 1);
   }
-  return Math.max(0, strCursor - nl);
+  return text.length;
 }

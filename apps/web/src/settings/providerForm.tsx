@@ -1,10 +1,11 @@
-import { Button, Input, Label, ListBox, Select } from "@heroui/react";
+import { Button, Checkbox, Input, Label, ListBox, Select } from "@heroui/react";
 import { languageProviders } from "@toonflow/providers";
 import { Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Controller, useFieldArray, useForm, type UseFormReturn } from "react-hook-form";
 import { errorText, request } from "../session";
-import { connection, protocols, providerSchema, saveProvider, type Model, type Provider } from "./providers";
+import { connection, protocols, providerSchema, saveProvider, supportsWritingInput, writingInputs,
+  type Model, type Provider } from "./providers";
 
 type Props = {
   original?: Provider;
@@ -25,6 +26,12 @@ export function ProviderForm({ original, onboarding = false, onSaved, onCancel }
   const [checking, setChecking] = useState(false);
   const [catalog, setCatalog] = useState<Model[]>();
   const busy = checking || formState.isSubmitting;
+
+  function resetWritingInputs() {
+    getValues("models").forEach((model, index) => {
+      if (model.writingInputs?.length) setValue(`models.${index}.writingInputs`, []);
+    });
+  }
 
   async function probe() {
     setError("");
@@ -73,12 +80,13 @@ export function ProviderForm({ original, onboarding = false, onSaved, onCancel }
         </Button>)}
       </div>}
       <div className="grid grid-cols-2 gap-3">
-        <label>供应商 ID<Input autoFocus={!!onCancel} fullWidth {...register("id")} placeholder="如 studio" /></label>
+        <label>供应商 ID<Input autoFocus={!!onCancel} fullWidth {...register("id", { onChange: resetWritingInputs })} placeholder="如 studio" /></label>
         <label>供应商名称<Input fullWidth {...register("label")} placeholder="如 我的工作室" /></label>
       </div>
       <div className="grid grid-cols-[220px_minmax(0,1fr)] items-end gap-3">
         <Controller control={control} name="protocol" render={({ field }) =>
           <Select value={field.value} fullWidth isDisabled={busy} onChange={key => {
+            if (key !== field.value) resetWritingInputs();
             field.onChange(key);
             setCatalog(undefined);
           }}>
@@ -92,6 +100,7 @@ export function ProviderForm({ original, onboarding = false, onSaved, onCancel }
         <label>API 地址<Input fullWidth placeholder="https://api.example.com/v1" {...register("apiUrl", {
           onChange: () => {
             if (original?.apiKey && getValues("apiKey") === original.apiKey) setValue("apiKey", "");
+            resetWritingInputs();
             setCatalog(undefined);
           },
         })} /></label>
@@ -116,8 +125,10 @@ function ModelRows({ form, catalog, busy }: { form: UseFormReturn<Provider>; cat
   const { control, register, watch } = form;
   const { fields, append, remove, update } = useFieldArray({ control, name: "models", keyName: "rowKey" });
   const models = watch("models");
+  const protocol = watch("protocol");
   const [filter, setFilter] = useState("");
-  function choose(model: Model) {
+  function choose({ id, label }: Model) {
+    const model = { id, label };
     const empty = models.findIndex(item => !item.id && !item.label);
     if (empty === -1) append(model);
     else update(empty, model);
@@ -137,13 +148,34 @@ function ModelRows({ form, catalog, busy }: { form: UseFormReturn<Provider>; cat
             isDisabled={busy || models.some(model => model.id === item.id)}>{item.id}</Button>)}
       </div>
     </div>}
+    {fields.length > 0 && <p className="text-muted">写作默认只使用文字。请按模型能力勾选参考类型，修改协议、地址或 ID 后需重新勾选。</p>}
     {fields.map((field, index) => <div key={field.rowKey} className="grid gap-2 border-t border-border pt-3">
       <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-3">
-        <label>模型 ID<Input fullWidth {...register(`models.${index}.id`)} placeholder="供应商提供的模型 ID" /></label>
+        <label>模型 ID<Input fullWidth {...register(`models.${index}.id`, {
+          onChange: () => {
+            if (models[index]?.writingInputs?.length) form.setValue(`models.${index}.writingInputs`, []);
+          },
+        })} placeholder="供应商提供的模型 ID" /></label>
         <label>模型显示名称<Input fullWidth {...register(`models.${index}.label`)} placeholder="默认使用模型 ID" /></label>
         <Button type="button" isIconOnly variant="ghost" isDisabled={busy} aria-label={"移除模型 " + (index + 1)} onPress={() => remove(index)}>
           <Trash2 size={16} />
         </Button>
+      </div>
+      <div role="group" aria-label={"写作参考 " + (models[index]?.id || (index + 1))} className="flex flex-wrap items-center gap-4">
+        写作参考
+        {writingInputs.map(input => {
+          const selected = models[index]?.writingInputs ?? [];
+          return <Checkbox key={input} isDisabled={busy || !supportsWritingInput(protocol, input)}
+            isSelected={selected.includes(input)}
+            onChange={checked => form.setValue(`models.${index}.writingInputs`,
+              checked ? [...selected, input] : selected.filter(item => item !== input))}>
+            <Checkbox.Content>
+              <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+              <Label>{input === "image" ? "图片" : "视频"}</Label>
+            </Checkbox.Content>
+          </Checkbox>;
+        })}
+        {!supportsWritingInput(protocol, "video") && <span className="text-xs text-muted">当前协议不支持视频</span>}
       </div>
       <details>
         <summary className="cursor-pointer text-muted">模型用量限制</summary>

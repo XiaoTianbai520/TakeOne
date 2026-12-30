@@ -64,7 +64,10 @@ final class RetirementRehearsal {
             canvas.putObject("viewport").put("x", 0).put("y", 0).put("zoom", 1);
             var text = canvas.putArray("nodes").addObject().put("id", node).put("type", "textNode");
             text.putObject("position").put("x", 20).put("y", 20);
-            var data = text.putObject("data").put("label", "正文").put("textPath", "assets/" + node + "/content.md");
+            text.put("width", 300).put("height", 200);
+            var data = text.putObject("data").put("prompt", "").put("label", "正文").put("textPath", "assets/" + node + "/content.md");
+            data.putArray("mentions");
+            data.putObject("parameters");
             if (original) data.put("originalPath", "assets/" + node + "/original.md").put("originalName", "原稿.md");
             canvas.putArray("edges");
             byte[] bytes = canvas.toString().getBytes(StandardCharsets.UTF_8);

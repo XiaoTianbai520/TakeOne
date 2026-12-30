@@ -10,6 +10,7 @@ test("浏览器直传、重试幂等与预签名音视频分段读取", async ({
   await page.goto("/#/workspace?projectId=" + projectId);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("素材库").click();
+  await button("我上传的").click();
   const files = [["frames.webm", "video/webm"], ["tone-2.ogg", "audio/ogg"]].map(([name, mimeType]) => ({
     name, mimeType, buffer: readFileSync("tests/e2e/react/fixtures/" + name),
   }));

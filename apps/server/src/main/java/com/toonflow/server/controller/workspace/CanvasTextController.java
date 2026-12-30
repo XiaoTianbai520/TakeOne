@@ -3,6 +3,7 @@ package com.toonflow.server.controller.workspace;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.service.user.UserIdentity;
 import com.toonflow.server.service.workspacefile.CanvasTextService;
+import com.toonflow.server.service.workspacefile.WritingSuggestions;
 import com.toonflow.server.service.workspacefile.TextSource;
 import com.toonflow.server.service.workspacefile.TextSharingService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,7 +20,11 @@ public class CanvasTextController {
     private final TextSharingService shares;
     private final UserIdentity identity;
 
-    public CanvasTextController(CanvasTextService texts, TextSharingService shares, UserIdentity identity) {
+    private final WritingSuggestions suggestions;
+
+    public CanvasTextController(CanvasTextService texts, TextSharingService shares, UserIdentity identity,
+                                WritingSuggestions suggestions) {
+        this.suggestions = suggestions;
         this.texts = texts;
         this.shares = shares;
         this.identity = identity;
@@ -28,6 +33,16 @@ public class CanvasTextController {
     @PostMapping("/read")
     public ApiResponse<?> read(@RequestBody TextSource source, HttpServletRequest http) throws IOException {
         return ApiResponse.success(texts.read(source, identity.resolve(http)));
+    }
+
+    @PostMapping("/preview")
+    public ApiResponse<?> preview(@RequestBody TextSource.Suggest request, HttpServletRequest http) throws IOException {
+        return ApiResponse.success(suggestions.preview(request, identity.resolve(http)));
+    }
+
+    @PostMapping("/suggest")
+    public ApiResponse<?> suggest(@RequestBody TextSource.Suggest request, HttpServletRequest http) throws IOException {
+        return ApiResponse.success(suggestions.suggest(request, identity.resolve(http)));
     }
 
     @PostMapping("/save")

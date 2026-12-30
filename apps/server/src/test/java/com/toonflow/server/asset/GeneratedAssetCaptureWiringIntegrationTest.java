@@ -167,13 +167,15 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
         var toolkit = new MediaGenerationToolkit(context, bean(DeclarativeMediaProviderEngine.class),
                 bean(MediaTaskService.class), approved(context, bean(WorkspaceFileService.class)), bean(ObjectMapper.class));
         String prompt = "  @夏禾 在 @车站  等车。\n远景，<图片 1>  ";
-        String delivered = toolkit.generateImage(PROVIDER_ID, MODEL_ID, prompt, "assets/assistant",
-                null, null, null, null, null, null, null);
+        String delivered = toolkit.generateImage(PROVIDER_ID, MODEL_ID, prompt,
+                null, null, null, null, null);
         String url = "/api/asset-library/generation-history";
         JsonNode items = alice.request("GET", url + "?projectId=" + project.id(), null).data().path("items");
         assertThat(items.size()).isEqualTo(1);
         String id = items.get(0).path("id").asText();
-        assertThat(delivered).contains(id);
+        var task = alice.request("GET", "/api/ai/media/tasks?projectId=" + project.id(), null).data().path(0);
+        assertThat(task.at("/resultAssets/0/assetId").asText()).isEqualTo(id);
+        assertThat(task.path("resultFiles")).isEqualTo(bean(ObjectMapper.class).readTree(delivered));
         JsonNode detail = alice.request("GET", url + "/" + id, null).data();
         assertThat(detail.path("assistant").asBoolean()).isTrue();
         assertThat(detail.path("originalPrompt").asText()).isEqualTo(prompt);

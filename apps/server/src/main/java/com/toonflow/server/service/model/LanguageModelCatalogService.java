@@ -2,6 +2,7 @@ package com.toonflow.server.service.model;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.toonflow.server.common.ModelFields;
 import com.toonflow.server.entity.AiLanguageProvider;
 import com.toonflow.server.mapper.AiLanguageProviderMapper;
 import java.util.ArrayList;
@@ -48,8 +49,8 @@ public class LanguageModelCatalogService {
                 if (!model.isObject()) {
                     continue;
                 }
-                String id = model.path("id").asText("").trim();
-                if (id.isEmpty()) {
+                String id = model.path("id").textValue();
+                if (!ModelFields.canonicalId(id)) {
                     continue;
                 }
                 String label = model.path("label").asText("").trim();
@@ -61,7 +62,8 @@ public class LanguageModelCatalogService {
                         id,
                         label.isEmpty() ? id : label,
                         limit(model, "contextWindow", DEFAULT_CONTEXT_WINDOW),
-                        limit(model, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS)));
+                        limit(model, "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS),
+                        model.get("writingInputs")));
             }
         }
         return models;

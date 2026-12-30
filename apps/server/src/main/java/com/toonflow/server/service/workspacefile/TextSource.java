@@ -48,17 +48,21 @@ public sealed interface TextSource {
             var start = value.path("start");
             var end = value.path("end");
             if (value.size() != 2 || !start.isIntegralNumber() || !start.canConvertToInt()
-                    || !end.isIntegralNumber() || !end.canConvertToInt()) throw invalid();
+                    || !end.isIntegralNumber() || !end.canConvertToInt()) throw invalidRange();
             return new Range(start.intValue(), end.intValue());
         }
 
         public Range {
-            if (start == null || end == null || start < 0 || end <= start) throw invalid();
+            if (start == null || end == null || start < 0 || end <= start) throw invalidRange();
+        }
+
+        private static BusinessException invalidRange() {
+            return new BusinessException(400, "选区无效或切开字符，请重新选择", Map.of("code", "INVALID_RANGE"));
         }
 
         String select(String text) {
             if (end > text.length() || Character.isLowSurrogate(text.charAt(start))
-                    || Character.isHighSurrogate(text.charAt(end - 1))) throw invalid();
+                    || Character.isHighSurrogate(text.charAt(end - 1))) throw invalidRange();
             return text.substring(start, end);
         }
     }
@@ -109,6 +113,7 @@ public sealed interface TextSource {
     }
     record Confirm(UUID token, JsonNode confirm) implements Request {}
     record Cancel(UUID token) implements Request {}
+    record Suggest(TextSource source, String providerId, String modelId, String prompt) implements Request {}
     record Save(Canvas canvas, String nodeId, String fileId, String revision, Range range, String text)
             implements Request {}
 

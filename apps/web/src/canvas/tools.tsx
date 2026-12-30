@@ -4,22 +4,43 @@ import { Folder, Sparkles, Upload, Hand, MousePointer2, Map as MapIcon, Maximize
 import { useEffect, useRef } from "react";
 import { useAssistantHandoff } from "../assistant/handoff";
 import { AutoLayout } from "./layout";
-import { emptySubject } from "./subject";
+import { connectReference } from "./mentions";
 import { MediaUpload } from "./mediaUpload";
 import { LibraryButton } from "../library/dialog";
-import { useEditor } from "./editor";
-import { kinds, nodeLabels } from "./node";
+import { useCanvas, useEditor, type CanvasEditor } from "./editor";
+import { kinds, nodeLabels, newContentNode, kind } from "./nodeTypes";
+import type { NodeType } from "@/nodes/catalog";
 import { nextAssetName, UndoAction } from "./assetActions";
 
-const tools = ["textNode", "imageGenerationNode", "videoGenerationNode", "audioGenerationNode", "subjectNode", "videoEditorNode"] as const;
+const tools = Object.keys(kinds) as NodeType[];
 
-export function CanvasTools({ projectId, menu, close, empty }: { empty: boolean; projectId: number; menu?: XYPosition; close: () => void }) {
+export function addContent(editor: CanvasEditor, type: NodeType, point: XYPosition, source?: string, avoid = false) {
+  const { nodes } = editor.store.getState().document;
+  const name = nextAssetName(nodes, nodeLabels[type]);
+  const position = { ...point };
+  if (avoid) {
+    while (nodes.some(node => Math.abs(node.position.x - position.x) < 32 && Math.abs(node.position.y - position.y) < 32)) {
+      position.x += 40;
+      position.y += 40;
+    }
+  }
+  const node = newContentNode(type, position, name);
+  editor.edit(current => {
+    const next = { ...current, nodes: [...current.nodes, node] };
+    return source ? connectReference(next, source, node.id) : next;
+  }, true);
+  editor.reveal(node.id);
+}
+
+export function CanvasTools({ projectId, menu, close, empty }: { empty: boolean; projectId: number; menu?: XYPosition & { source?: string }; close: () => void }) {
   const flow = useReactFlow();
   const assistant = useAssistantHandoff();
   const upload = useRef<HTMLButtonElement>(null);
   const library = useRef<HTMLButtonElement>(null);
   const stage = useStore(state => state.domNode);
-  const { edit, reveal } = useEditor();
+  const editor = useEditor();
+  const source = useCanvas(s => s.document.nodes.find(n => n.id === menu?.source));
+  const options = source ? tools.filter(type => kinds[type].inputs.includes(kind(source)!.output)) : tools;
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -35,21 +56,9 @@ export function CanvasTools({ projectId, menu, close, empty }: { empty: boolean;
     if (!stage) return;
     const rect = stage.getBoundingClientRect();
     const center = flow.screenToFlowPosition(point ?? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
-    const position = { x: center.x - 144, y: center.y - 91 };
-    const id = crypto.randomUUID();
-    edit(current => {
-      const name = nextAssetName(current.nodes, nodeLabels[type]);
-      if (!point) {
-        while (current.nodes.some(node => !node.parentNode &&
-          Math.abs(node.position.x - position.x) < 32 && Math.abs(node.position.y - position.y) < 32)) {
-          position.x += 40;
-          position.y += 40;
-        }
-      }
-      const node = { id, type, position, data: { label: name, ...(type === "subjectNode" ? {subject: emptySubject()} : {}) } };
-      return { ...current, nodes: [...current.nodes, node] };
-    }, true);
-    reveal(id);
+    const {width,height} = kinds[type];
+    const position = source ? center : { x: center.x - width / 2, y: center.y - height / 2 };
+    addContent(editor, type, position, source?.id, !point);
   }
 
   const bounds = menu && stage?.getBoundingClientRect();
@@ -72,15 +81,16 @@ export function CanvasTools({ projectId, menu, close, empty }: { empty: boolean;
         {assistant && <Button className="ws-empty-card" onPress={assistant.openConversation}><Sparkles size={20} />与 AI 创作</Button>}
       </div>
     </div>}
-    {menu && bounds && <div ref={popup} className="canvasIsland w-44" onKeyDownCapture={event => {
-      if (event.key === "Escape") close();
+    {menu && bounds && <div ref={popup} className={source ? "nc nc-menu" : "canvasIsland w-44"} onKeyDownCapture={event => {
+      if (event.key === "Escape") { close(); stage?.focus({ preventScroll: true }); }
     }} style={{
       position: "absolute", zIndex: 10,
       left: Math.max(8, Math.min(bounds.width - 190, menu.x - bounds.left)),
       top: Math.max(8, Math.min(bounds.height - 310, menu.y - bounds.top)),
      }}>
+      {source && <small>基于此素材创作</small>}
       <Menu aria-label="添加节点" autoFocus="first" className="w-full" onAction={key => create(key as typeof tools[number], menu)}>
-        {tools.map(type => {
+        {options.map(type => {
           const Icon = kinds[type].icon;
           return <Menu.Item key={type} id={type} textValue={nodeLabels[type]}><Icon size={16} />{nodeLabels[type]}</Menu.Item>;
         })}

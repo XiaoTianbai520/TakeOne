@@ -221,14 +221,14 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   const created = await page.request.post("/api/workspaces/projects", { data: { name: "动态绑定画布项目" } });
   await expect(created).toBeOK();
   await page.goto("/#/workspace?projectId=" + (await created.json()).data.id);
-  await button("添加视频生成节点").click();
-  await button("编辑视频生成").click();
-  await chooseOption(page, "生成模型", /E2E 动态帧率视频/);
+  await button("添加视频节点").click();
+  await chooseOption(page, "模型", /E2E 动态帧率视频/);
+  await button("更多设置").click();
   await expect(page.getByRole("button", { name: /加速档位/ })).toContainText("turbo4");
   await chooseOption(page, "时长", "8 秒");
-  await page.getByLabel("原始提示词").fill("赛博雨夜镜头推进");
+  await page.getByLabel("创作提示词").fill("赛博雨夜镜头推进");
   const beforeCount = submittedPrompts.length;
-  await page.getByRole("button", { name: "生成视频", exact: true }).click();
+  await page.getByRole("button", { name: "生成", exact: true }).click();
 
   // 核实 ComfyUI 收到 8s -> 192 帧与 profile=turbo4 -> steps=4
   await expect.poll(() => submittedPrompts.length, { timeout: 20000 }).toBeGreaterThan(beforeCount);
@@ -237,14 +237,14 @@ test("ComfyUI 动态绑定与多参考工作流：界面配置派生绑定并在
   expect(submitted?.prompt?.["5"]?.inputs?.length).toBe(192);
   expect(submitted?.prompt?.["7"]?.inputs?.steps).toBe(4);
 
-  await button("关闭编辑").click();
-  await button("添加音频生成节点").click();
-  await button("编辑音频生成").click();
-  await chooseOption(page, "生成模型", /E2E 条件声音克隆/);
+  await page.getByLabel("创作提示词").press("Escape");
+  await button("添加音频节点").click();
+  await chooseOption(page, "模型", /E2E 条件声音克隆/);
+  await button("更多设置").click();
   await expect(page.getByLabel("参考转写")).toBeVisible();
   await expect(page.getByLabel("克隆强度")).toBeVisible();
-  await page.getByLabel("原始提示词").fill("缺少参考原声。");
-  await expect(page.getByRole("dialog", { name: "音频生成" })).toContainText("缺少必填参考素材：参考音频");
-  await expect(button("生成音频")).toBeDisabled();
+  await page.getByLabel("创作提示词").fill("缺少参考原声。");
+  await expect(page.getByRole("region", {name:/音频提示词面板/})).toContainText("缺少必填参考素材：参考音频");
+  await expect(button("生成")).toBeDisabled();
   expect(submittedPrompts).toHaveLength(beforeCount + 1);
 });

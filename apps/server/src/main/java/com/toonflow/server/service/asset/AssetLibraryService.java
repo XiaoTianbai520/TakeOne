@@ -861,7 +861,7 @@ public class AssetLibraryService {
             if (updated == 1) {
                 repository.markAssetReady(completedAsset.id(), finalSize, finalMime, finalMediaType, finalSha256,
                         finalWidth, finalHeight, finalThumbnailKey, finalPreviewKey,
-                        info == null ? null : info.durationMs(), info == null ? null : info.sampleRateHz(), completedAt);
+                        info == null ? null : info.playableDurationMs(), info == null ? null : info.sampleRateHz(), completedAt);
                 committed[0] = true;
             }
         });
@@ -1156,7 +1156,7 @@ public class AssetLibraryService {
     }
 
     /** 同源读取的原件句柄；调用方负责关闭 {@link RawContent#stream()}。 */
-    public record RawContent(String displayName, PersonalSubjectService.Preview part) {
+    public record RawContent(String displayName, AssetPreview part) {
         public String mimeType() { return part.mimeType(); }
         public InputStream stream() { return part.stream(); }
     }
@@ -1186,9 +1186,9 @@ public class AssetLibraryService {
         if (cover && !("image".equals(row.mediaType()) || "video".equals(row.mediaType()))) {
             throw be(400, "封面仅支持图片或视频", "INVALID_MEDIA_TYPE");
         }
-        PersonalSubjectService.Preview part;
+        AssetPreview part;
         try {
-            part = PersonalSubjectService.Preview.open(storage, row.objectKey(), row.sizeBytes(), row.mimeType(), range);
+            part = AssetPreview.open(storage, row.objectKey(), row.sizeBytes(), row.mimeType(), range);
         } catch (RuntimeException exception) {
             throw storageFailure(exception);
         }
@@ -1204,7 +1204,10 @@ public class AssetLibraryService {
                 throw failure;
             }
         }
-        return new RawContent(row.displayName(), part);
+        String name = row.displayName();
+        if (!cover && "composed".equals(row.origin()) && "video/mp4".equals(row.mimeType())
+                && !name.toLowerCase(java.util.Locale.ROOT).endsWith(".mp4")) name += ".mp4";
+        return new RawContent(name, part);
     }
 
     public ObjectStorage.PresignedUrl presignDerivedGet(long userId, String rawId, String kind) {

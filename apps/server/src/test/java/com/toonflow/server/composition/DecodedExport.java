@@ -15,15 +15,26 @@ import java.util.concurrent.TimeUnit;
 /** 用独立的 FFmpeg 进程实际解码下载文件，取样 RGB 和指定频率的音量。 */
 record DecodedExport(FfmpegToolLocator.Tools tools, Path file, byte[] mono) {
     static DecodedExport read(FfmpegToolLocator.Tools tools, Path file, int seconds) throws Exception {
+        return read(tools, file, seconds, 1920, 1080, true);
+    }
+
+    static DecodedExport read(FfmpegToolLocator.Tools tools, Path file, double seconds, int width, int height,
+                              boolean sound) throws Exception {
         var probe = run(file, tools.ffprobe(), List.of("-show_format", "-show_streams", "-of", "json", file.toString()));
         var movie = new ObjectMapper().readTree(probe);
         assertThat(movie.at("/format/duration").asDouble()).isBetween(seconds - 0.04, seconds + 0.04);
-        assertThat(movie.at("/streams/0/width").asInt()).isEqualTo(1280);
-        assertThat(movie.at("/streams/0/height").asInt()).isEqualTo(720);
-        assertThat(movie.at("/streams/0/r_frame_rate").asText()).isEqualTo("25/1");
+        assertThat(movie.at("/streams/0/width").asInt()).isEqualTo(width);
+        assertThat(movie.at("/streams/0/height").asInt()).isEqualTo(height);
+        assertThat(movie.at("/streams/0/r_frame_rate").asText()).isEqualTo("30/1");
+        assertThat(movie.at("/streams/0/nb_frames").asInt()).isEqualTo((int) (seconds * 30));
+        assertThat(movie.at("/streams/0/sample_aspect_ratio").asText()).isEqualTo("1:1");
+        if (!sound) {
+            assertThat(movie.get("streams")).hasSize(1);
+            return new DecodedExport(tools, file, new byte[0]);
+        }
         var samples = run(file, tools.ffmpeg(), List.of("-i", file.toString(), "-vn", "-ac", "1", "-ar", "8000",
                 "-f", "s16le", "pipe:1"));
-        assertThat(samples.length).isBetween((seconds * 8000 - 200) * 2, (seconds * 8000 + 250) * 2);
+        assertThat(samples.length).isBetween((int) (seconds * 8000 - 200) * 2, (int) (seconds * 8000 + 250) * 2);
         return new DecodedExport(tools, file, samples);
     }
 
@@ -40,34 +51,20 @@ record DecodedExport(FfmpegToolLocator.Tools tools, Path file, byte[] mono) {
         return Files.readAllBytes(output);
     }
 
-    void frame(double time, String color, boolean subtitle) throws Exception {
+    void frame(double time, String color, boolean bars) throws Exception {
         var rgb = run(file, tools.ffmpeg(), List.of("-ss", Double.toString(time), "-i", file.toString(),
-                "-frames:v", "1", "-vf", "scale=640:360", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"));
-        assertThat(rgb).hasSize(640 * 360 * 3);
-        int red = Byte.toUnsignedInt(rgb[0]);
-        int blue = Byte.toUnsignedInt(rgb[2]);
-        if (color.equals("red")) assertThat(red).as("red at %s", time).isGreaterThan(220);
-        if (color.equals("blue")) assertThat(blue).as("blue at %s", time).isGreaterThan(220);
-        if (color.equals("black")) assertThat(red + blue + Byte.toUnsignedInt(rgb[1])).isLessThan(20);
-        int white = 0;
-        for (int i = 0; i < rgb.length; i += 3) {
-            if (Byte.toUnsignedInt(rgb[i]) > 185 && Byte.toUnsignedInt(rgb[i + 1]) > 185
-                    && Byte.toUnsignedInt(rgb[i + 2]) > 185) white++;
+                "-frames:v", "1", "-vf", "scale=100:100", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"));
+        assertThat(rgb).hasSize(100 * 100 * 3);
+        int channel = List.of("red", "green", "blue").indexOf(color);
+        int center = (50 * 100 + 50) * 3;
+        for (int i = 0; i < 3; i++) {
+            int value = Byte.toUnsignedInt(rgb[center + i]);
+            assertThat(value).as("%s at %s channel %s", color, time, i)
+                    .isBetween(i == channel ? 100 : 0, i == channel ? 255 : 25);
         }
-        assertThat(white > 35).as("subtitle at %s (%s white pixels)", time, white).isEqualTo(subtitle);
-    }
-
-    int glyphHeight(double time) throws Exception {
-        var frame = run(file, tools.ffmpeg(), List.of("-ss", Double.toString(time), "-i", file.toString(),
-                "-frames:v", "1", "-vf", "crop=1280:160:0:560", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"));
-        assertThat(frame).hasSize(1280 * 160);
-        int first = 160, last = -1;
-        for (int i = 0; i < frame.length; i++) {
-            if (Byte.toUnsignedInt(frame[i]) < 185) continue;
-            first = Math.min(first, i / 1280);
-            last = i / 1280;
+        for (int index : List.of(0, rgb.length - 3)) {
+            assertThat(Byte.toUnsignedInt(rgb[index + channel]) < 16).as("黑边 %s", time).isEqualTo(bars);
         }
-        return last - first + 1;
     }
 
     double amplitude(double time, int hz) {

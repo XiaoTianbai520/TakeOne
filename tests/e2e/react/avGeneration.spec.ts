@@ -84,11 +84,11 @@ for (const type of ["video", "audio"] as const) {
       await page.goto("/#/workspace?projectId=" + projectId);
       const button = (name: string) => page.getByRole("button", { name, exact: true });
       const menu = (name: string) => page.getByRole("menuitem", { name, exact: true });
-      const edit = button("编辑" + label + "生成");
+      const edit = page.getByRole("heading", { name:label, exact:true });
       const saved = () => expect(page.getByText("已保存", { exact: true })).toBeVisible();
       let submissions = 0;
       page.on("request", req => { if (req.method() === "POST" && req.url().endsWith("/api/ai/media/tasks")) submissions++; });
-      if (video) await button("添加视频生成节点").click();
+      if (video) await button("添加视频节点").click();
       else {
         await button("设置").click();
         await page.getByText("浅色", { exact: true }).click();
@@ -96,14 +96,14 @@ for (const type of ["video", "audio"] as const) {
         await page.keyboard.press("Escape");
         await expect(page.getByRole("dialog")).toHaveCount(0);
         await page.getByLabel("画布", { exact: true }).dblclick({ position: { x: 460, y: 300 } });
-        await menu("音频生成").click();
+        await menu("音频").click();
       }
-      await edit.click();
       const prompt = video ? "  海边的夏夜  " : "  晚安。\n夏禾。  ";
-      await chooseOption(page, "生成模型", (video ? "镜头" : "对白") + " · 录音棚");
-      await expectChoiceCount(page, "生成模型", 2);
+      await chooseOption(page, "模型", video ? "镜头" : "对白");
+      await expectChoiceCount(page, "模型", 1);
+      await button("更多设置").click();
       await expect(page.getByLabel("请求张数")).toHaveCount(0);
-      await page.getByLabel("原始提示词").fill(prompt);
+      await page.getByLabel("创作提示词").fill(prompt);
       if (video) {
         await chooseOption(page, "时长", "5 秒");
         await expectChoiceCount(page, "分辨率", 3);
@@ -120,16 +120,17 @@ for (const type of ["video", "audio"] as const) {
       await page.getByText("模型输入预览").click();
       const rendered = (video ? "镜头 8 秒 " : "旁白 qiu ") + prompt + "。";
       await expect(page.getByLabel("模型收到的文字")).toHaveJSProperty("textContent", rendered);
-      await expect(button("生成" + label)).toBeInViewport({ ratio: 1 });
+      await expect(button("生成")).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: ".tmp/react/" + type + "-generation.png", animations: "disabled" });
-      await button("生成" + label).click();
-      await button("重试生成").click();
+      await button("生成").click();
+      await expect.poll(()=>calls.length).toBe(1);
+      await button("生成").click();
       const expected = video
         ? { path: "/clip", body: { prompt: rendered, duration: 8, resolution: "720p", ratio: "9:16", sound: true } }
         : { path: "/speech", body: { prompt: rendered, voice: "qiu", sampleRate: 24000 } };
       await expect.poll(() => calls).toEqual([expected, expected]);
-      if (video) await page.keyboard.press("Escape");
-      else await button("关闭编辑").click();
+      await page.getByLabel("创作提示词").press("Escape");
+      await page.getByLabel("创作提示词").press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await saved();
       await button("切换画布").click();
@@ -145,22 +146,25 @@ for (const type of ["video", "audio"] as const) {
       await expect(page.getByText(/生成中 10%/)).toBeVisible();
       pending!.end(JSON.stringify({ result: sample.toString("base64") }));
       const player = page.locator(type);
-      await expect(player).toBeVisible();
+      const control = video ? player : page.getByRole("button",{name:"播放音频",exact:true});
+      await expect(control).toBeVisible();
       await saved();
       await page.reload();
-      await expect(player).toBeVisible();
+      await expect(control).toBeVisible();
       await player.evaluate(async (el: HTMLMediaElement) => { el.muted = true; await el.play(); });
       await expect.poll(() => player.evaluate((el: HTMLMediaElement) => el.currentTime)).toBeGreaterThan(0);
       const received = await player.evaluate(async (el: HTMLMediaElement) =>
         Array.from(new Uint8Array(await (await fetch(el.currentSrc)).arrayBuffer())));
       expect(Buffer.from(received).equals(sample)).toBe(true);
       await edit.click();
+      await button("更多设置").click();
       await expect(selection(page, video ? "分辨率" : "音色")).toContainText(video ? "720p" : "秋实");
       await expect(selection(page, video ? "时长" : "采样率")).toContainText(video ? "8 秒" : "24000 Hz");
-      await expect(page.getByLabel("原始提示词")).toHaveValue(prompt);
+      await expect(page.getByLabel("创作提示词")).toHaveValue(prompt);
       expect(calls).toHaveLength(2);
       expect(submissions).toBe(2);
-      await page.keyboard.press("Escape");
+      await page.getByLabel("创作提示词").press("Escape");
+      await page.getByLabel("创作提示词").press("Escape");
       await button("素材库").click();
       await button("生成历史").click();
       const history = page.getByRole("region", { name: "生成历史" });

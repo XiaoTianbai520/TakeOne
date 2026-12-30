@@ -1,134 +1,138 @@
-import { SubjectBody } from "./subjectDialog";
-import { completeSubject } from "./subject";
-import { AssetActions } from "./assetActions";
-import { MediaPreview } from "./mediaPreview";
-import { Generation } from "./generation";
-import { VideoEditorCard } from "./videoEditorCard";
-import { InlinePromptComposer } from "./inlinePromptComposer";
-import { isComposedVideo, waitingInputs } from "./connections";
-import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { AudioLines, Box, UserRound, Clock, Film, Image, NotebookPen, Sparkles, Type, Video } from "lucide-react";
 import { Button } from "@heroui/react";
-import { useQuery } from "@tanstack/react-query";
-import { PromptToolbar } from "./promptToolbar";
-import { previewKey } from "../markdown/draft";
-import { stripMarkdownPreview } from "../markdown/outline";
-import { nodeLabels as baseLabels } from "@/nodes/catalog";
-import { isNodeOutput } from "@/nodes/nodeCore/values";
-import { useCanvas, useEditor } from "./editor";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { getViewportForBounds, Handle, Position, useStore, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
+import { useGenerationTask } from "./generationTask";
+import { TextBody } from "./writing";
+import { useEditor, useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
+import { AssetActions } from "./assetActions";
+import { kind, label, nodeLabels } from "./nodeTypes";
+import { PromptToolbar } from "./promptToolbar";
+import { getNodeOutputMedia, waitingInputs } from "./connections";
+import { Artwork, MediaChoice, WorkActions, useNodeUrl } from "./nodeMedia";
+import { MediaUpload } from "./mediaUpload";
+import { Composer } from "./composer";
+import "./nodes.css";
 
-export const nodeLabels = { ...baseLabels, subjectNode: "主体" };
-type NodeType = keyof typeof nodeLabels;
-export const kinds = {
-  subjectNode: { icon: UserRound, output: "subject", inputs: ["image", "audio", "video"] },
-  textNode: { icon: Type, output: "text", inputs: ["text", "image", "video"] },
-  imageGenerationNode: { icon: Image, output: "image", inputs: ["text", "image", "subject"] },
-  videoGenerationNode: { icon: Video, output: "video", inputs: ["text", "image", "video", "audio", "subject"] },
-  audioGenerationNode: { icon: AudioLines, output: "audio", inputs: ["text", "image", "audio"] },
-  imageNode: { icon: Image, output: "image", inputs: ["image"] },
-  videoNode: { icon: Video, output: "video", inputs: [] },
-  audioNode: { icon: AudioLines, output: "audio", inputs: [] },
-  videoEditorNode: { icon: Film, output: undefined, inputs: ["video", "audio"] },
-};
-
-export function kind(node: CanvasNode) {
-  const type = node.type as NodeType;
-  return Object.hasOwn(kinds, type) ? kinds[type] : undefined;
-}
-
-export function label(node: CanvasNode) {
-  const name = node.data?.label;
-  if (typeof name === "string" && name) return name;
-  return kind(node) ? nodeLabels[node.type as NodeType] : node.type === "canvasGroup" ? "编组" : node.id;
-}
-
-function TextPreview({ path }: { path: string }) {
-  const { files } = useEditor();
-  const preview = useQuery({
-    queryKey: previewKey(files, path),
-    queryFn: ({ signal }) => files.readText(path, 4096, signal),
-  });
-  if (preview.isError) return <>正文读取失败</>;
-  if (preview.isPending) return <>加载中…</>;
-  const cleaned = stripMarkdownPreview(preview.data ?? "");
-  return <>{cleaned || "暂无正文"}</>;
-}
-
-export function Preview({ node }: { node: CanvasNode }) {
-  const output = kind(node)?.output;
-  const data = node.data;
-  if (output === "text" && typeof data?.textPath === "string") return <TextPreview path={data.textPath} />;
-  const outputs = data?.outputs;
-  const result = output && outputs && typeof outputs === "object" && Reflect.get(outputs, output);
-  if (output && isNodeOutput(result)) {
-    if (typeof result.value === "string") return <>{result.value}</>;
-    if (typeof result.value === "object") return <MediaPreview nodeId={node.id} key={result.value.url} file={result.value} name={label(node)} output={output} />;
-  }
-  if (typeof data?.prompt === "string" && data.prompt) return <span className="line-clamp-6">{data.prompt}</span>;
-  const Icon = kind(node)?.icon ?? Box;
-  return <Icon className="m-auto" size={28} strokeWidth={1.25} />;
-}
-
+export { kind, kinds, label, nodeLabels } from "./nodeTypes";
 export type FlowNode = Node<{ node: CanvasNode }>;
 
-export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
-  const { openScript } = useEditor();
-  const document = useCanvas(state => state.document);
-  const single = useCanvas(state => state.selected?.size === 1 && state.selected.has(node.id));
-  const definition = kind(node);
-  const Icon = definition?.icon ?? Box;
-  const group = node.type === "canvasGroup";
-  const isEditorNode = node.type === "videoEditorNode";
-  const original = node.type === "videoNode" ? "video" : node.type === "imageNode" ? "image" : node.type === "audioNode" ? "audio" : undefined;
-  const composed = isComposedVideo(node);
-  const waiting = !group && (node.type?.endsWith("GenerationNode") || isEditorNode)
-    ? waitingInputs(document, node.id)
-    : { waiting: false, missing: [], reason: "" };
-  const showWaiting = waiting.waiting && !node.data?.generation;
-  const appearance = isEditorNode ? "editor" : definition?.output ?? "other";
+function Resize({ node }: { node: CanvasNode }) {
+  const editor = useEditor();
+  const flow = useReactFlow();
+  const drag = useRef<{ x: number; width: number; gesture: symbol }>(undefined);
+  function resize(width: number, gesture: symbol | true) {
+    const next = Math.max(240, Math.min(780, width));
+    editor.edit(doc => ({ ...doc, nodes: doc.nodes.map(n => {
+      if (n.id !== node.id || next === n.width) return n;
+      const size = flow.getInternalNode(n.id)?.measured;
+      const scale = getNodeOutputMedia(n) && n.type !== "audioNode" ? next / (size?.width ?? n.width!) : 1;
+      return { ...n, width: next, height: (size?.height ?? n.height!) * scale };
+    }) }), gesture);
+  }
+  return <Button variant="ghost" className="nc-resize nodrag" aria-label="调整节点大小"
+    onKeyDown={event => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      event.preventDefault();
+      event.stopPropagation();
+      resize(node.width! + (event.key === "ArrowRight" ? 16 : -16), true);
+    }}
+    onPointerDown={event => {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = { width: node.width!, x: event.clientX, gesture: Symbol() };
+    }}
+    onPointerMove={event => {
+      const start = drag.current;
+      if (start) resize(start.width + (event.clientX - start.x) / flow.getZoom(), start.gesture);
+    }}
+    onLostPointerCapture={() => { drag.current = undefined; }} />;
+}
 
-  return <article className={group ? "size-full rounded-2xl bg-foreground/5" : "ws-node kind-" + appearance}
-    data-selected={selected || undefined}
-    style={{
-      border: selected ? "1px solid var(--foreground)" : "1px solid var(--border)",
-      borderStyle: showWaiting && !selected ? "dashed" : "solid",
-    }}>
-    <header className="group flex items-center gap-2 px-4 py-2 text-sm font-medium">
-      <Icon className="shrink-0" size={16} />
-      <h3 className="truncate" title={label(node)}>{label(node)}</h3>
-      {node.type === "textNode" && typeof node.data?.originalName === "string" && (
-        <span className="shrink-0 rounded-md bg-default px-1.5 py-0.5 text-[11px] font-normal text-muted">导入 .md</span>
-      )}
-      {composed && <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-default px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-        <Sparkles size={11} />合成
-      </span>}
-      {showWaiting && !isEditorNode && <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-dashed border-border bg-background px-1.5 py-0.5 text-[11px] text-muted">
-        <Clock size={11} />等待输入
-      </span>}
-      {!group && <AssetActions node={node} />}
-      {node.type === "textNode" && <span className="nodrag nopan" title="编辑正文">
-        <Button size="sm" variant="ghost" isIconOnly aria-label="编辑正文" onPress={() => openScript(node.id)}>
-          <NotebookPen size={16} />
-        </Button>
-      </span>}
+// 仅定位目标监听媒体，避免把加载占位或视频的默认高度当作成片高度。
+function LocateCard({ id, card }: { id: string; card: RefObject<HTMLElement | null> }) {
+  const { store } = useEditor();
+  const flow = useReactFlow();
+  const width = useStore(s => s.width);
+  const height = useStore(s => s.height);
+  const measured = useStore(s => !!s.nodeLookup.get(id)?.measured?.width);
+  useEffect(() => {
+    const element = card.current;
+    if (!element || !measured || !width || !height || !flow.viewportInitialized) return;
+    function locate() {
+      const { locateId, view } = store.getState();
+      if (locateId !== id || !view || !element) return;
+      // loadedmetadata 先于 React Flow 的尺寸回报。读实际布局，不改文档中的节点尺寸。
+      const bounds = { ...flow.getNodesBounds([id]), width: element.offsetWidth, height: element.offsetHeight };
+      view.select([id]);
+      store.setState({ locateId: undefined });
+      void flow.setViewport(getViewportForBounds(bounds, width, height, 0.05, 1, "80px"));
+    }
+    const media = element.querySelector("video, img");
+    if (media instanceof HTMLVideoElement && !media.readyState && !media.error ||
+        media instanceof HTMLImageElement && !media.complete) {
+      const event = media instanceof HTMLVideoElement ? "loadedmetadata" : "load";
+      media.addEventListener(event, locate);
+      media.addEventListener("error", locate);
+      return () => {
+        media.removeEventListener(event, locate);
+        media.removeEventListener("error", locate);
+      };
+    }
+    locate();
+  }, [card, id, measured, width, height, flow, store]);
+  return null;
+}
+export function NodeCard({ data: { node }, selected }: NodeProps<FlowNode>) {
+  const editor = useEditor();
+  const card = useRef<HTMLElement>(null);
+  const locating = useCanvas(s => s.locateId === node.id);
+  const single = useCanvas(s => s.selected?.size === 1 && s.selected.has(node.id));
+  const waiting = useCanvas(s => waitingInputs(s.document, node.id).waiting);
+  // 已挂接的上游正文也可能为空。只在此卡片保留实际核对出的来源，不写入画布。
+  const [emptyText, waitForText] = useState<string>();
+  const linked = useCanvas(s => !!emptyText && s.document.edges.some(edge =>
+    edge.source === emptyText && edge.target === node.id) &&
+    s.document.nodes.some(item => item.id === emptyText && item.type === "textNode" && !!item.data?.textPath));
+  useEffect(() => { if (!linked) waitForText(undefined); }, [linked, emptyText]);
+  useEffect(() => { waitForText(undefined); }, [editor, node.id]);
+  const { icon: Icon, output } = kind(node)!;
+  const title = label(node);
+  const file = getNodeOutputMedia(node);
+  const url = useNodeUrl(file);
+  const task = useGenerationTask(node);
+  const status = task.status || (waiting || linked ? "等待输入" : "");
+  return <article ref={card} className={"ws-node nc nc-card kind-" + output} data-selected={selected || undefined}
+    style={{ width: node.width }}>
+    {locating && (!file || url !== undefined || output === "audio") && <LocateCard key={url} id={node.id} card={card} />}
+    <header className="group flex gap-1.5">
+      <Icon />
+      <h3 className="truncate" title={title}>{title}</h3>
+      <AssetActions node={node} />
     </header>
-    {!group && <>
-      {node.type === "subjectNode" ? <SubjectBody node={node} />
-        : isEditorNode ? <VideoEditorCard node={node} />
-        : <div
-          onDoubleClick={node.type === "textNode" ? () => openScript(node.id) : undefined}
-          className="ws-body">
-          <div className="w-full break-all"><Preview node={node} /></div>
-        </div>}
-      {node.type === "imageGenerationNode" && <Generation inline={single} node={node} type="image" />}
-      {node.type === "videoGenerationNode" && <Generation inline={single} node={node} type="video" />}
-      {node.type === "audioGenerationNode" && <Generation inline={single} node={node} type="audio" />}
-      {single && original && <PromptToolbar>
-        <InlinePromptComposer node={node} type={original} />
-      </PromptToolbar>}
-      {!!definition?.inputs.length && <Handle type="target" aria-label={label(node) + "输入"} id="in" position={Position.Left} />}
-      {!!definition?.output && (node.type !== "subjectNode" || completeSubject(node)) && <Handle type="source" aria-label={label(node) + "输出"} id={definition.output} position={Position.Right} />}
+    {output === "text" ? <><TextBody node={node} single={single} waitForText={waitForText} />{single && <Resize node={node} />}</> : file ?
+      <div className="nc-media" onClick={e => {
+        if (!single && !e.ctrlKey && !e.metaKey && !e.shiftKey) editor.store.getState().view?.select([node.id]);
+      }}>
+        <Artwork node={node} file={file} url={url} />
+      </div> :
+      <div className="nc-blank">
+        <Icon size={34} />
+        <div className="nc-row nodrag">
+          <MediaUpload node={node} />
+          <MediaChoice node={node} />
+        </div>
+      </div>}
+    {status && <span className="nc-status" role="status">{status}</span>}
+    <Handle type="target" position={Position.Left} id="in" aria-label={title + "输入"} />
+    <Handle type="source" position={Position.Right} id={output} aria-label={title + "输出"} />
+    {single && output !== "text" && <>
+      <Resize node={node} />
+      <PromptToolbar actions={
+        <div role="toolbar" aria-label="作品操作" className="nc nc-tools nodrag">
+          {file ? <WorkActions key={file.resultId + ":" + file.version} node={node} file={file} url={url} /> :
+              <span>添加{nodeLabels[node.type as keyof typeof nodeLabels]}</span>}
+        </div>
+      }><Composer node={node} task={task} /></PromptToolbar>
     </>}
   </article>;
 }

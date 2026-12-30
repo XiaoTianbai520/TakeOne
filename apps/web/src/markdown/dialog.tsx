@@ -1,6 +1,6 @@
 import { XMarkdown } from "@ant-design/x-markdown";
 import { Button, Input, Modal } from "@heroui/react";
-import { Selection } from "@tiptap/pm/state";
+import { Selection, TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import {
@@ -46,7 +46,7 @@ type Props = {
   load?: (signal: AbortSignal) => Promise<Snapshot>;
   loadSource?: (signal: AbortSignal) => Promise<{ source: CanvasTextRef; text: string }>;
   onDraft?: (draft?: TextDraft) => void;
-  onClose: () => void;
+  onClose: (selection?: CanvasTextRef) => void;
 };
 
 const PREVIEW_LIMIT = 200_000;
@@ -82,10 +82,13 @@ function FileDialog({ files, path, load, loadSource, onDraft, onClose, title, ar
     return () => onDraft(undefined);
   }, [draft, onDraft]);
 
-  async function close() {
+  async function close(range?: TextRange) {
+    const text = draft?.currentText();
     if (draft && !await draft.flush()) return;
+    const source = draft?.currentSource();
+    if (range && (!source || text !== draft?.currentText())) return;
     void queryClient.invalidateQueries({ queryKey: previewKey(files, path) });
-    onClose();
+    onClose(range && source ? { ...source, range } : undefined);
   }
 
   return (
@@ -130,7 +133,7 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
   title: string;
   full: boolean;
   toggle: () => void;
-  close: () => Promise<void>;
+  close: (range?: TextRange) => Promise<void>;
 }) {
   const handoff = useAssistantHandoff();
   const { dirty, error, conflict } = useStore(draft.store);
@@ -178,6 +181,22 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
     },
     content,
     editorProps: {
+      handleDOMEvents: {
+        keyup(view, event) {
+          // Shift 扩选后立即按 Tab，异步 selectionchange 可能晚于焦点离开。按原生方向同步最后一次移动。
+          if (!event.shiftKey || event.isComposing || !/^(Arrow|Home|End|Page)/.test(event.key)) return false;
+          const selection = view.dom.ownerDocument.getSelection();
+          if (!selection?.anchorNode || !selection.focusNode ||
+              !view.dom.contains(selection.anchorNode) || !view.dom.contains(selection.focusNode)) return false;
+          const { state } = view;
+          const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+          const head = view.posAtDOM(selection.focusNode, selection.focusOffset);
+          if (anchor !== state.selection.anchor || head !== state.selection.head) {
+            view.dispatch(state.tr.setSelection(TextSelection.between(state.doc.resolve(anchor), state.doc.resolve(head))));
+          }
+          return false;
+        },
+      },
       handleKeyDown(view, event) {
         if (event.key !== "End" || !event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.isComposing) return false;
         // 原生 selectionchange 可能晚于聚焦后的选区恢复。让文末定位同步更新编辑器和浏览器选区。
@@ -199,8 +218,8 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
     },
     onSelectionUpdate: ({ editor: instance }) => {
       const { from, to } = instance.state.selection;
-      const start = pmPosToOffset(instance.state.doc, from, newline);
-      const end = pmPosToOffset(instance.state.doc, to, newline);
+      const start = pmPosToOffset(instance.state.doc, from, textRef.current);
+      const end = pmPosToOffset(instance.state.doc, to, textRef.current);
       setCursorOffset(start);
       setSelection(adjustRangeToSurrogates(textRef.current, start, end));
     },
@@ -239,8 +258,8 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
   function jumpToRange(start: number, end = start) {
     if (!editor) return;
     if (preview) setPreview(false);
-    const from = offsetToPmPos(editor.state.doc, start, newline);
-    const to = offsetToPmPos(editor.state.doc, end, newline);
+    const from = offsetToPmPos(editor.state.doc, start, textRef.current);
+    const to = offsetToPmPos(editor.state.doc, end, textRef.current);
     editor.chain().setTextSelection({ from, to }).focus().run();
     try {
       editor.commands.scrollIntoView();
@@ -492,6 +511,11 @@ function Writing({ projectId, draft, title, full, toggle, close, match }: {
                 : "全文"}
           </span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            {selection && !preview && (
+              <Button size="sm" variant="secondary" isDisabled={!!error} onPress={() => void close(selection)}>
+                选段写作
+              </Button>
+            )}
             {handoff && (
               <Button size="sm" variant="secondary" isDisabled={!!error} onPress={() => void handleSendToAssistant()}>
                 <Sparkles size={14} />按章或选段交给助手

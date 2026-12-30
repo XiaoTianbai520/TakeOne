@@ -25,9 +25,7 @@ export type ComposedCanvasAnchors = {
   canvasPath?: string | null;
   canvasFileId?: string | null;
   exportedNodeId?: string | null;
-  sourceEditorNodeId?: string | null;
   canLocateOnCanvas?: boolean | null;
-  canOpenEditor?: boolean | null;
 };
 
 export type HistoryParameters = Partial<
@@ -108,49 +106,21 @@ export type LiveCanvasContext = {
   projectId: number;
   canvasPath: string;
   canvasFileId?: string;
-  nodes: Array<{ id: string; type?: string }>;
-};
-
-export type ComposedJumpTargets = {
-  canLocate: boolean;
-  canOpenEditor: boolean;
-  exportedNodeMissing: boolean;
-  sourceEditorMissing: boolean;
+  nodes: Array<{ id: string; type?: string; data?: Record<string, unknown> }>;
 };
 
 export function resolveComposedJumpTargets(
   item: ComposedCanvasAnchors & { projectId?: number; savedAt?: string },
   live?: LiveCanvasContext | null,
-): ComposedJumpTargets {
-  if ("savedAt" in item && item.savedAt) {
-    return { canLocate: false, canOpenEditor: false, exportedNodeMissing: false, sourceEditorMissing: false };
-  }
-  const hasCanvas = typeof item.canvasPath === "string" && item.canvasPath.length > 0;
-  const sameCanvas =
-    !!live &&
-    item.projectId === live.projectId &&
-    (item.canvasFileId && live.canvasFileId
-      ? item.canvasFileId === live.canvasFileId
-      : item.canvasPath === live.canvasPath);
-
-  const hasExportedNodeId = typeof item.exportedNodeId === "string" && item.exportedNodeId.length > 0;
-  const hasEditorNodeId = typeof item.sourceEditorNodeId === "string" && item.sourceEditorNodeId.length > 0;
-
-  const liveHasExportedNode = !sameCanvas || (hasExportedNodeId && live.nodes.some(node => node.id === item.exportedNodeId));
-  const liveHasEditorNode =
-    !sameCanvas || (hasEditorNodeId && live.nodes.some(node => node.id === item.sourceEditorNodeId && node.type === "videoEditorNode"));
-
-  const canLocate = item.canLocateOnCanvas !== false && hasCanvas && hasExportedNodeId && liveHasExportedNode;
-  const canOpenEditor = item.canOpenEditor !== false && hasCanvas && hasEditorNodeId && liveHasEditorNode;
-
-  const exportedNodeMissing =
-    item.canLocateOnCanvas === false || (sameCanvas && hasExportedNodeId && !liveHasExportedNode);
-  const sourceEditorMissing =
-    item.canOpenEditor === false || (sameCanvas && hasEditorNodeId && !liveHasEditorNode);
-
-  return { canLocate, canOpenEditor, exportedNodeMissing, sourceEditorMissing };
+) {
+  if (item.savedAt) return { canLocate:false, exportedNodeMissing:false };
+  const samePath = live && live.projectId === item.projectId && live.canvasPath === item.canvasPath;
+  const held = !samePath || (item.canvasFileId === live.canvasFileId && live.nodes.some(node =>
+    node.id === item.exportedNodeId && node.type === "videoNode" &&
+    node.data?.origin === "composed" && !!node.data.exportJobId));
+  const canLocate = !!(item.canLocateOnCanvas && item.canvasFileId && item.canvasPath && item.exportedNodeId && held);
+  return { canLocate, exportedNodeMissing:!canLocate };
 }
-
 export function isPermissionError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const status = (error as { response?: { status?: number } }).response?.status;
