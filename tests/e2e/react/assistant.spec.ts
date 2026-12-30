@@ -99,6 +99,7 @@ async function controlledModel(page: Page, ask = false) {
 test("右侧助手流式对话跨画布与历史切换，打开画布正文保持运行，刷新只恢复本人会话", async ({ page, browser }) => {
   test.setTimeout(90000);
   const projectId = await workspace(page, "assistant_stream_77");
+  await expect(button(page, "切换画布")).toContainText("画布1");
   const fixture = await editableCanvas(page,projectId,"画布1.json");
   const texts = ["分镜","道具"];
   for(const [i,label] of texts.entries()) fixture.doc.nodes.push({id:"note"+i,type:"textNode",
