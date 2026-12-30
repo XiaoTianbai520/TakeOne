@@ -81,11 +81,7 @@ test("个人作品保留直接参考与授权快照，离开项目后可独立�
       await button("第二集").click();
       await button("新建画布").click();
       await member.getByLabel("画布名称").fill("重逢");
-      await button("下一步").click();
-      const plan = member.getByRole("dialog", { name: "确认添加到画布" });
-      for (const label of ["saved_owner_98", guest.username, "夏禾", "仅添加所选媒体"]) {
-        await expect(plan).toContainText(label);
-      }
+      await expect(member.getByRole("dialog", { name: "选择目标画布" })).toContainText("仅分享所选媒体副本");
     };
     await pick();
     await button("取消").click();
@@ -94,7 +90,7 @@ test("个人作品保留直接参考与授权快照，离开项目后可独立�
     expect((await member.request.get(files, { params })).status()).toBe(404);
     expect((await member.request.get(base + "subjects")).status()).toBe(404);
     await pick();
-    await button("确认分享并添加").click();
+    await member.getByRole("dialog", { name: "选择目标画布" }).getByRole("button", {name:"添加到画布"}).click();
     await expect(member).toHaveURL(/#\/workspace/);
     const canvas = await (await page.request.get(files, { params })).json();
     expect(canvas.nodes).toHaveLength(1);

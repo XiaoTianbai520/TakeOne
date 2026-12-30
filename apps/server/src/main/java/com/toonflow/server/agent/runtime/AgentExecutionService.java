@@ -496,7 +496,9 @@ public class AgentExecutionService {
         sb.append("请按本次注册的工具操作发送时的画布。文本节点通过 addNode 创建，再用 getNodeTools 和 nodeTools 写入。生成和组装工具自动建立必要连接。切勿直接修改画布 JSON 文件。\n");
         sb.append("小说、分集规划、剧本和分镜脚本均用文本节点交付。改稿先用 readCanvasText 按指定范围读取，"
                 + "再用 writeCanvasText 原样提交 source。内部计划、进度和工作记录只留在本人对话。\n");
-        sb.append("选材使用 searchLibraryAssets。搜索结果仅供本次选择，不能把库中素材或私人信息直接写入共享项目。"
+        sb.append("本人明确指定库中媒体放入当前画布时直接调用 placeCanvasMedia，不传候选，由服务端按原话核对。"
+                + "自行选材用 searchLibraryAssets，只查找时不要放入。代选后用 placeCanvasMedia 提交候选，等待本人确认。"
+                + "遇到同名或目标不明确先澄清，不能猜测。不要用项目导入代替画布放入。"
                 + "权限不足时请用户在输入区的本次选材中明确扩展来源。\n");
         sb.append("拼接时先用 getCompositionInputs 核对画布、视频结果与版本。至少选择两个已有视频，按要求排序、裁剪并保留或关闭原声。\n");
         sb.append("【多智能体协作编排能力】\n");

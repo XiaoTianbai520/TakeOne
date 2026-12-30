@@ -148,11 +148,14 @@ function createStore(projectId: number) {
     },
     isRevisionConflict: () => false,
     stat: async (p: string) => ({ id: find(p).id, revision: String(find(p).revision) }),
-    acquireUrl: (path: string) => ({ release() {}, url: Promise.resolve(clips[path.split("/").pop()!] ?? "") }),
+    acquireUrl: (path: string) => ({
+      release() {},
+      url: Promise.resolve(/^(data:|blob:)/.test(path) ? path : clips[path.split("/").pop()!] ?? ""),
+    }),
   };
-  return { files, texts, find, add };
+  return { files, texts, find, add, canvases, pending: new Map<string, string[]>() };
 }
-function projectStore(id: number) {
+export function projectStore(id: number) {
   if (!stores.has(id)) stores.set(id, createStore(id));
   return stores.get(id)!;
 }

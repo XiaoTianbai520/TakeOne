@@ -53,8 +53,12 @@ const overrides = new Map([
     "/src/library/upload.ts",
     [
       [
+        'const asset = await uploadAsset(api, createXhrPutTransport(), { file, projectId, scope: "project", idempotencyKey, signal });',
+        'signal?.throwIfAborted(); const asset = previewUpload(projectId, file, idempotencyKey);',
+      ],
+      [
         /export function mediaCoverUrl[^]*?\n\}/,
-        'import { cover } from "/prototype/library"; export function mediaCoverUrl(item) { return cover(item.id); }',
+        'import { cover, previewUpload } from "/prototype/library"; export function mediaCoverUrl(item) { return cover(item.id); }',
       ],
     ],
   ],
@@ -67,12 +71,12 @@ const overrides = new Map([
       ],
       [
         /<PlacementButton sources=\{\[item\]\} \/>[^]*?下载<\/a>/,
-        "{editor && item.projectId===editor.files.projectId && <Button onPress={()=>{restoreDemo(editor,item);closeDetail();closeLibrary?.()}}>添加到画布</Button>}{item.cuts?<small>模拟成片仅供预览</small>:<a href={raw} download={name}>下载</a>}",
+        '<PlacementButton sources={[item]} />{item.cuts ? <small>模拟成片仅供预览</small> : <a className="flex items-center justify-center gap-2 rounded-full bg-accent p-2 text-sm text-accent-foreground" href={raw} download={name}><Download size={16} />下载</a>}',
       ],
       ['const raw = assetUrl(item.id) + "/raw";', "const raw = demoRaw(item.id);"],
       [
         /^/,
-        'import {Sequence} from "/prototype/splice"; import {restoreDemo} from "/prototype/nodes"; import {raw as demoRaw} from "/prototype/library";\n',
+        'import {Sequence} from "/prototype/splice"; import {raw as demoRaw} from "/prototype/library";\n',
       ],
     ],
   ],

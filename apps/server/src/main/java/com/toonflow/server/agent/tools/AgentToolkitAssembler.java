@@ -1,6 +1,7 @@
 package com.toonflow.server.agent.tools;
 
 import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.asset.CanvasPlacementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.ReportToolkit;
@@ -30,6 +31,7 @@ public class AgentToolkitAssembler {
     private final WorkspaceFileService workspaceFileService;
     private final CanvasTextService texts;
     private final AssetLibraryService assetLibraryService;
+    private final CanvasPlacementService placements;
     private final AssistantAssetSearch search;
     private final CompositionService compositionService;
     private final FfmpegExecuteService ffmpegExecuteService;
@@ -45,7 +47,7 @@ public class AgentToolkitAssembler {
             WorkspaceFileService workspaceFileService,
             CanvasTextService texts,
             AssetLibraryService assetLibraryService,
-            AssistantAssetSearch search,
+            AssistantAssetSearch search, CanvasPlacementService placements,
             CompositionService compositionService,
             FfmpegExecuteService ffmpegExecuteService,
             FfmpegPathGuard ffmpegPathGuard,
@@ -60,6 +62,7 @@ public class AgentToolkitAssembler {
         this.texts = texts;
         this.assetLibraryService = assetLibraryService;
         this.search = search;
+        this.placements = placements;
         this.compositionService = compositionService;
         this.ffmpegExecuteService = ffmpegExecuteService;
         this.ffmpegPathGuard = ffmpegPathGuard;
@@ -76,6 +79,13 @@ public class AgentToolkitAssembler {
         if (context.initialCanvasId() != null) {
             toolkit.registerTool(new CanvasTextToolkit(context, texts, objectMapper, List.of(),
                     () -> search.requireCanvas(context.searchTask())));
+        }
+    }
+
+    private void registerPlacement(Toolkit toolkit, AgentToolContext context) {
+        if (!context.readOnly() && context.initialCanvasId() != null) {
+            CallBoundTool.register(toolkit, context, bound -> new CanvasPlacementToolkit(
+                    bound, workspaceFileService, search, placements, objectMapper));
         }
     }
 
@@ -100,6 +110,7 @@ public class AgentToolkitAssembler {
 
         registerWorkspace(toolkit, context);
         registerAssets(toolkit, context);
+        registerPlacement(toolkit, context);
         new CompositionToolkit(context, compositionService, objectMapper).register(toolkit);
         toolkit.registerTool(new FfmpegToolkit(
                 context, ffmpegExecuteService, ffmpegPathGuard, objectMapper, workspaceFileService));
@@ -151,6 +162,7 @@ public class AgentToolkitAssembler {
         }
         if (effectiveRole.allows("asset")) {
             registerAssets(toolkit, context);
+            if (effectiveRole.allows("canvas")) registerPlacement(toolkit, context);
         }
         if (effectiveRole.allows("ffmpeg")) {
             new CompositionToolkit(context, compositionService, objectMapper).register(toolkit);

@@ -18,7 +18,7 @@
 
 - 剧本通过 `addNode({type:"textNode",position:{x,y},label})` 创建。用返回的 `node.id` 查询 `getNodeTools`，按当前参数定义调用 `nodeTools({nodeId,name:"node:setText",args:{text}})` 首次写入完整正文。
 - 改稿时用 `readCanvasText({path,canvasFileId,nodeId,start,end})` 读取约定范围，`path` 和 `canvasFileId` 属于本轮画布。`start` 与 `end` 按 UTF-16 左闭右开计数，整篇读取时省略两者。用 `writeCanvasText({source,text})` 原样传回读取结果中的 `source`，只替换授权范围。冲突时停止写入，重新核对人工修改。
-- `searchLibraryAssets` 按授权查询 `canvas`、`history`、`uploads` 或 `saved`。只有当前画布已有的节点可直接绑定。私人素材或其他项目的结果必须先由用户确认放入。不得用素材 ID、同名文件或猜测的路径替代画布节点 ID。
+- `searchLibraryAssets` 按授权查询 `canvas`、`history`、`uploads` 或 `saved`。只有当前画布已有的节点可直接绑定。用户点名要求放入当前画布时，调用 `placeCanvasMedia`，无需传候选。助手自行选择时提交 `assetId` 和 `version` 并等待确认。遇到同名或目标不明先澄清，仅查询时不放入。不得用素材 ID、同名文件或猜测的路径替代画布节点 ID。
 
 ## 按剧本组装主体
 

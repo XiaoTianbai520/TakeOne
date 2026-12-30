@@ -9,6 +9,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.agent.bridge.BridgeModels.QuestionAnswerInput;
+import com.toonflow.server.agent.bridge.CanvasCallBridge;
+import com.toonflow.server.agent.bridge.UserQuestionBridge;
+import com.toonflow.server.agent.tools.CanvasPlacementToolkit;
+import com.toonflow.server.agent.tools.ConversationPolicy;
+import com.toonflow.server.service.asset.CanvasPlacementService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AssetLibraryToolkit;
 import com.toonflow.server.service.asset.AssistantAssetSearch;
@@ -370,6 +377,70 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
             if (item.path("id").asLong() == project) return item;
         }
         return null;
+    }
+
+    @Test
+    void assistantPlacesOnlyTheNamedMediaOrAnApprovedProposal() throws Exception {
+        long project = createProject(alice, "代放");
+        String workspace = "logical://project/" + project + "/workspace";
+        String user = Long.toString(aliceId);
+        var one = privateUpload(alice, project, "代放月台.png", png(20, 18, Color.BLUE));
+        var two = privateUpload(alice, project, "代放灯塔.png", png(21, 18, Color.RED));
+        var doc = Map.of("toonflowCanvas", true, "nodes", List.of(), "edges", List.of(),
+                "viewport", Map.of("x", 0, "y", 0, "zoom", 1));
+        var created = alice.putBytes(CanvasFiles.writeUrl(alice, project, "book.json"), MAPPER.writeValueAsBytes(doc));
+        assertThat(created.status()).isEqualTo(200);
+        var bridge = new CanvasCallBridge(Duration.ofSeconds(5));
+        var questions = new UserQuestionBridge(Duration.ofSeconds(5));
+        var revision = new java.util.concurrent.atomic.AtomicReference<>("1");
+        var answers = new java.util.ArrayDeque<>(List.of("取消", "确认分享并添加"));
+        try (var canvas = bridge.openSession(user, workspace, event -> {
+            Object response = switch (event.name()) {
+                case "prepareComposition" -> Map.of("fileId", created.dataText("id"), "revision", revision.get());
+                case "canvasCommitted" -> {
+                    assertThat(event.args().get("expected")).isEqualTo(revision.get());
+                    revision.set(event.args().get("committed").toString());
+                    yield revision.get();
+                }
+                default -> throw new AssertionError(event.name());
+            };
+            bridge.finishCall(user, workspace, event.callId(), response, null);
+        }); var dialog = questions.openSession(user, workspace, event -> {
+            assertThat(event.question()).contains("代放灯塔", "book.json", "项目全体成员");
+            questions.answerQuestion(user, workspace, event.callId(), new QuestionAnswerInput(answers.remove(), null, false, false));
+        })) {
+            java.util.function.Function<String, CanvasPlacementToolkit> tool = text -> {
+                var policy = ConversationPolicy.forMessage(() -> "autonomous", null, text,
+                        new java.util.concurrent.CompletableFuture<>(), () -> {});
+                var ctx = AgentToolContext.builder(aliceId, workspace).projectId(project).policy(policy)
+                        .initialCanvasId("book.json").canvasSession(canvas).questionSession(dialog)
+                        .activeToolCallIdSupplier(() -> "place").searchGrant(new AssetSearchScope(true,
+                                AssetSearchScope.Range.ASK, AssetSearchScope.Range.PROJECT, false)).build();
+                return new CanvasPlacementToolkit(ctx, bean(WorkspaceFileService.class), bean(AssistantAssetSearch.class),
+                        bean(CanvasPlacementService.class), MAPPER);
+            };
+            var direct = tool.apply("把我上传的代放月台这张图片放到当前画布");
+            String other = two.path("id").asText();
+            assertThatThrownBy(() -> direct.place(other, 1L)).isInstanceOf(IllegalArgumentException.class);
+            assertThat(direct.place(null, null)).containsEntry("revision", "2");
+            assertThatThrownBy(() -> direct.place(null, null)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> tool.apply("找一下我上传的代放月台").place(other, 1L))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(answers).hasSize(2);
+            assertThat(tool.apply("挑张图片放入画布").place(other, 1L)).containsEntry("cancelled", true);
+            assertThat(revision.get()).isEqualTo("2");
+            assertThat(tool.apply("挑张图片放入画布").place(other, 1L)).containsEntry("revision", "3");
+            assertThat(answers).isEmpty();
+            var saved = api(alice, "GET", "/api/workspaces/files/read?projectId=" + project + "&path=book.json", null, null).json();
+            assertThat(saved.path("nodes")).hasSize(2);
+            assertThat(saved.at("/nodes/0/data/label").asText()).isEqualTo("代放月台");
+            assertThat(saved.at("/nodes/1/data/label").asText()).isEqualTo("代放灯塔");
+            assertThat(saved.toString()).doesNotContain(one.path("id").asText(), other);
+            var another = createProject(alice, "重名来源");
+            privateUpload(alice, another, "代放月台.png", png(22, 18, Color.GREEN));
+            assertThatThrownBy(() -> tool.apply("把我上传的代放月台放到当前画布").place(null, null))
+                    .hasMessageContaining("同名");
+        }
     }
 
     @Test

@@ -40,7 +40,7 @@ class AgentAssetToolAuthorizationTest {
         var context = AgentToolContext.builder(1, "logical://project/2/workspace")
                 .projectId(2L).initialCanvasId("scene.json").build();
         assertThat(assembler.assemble(context).getToolNames())
-                .contains("readCanvasText", "writeCanvasText", "downloadImage", "composeVideo")
+                .contains("readCanvasText", "writeCanvasText", "downloadImage", "composeVideo", "placeCanvasMedia")
                 .doesNotContain("read", "write", "edit", "ls");
         for (var role : SpecialistRole.values()) {
             var names = assembler.assembleForRole(context, List.of(), role, null).getToolNames();
@@ -124,6 +124,7 @@ class AgentAssetToolAuthorizationTest {
                 dummy(com.toonflow.server.service.workspacefile.CanvasTextService.class),
                 dummy(AssetLibraryService.class),
                 dummy(com.toonflow.server.service.asset.AssistantAssetSearch.class),
+                dummy(com.toonflow.server.service.asset.CanvasPlacementService.class),
                 dummy(CompositionService.class),
                 dummy(FfmpegExecuteService.class),
                 dummy(FfmpegPathGuard.class),

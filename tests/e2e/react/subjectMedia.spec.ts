@@ -56,7 +56,7 @@ test("直接音视频保留实测时长，拒绝伪造、混用槽位和单节�
   expect(await read()).toEqual(doc);
 });
 
-test("空音频与图片预连视频，重开恢复参数，取消分享和解除等待都不自动生成", async ({ page }) => {
+test("空音频与图片预连视频，重开恢复参数，直接放入和解除等待都不自动生成", async ({ page }) => {
   test.setTimeout(120000);
   const { projectId, read, write } = await setup(page, "subject_form_90", true);
   const provider = await recordingProvider();
@@ -103,12 +103,9 @@ test("空音频与图片预连视频，重开恢复参数，取消分享和解�
     await page.getByLabel("创作提示词").press("Escape");
     await page.getByRole("group",{name:"声音",exact:true}).getByRole("button",{name:"素材库"}).click();
     await button("我上传的").click();
-    await button("选用 样本2.ogg").click();
-    await button("取消").click();
+    await expect(page.getByText(/选用后直接放入此节点/)).toBeVisible();
     expect((await read()).nodes[1]).toEqual(doc.nodes[1]);
-    await button("我上传的").click();
     await button("选用 样本2.ogg").click();
-    await button("确认分享并添加").click();
     const wave = page.getByRole("slider",{name:"音频波形"});
     await expect(wave).toHaveAttribute("aria-valuemax","2");
     await button("播放音频").click();
@@ -170,7 +167,6 @@ test("音频生成后用本项目历史填入另一空节点，重开后可播�
     await page.getByRole("group",{name:"音频 1",exact:true}).getByRole("button",{name:"素材库"}).click();
     await expect(button("本项目")).toHaveAttribute("aria-pressed","true");
     await page.getByRole("button",{name:/^选用 /}).click();
-    await page.getByRole("dialog", {name:"确认添加到画布"}).getByRole("button", {name:/^确认/}).click();
     await expect(wave).toHaveCount(2);
     await page.reload();
     await expect(wave).toHaveCount(2);

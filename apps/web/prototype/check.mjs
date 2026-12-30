@@ -55,6 +55,25 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   const dialog = (name) => page.getByRole("dialog", { name });
   const heading = (name) => page.getByRole("heading", { name, exact: true });
+  await page.goto(url.href + "?scene=library");
+  await button("图片").click();
+  for (const name of ["黄昏的海岬", "夏禾回眸"]) {
+    const choice = page.getByRole("checkbox", { name: "选择 " + name });
+    await choice.press("Space");
+    assert.equal(await choice.isChecked(), true);
+  }
+  await page.getByText("添加后项目成员可见", {exact:true}).waitFor();
+  await button("添加到画布").press("Enter");
+  await page.getByRole("dialog", {name:"素材库"}).waitFor({state:"hidden"});
+  await button("画布管理").click();
+  const manager = page.getByRole("complementary", { name: "画布管理" });
+  for (const name of ["黄昏的海岬", "夏禾回眸"]) {
+    const row = button("定位 " + name);
+    await row.scrollIntoViewIfNeeded();
+    await row.locator("img").waitFor();
+    assert.ok(await row.locator("img").evaluate(img => img.complete && img.naturalWidth > 0));
+  }
+  assert.doesNotMatch(await manager.innerText(), /媒体读取失败/);
   await page.goto(url.href + "?scene=hello");
   const advanced = page.getByText("高级设置", { exact: true });
   const address = page.getByLabel("API 地址");
@@ -319,6 +338,7 @@ try {
     const first = await detail.locator("video").evaluate((v) => v.src);
     assert.equal(first, await page.locator('[data-id="shot5"] video').evaluate((v) => v.src));
     await button("添加到画布").click();
+    assert.equal(await button("确认添加").count(), 0);
     await sequence.nth(1).waitFor();
     assert.equal(await page.locator(".react-flow__edge").count(), 2);
     await scene("text-inline");

@@ -4,7 +4,7 @@ import { configuredMember } from "./account";
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXe0AAAAASUVORK5CYII=", "base64");
 
-test("画布副本批量放入、重名、取消和撤销", async ({ page }) => {
+test("画布副本批量放入、重名和撤销", async ({ page }) => {
   test.setTimeout(100000);
   await configuredMember(page, "placement_81");
   const project = (await (await page.request.post("/api/workspaces/projects", { data: { name: "第二集" } })).json()).data;
@@ -17,12 +17,12 @@ test("画布副本批量放入、重名、取消和撤销", async ({ page }) => 
   for (const name of ["夏禾", "林川"]) {
     await page.getByRole("checkbox", { name: "选择 " + name + ".png" }).check({ force: true });
   }
-  await button(page, "添加到画布").click();
-  const plan = page.getByRole("dialog", { name: "确认添加到画布" });
-  await expect(plan).toContainText("第二集");
-  await expect(plan).toContainText("全体成员");
-  await button(page, "取消").click();
-  await button(page, "关闭素材库").click();
+  await expect(page.getByText("添加后项目成员可见")).toBeVisible();
+  await expect(page.locator(".react-flow__node")).toHaveCount(0);
+  await button(page, "添加到画布").press("Enter");
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await expect(page.getByRole("dialog", {name:"确认添加到画布"})).toHaveCount(0);
+  await button(page, "撤销").click();
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
   await page.goto("/#/home");
   await button(page, "素材库").click();
@@ -34,15 +34,13 @@ test("画布副本批量放入、重名、取消和撤销", async ({ page }) => 
   await button(page, "第二集").click();
   await button(page, "新建画布").click();
   await page.getByRole("textbox", { name: "画布名称" }).fill("海边");
-  await button(page, "下一步").click();
-  await button(page, "确认分享并添加").click();
+  await page.getByRole("dialog",{name:"选择目标画布"}).getByRole("button",{name:"添加到画布"}).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
   for (let i = 1; i <= 2; i++) {
     await button(page, "素材库").click();
     await button(page, "我上传的").click();
     await button(page, "查看 夏禾.png").click();
     await button(page, "添加到画布").click();
-    await button(page, "确认分享并添加").click();
     await expect(page.locator(".react-flow__node")).toHaveCount(2 + i);
   }
   const readCanvas = async () => (await page.request.get(root + encodeURIComponent("海边.json"))).json();
@@ -93,8 +91,10 @@ test("画布副本从首页放入已有画布", async ({ page }) => {
   await button(page, "添加到画布").click();
   await button(page, "剧组").click();
   await button(page, "车站").click();
-  await button(page, "下一步").click();
-  await button(page, "确认分享并添加").click();
+  await page.getByRole("dialog",{name:"选择目标画布"}).getByRole("button",{name:"添加到画布"}).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
   await expect(page.getByRole("img", { name: "夏禾 1" })).toBeVisible();
+  await button(page,"撤销").click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect(page.getByRole("img", { name: "夏禾", exact: true })).toBeVisible();
 });

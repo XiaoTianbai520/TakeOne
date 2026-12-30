@@ -22,10 +22,12 @@ type State = {
     reportError?(message:string): void;
     measure?(id: string): { width?: number; height?: number } | undefined;
     select(ids: string[]): void;
+    restoreViewport?(viewport: CanvasDocument["viewport"]): void;
     fit(ids: string[]): Promise<void>;
     arrange(): Promise<void>;
   };
   managerOpen?: boolean;
+  placed?: string[];
   locateId?: string;
   revealId?: string;
   undoUntil?: number;
@@ -83,8 +85,9 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
   let saving: Promise<boolean> | undefined;
 
   // 服务端从成功保存删除起保留媒体 30 分钟。客户端从编辑起算，预留一分钟提交窗口。
-  const history: { document: CanvasDocument; until: number }[] = [];
-  const redoHistory: { document: CanvasDocument; until: number }[] = [];
+  type HistoryEntry = { document: CanvasDocument; until: number; restoreView?: boolean };
+  const history: HistoryEntry[] = [];
+  const redoHistory: HistoryEntry[] = [];
   function historyState() {
     const undoUntil = history.at(-1)?.until;
     const redoUntil = redoHistory.at(-1)?.until;
@@ -96,9 +99,9 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       canRedo: !!redoUntil && now < redoUntil,
     };
   }
-  function remember(document: CanvasDocument) {
+  function remember(document: CanvasDocument, restoreView = false) {
     if (history.length >= 50) history.shift();
-    history.push({ document, until: Date.now() + 29 * 60_000 });
+    history.push({ document, restoreView, until: Date.now() + 29 * 60_000 });
     redoHistory.length = 0;
   }
 
@@ -241,8 +244,28 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     store.setState({ locateId: nodeId });
   }
 
+  // 首页只会新增独立媒体。仅当回执与刚打开的版本完全匹配时，恢复这一次操作的撤销点。
+  function receivePlacement(ids: string[]) {
+    const added = new Set(ids);
+    if (!ids.length || added.size !== ids.length || saved.edges.some(e => added.has(e.source) || added.has(e.target))) return;
+    const nodes = saved.nodes.filter(node => !added.has(node.id));
+    if (nodes.length + ids.length !== saved.nodes.length) return;
+    remember({ ...saved, nodes }, true);
+    store.setState({ ...historyState(), placed: ids });
+  }
+
   function openScript(nodeId: string, fileId?: string) {
     if (!store.getState().scriptId) store.setState({ scriptId: nodeId, scriptFileId: fileId });
+  }
+
+  function restoreEntry(item: HistoryEntry, destination: HistoryEntry[]) {
+    if (destination.length >= 50) destination.shift();
+    const { document, view } = store.getState();
+    destination.push({ document, until: Date.now() + 29 * 60_000, restoreView: item.restoreView });
+    const viewport = item.restoreView ? item.document.viewport : document.viewport;
+    apply({ ...restore(item.document), viewport });
+    if (item.restoreView) view?.restoreViewport?.(viewport);
+    return flush();
   }
 
   function undo() {
@@ -253,10 +276,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       store.setState(historyState());
       return;
     }
-    if (redoHistory.length >= 50) redoHistory.shift();
-    redoHistory.push({ document: store.getState().document, until: Date.now() + 29 * 60_000 });
-    apply({ ...restore(item.document), viewport: store.getState().document.viewport });
-    return flush();
+    return restoreEntry(item, redoHistory);
   }
 
   function redo() {
@@ -267,10 +287,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       store.setState(historyState());
       return;
     }
-    if (history.length >= 50) history.shift();
-    history.push({ document: store.getState().document, until: Date.now() + 29 * 60_000 });
-    apply({ ...restore(item.document), viewport: store.getState().document.viewport });
-    return flush();
+    return restoreEntry(item, history);
   }
 
   async function acceptPlacement(expected: string, committed: string, arrange?: (doc: CanvasDocument) => CanvasDocument) {
@@ -280,7 +297,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
       if (revision === next.revision && saved === store.getState().document) return;
       throw new Error("已添加到画布。页面另有修改，请先处理版本冲突");
     }
-    if (next.revision === committed) remember(saved);
+    if (next.revision === committed) remember(saved, next.document.nodes.length > saved.nodes.length);
     else {
       history.length = 0;
       redoHistory.length = 0;
@@ -376,7 +393,7 @@ export function createEditor(files: ProjectFiles, path: string, snapshot: { docu
     return { projectId: files.projectId, path, fileId: snapshot.fileId, revision } as const;
   }
 
-  return { reveal, createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
+  return { reveal, receivePlacement, createScript, identity, fileId: snapshot.fileId, key: path + ":" + snapshot.revision, files, path, store, flush, edit, commitUndoable, locate, openScript,
     undo, redo, refreshIfSaved, refreshGeneration,
     revision: () => revision, acceptPlacement };
 }

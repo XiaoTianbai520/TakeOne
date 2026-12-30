@@ -68,6 +68,7 @@ function ReferenceActions({ reference, source }: { reference: ReferenceSelection
   const [place, change] = useState(false);
   return <div className="col-span-2 flex flex-wrap items-center gap-2">
     <Button size="sm" onPress={() => change(true)}>放入参考</Button>
+    <span className="text-xs text-muted">添加后项目成员可见</span>
     <PersonalButton reference={reference} sources={[{ ...reference, displayName: source.name }]} />
     {place && <PlacementDialog reference={reference} sources={[]} close={() => change(false)} />}
   </div>;

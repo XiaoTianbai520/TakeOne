@@ -34,11 +34,11 @@ bun run test:gate
 
 ### 上传、选材和定向放入
 
-[放入样例](122/history.json) 从 canvas.reload 的版本 "9" 独立开始。上传按 [素材库接口](../apiContract.md) 调用 POST /api/asset-library/my-uploads，完成对象上传后向 POST /api/asset-library/uploads/{uploadId}/complete 提交单段空对象或分片清单。uploadComplete 从单段传输完成处开始。取返回素材的 `{id,version}`，选材则直接取已授权素材的同一对字段。两条路径都经过下列预检和确认。
+[放入样例](122/history.json) 从 canvas.reload 的版本 "9" 独立开始。上传按 [素材库接口](../apiContract.md) 调用 POST /api/asset-library/my-uploads，完成对象上传后向 POST /api/asset-library/uploads/{uploadId}/complete 提交单段空对象或分片清单。uploadComplete 从单段传输完成处开始。取返回素材的 `{id,version}`，选材则直接取已授权素材的同一对字段。两条路径都经过下列预检和提交。
 
-1. POST /api/asset-library/placements/prepare 的请求体可带顶层 targetNodeId。省略时按 prepare 新建节点。指定时必须 create=false，带上当前画布身份和版本，sources 仅一份与目标图片、视频或音频节点同类型的素材，且不得同时传 reference。targetPrepare 将私人视频放入 v1，确认前展示目标项目、分享范围及成员，不写画布。类型不符见 invalidTarget，该场景及其他非法目标组合均返回 400 INVALID_TARGET。
-2. 本人确认后按 targetConfirm 向 POST /api/asset-library/placements 提交令牌。复核成员范围、权限、来源版本、目标文件和节点后才可写入。目标丢失或文件身份、版本改变返回 409 FILE_VERSION_CONFLICT。targetMissing 是预检后删除 v1 的独立分支，不能改为新建或按名称匹配。
-3. 回执 nodeIds 仅含 targetNodeId。按回执 revision 重读画布，targetReload 在版本 "10" 取得服务端签发的 outputs。空节点可直接填入，有结果时替换原结果。保留原节点身份、位置、尺寸、名称、提示词、模型、参数、提及和连线，不自动触发生成。一次放入绑定一个幂等键、来源及目标。重试复用原键和令牌，主动再次放入换键。替换后旧任务的结果和恢复键不再匹配，迟到结果只留历史，不能覆盖新素材。
+1. POST /api/asset-library/placements/prepare 的请求体可带顶层 targetNodeId。省略时按 prepare 新建节点。指定时必须 create=false，带上当前画布身份和版本，sources 仅一份与目标图片、视频或音频节点同类型的素材，且不得同时传 reference。targetPrepare 预检将私人视频放入 v1，返回目标项目、分享范围及成员，不写画布。类型不符见 invalidTarget，该场景及其他非法目标组合均返回 400 INVALID_TARGET。
+2. [本人主动放入媒体](../adr/0015-manual-media-sharing.md)即授权分享。客户端在同一次操作中按 targetConfirm 向 POST /api/asset-library/placements 提交令牌，不弹出分享确认框。复核成员范围、权限、来源版本、目标文件和节点后才可写入。目标丢失或文件身份、版本改变返回 409 FILE_VERSION_CONFLICT。targetMissing 是预检后删除 v1 的独立分支，不能改为新建或按名称匹配。
+3. 回执 nodeIds 仅含 targetNodeId。按回执 revision 重读画布，targetReload 在版本 "10" 取得服务端签发的 outputs。空节点直接填入，有结果时直接替换。保留原节点身份、位置、尺寸、名称、提示词、模型、参数、提及和连线。一次撤销恢复原结果或空状态，放入与撤销均不自动触发生成。一次放入绑定一个幂等键、来源及目标。重试复用原键和令牌，主动再次放入换键。替换后旧任务的结果和恢复键不再匹配，迟到结果只留历史，不能覆盖新素材。
 
 ### 保存和复制
 
@@ -87,7 +87,7 @@ bun run test:gate
 
 - arrangeStoryboard 在已绑定画布上准备普通节点。shots 每项传 `{shotNumber,imageNodeId?,videoNodeId?,image?,video?}`，shotNumber 为字符串。image 和 video 可分别提供，结构均为 `{providerId,modelId,prompt,parameters?,mentions?}`。续编按节点 ID 校验，不按名称查找，不收 editorId。返回 `{shots,revision}`，每项含 shotNumber、实际的 imageNodeId 或 videoNodeId 及 status。
 - 服务端条件写入成功后通过 canvasCall 通知 canvasCommitted，取代 subjectCommitted。args 的 expected 与 committed 分别是写入前后的画布 revision 字符串。arrange 在独立分支从 "9" 写至 "10"，前端核对原画布后加载该版本，按同一 callId 经 POST /api/agent/canvasResult 回传版本或错误再继续流。只编排不发审批卡、媒体任务或合成。generationFailed 不写入画布。
-- execute 仍须明确授权。generateStoryboard 传 nodeIds，逐个预检。required 按主会话 callId 一次确认整批，每节点展示 count=1，只有 approve 有效。autonomous 仅跳过获准范围的生成卡。独立就绪节点可并行，每项单独恢复，替代逐镜等待。未就绪不补交。审批后内容改变需重新核对。停止按 sessionFile 和 runId 约束主子助手，未派发项停止，已派发项仍可查。私人分享及永久删除另行确认。
+- execute 仍须明确授权。generateStoryboard 传 nodeIds，逐个预检。required 按主会话 callId 一次确认整批，每节点展示 count=1，只有 approve 有效。autonomous 仅跳过获准范围的生成卡。独立就绪节点可并行，每项单独恢复，替代逐镜等待。未就绪不补交。审批后内容改变需重新核对。停止按 sessionFile 和 runId 约束主子助手，未派发项停止，已派发项仍可查。[助手代放媒体](113-approval.md#助手代放媒体)单独核对分享授权。私人附件分享及永久删除另行确认。
 
 ## 拼接 · #128 / #129
 
@@ -113,7 +113,7 @@ bun run test:gate
 [历史样例](122/history.json) 与 splice.complete、replay 共用同一作业。隔离项目原无合成历史。拼接时另一成员移动 story 至 x=20，画布升至 "10"。交付后 reload 在 "11" 保留该移动。list 与 detail 通过 outputAssetId 指向唯一 origin=composed 记录。仅定位仍持有相同成片的节点，移除编辑器定位、回填上游提示词和恢复剪辑草稿入口。
 
 1. 移除原素材和其他输入，仅保留 out，得到 "12"。按历史 id 调用 GET /api/asset-library/assets/{id}/raw。沿用 #119 的 200 完整下载、206 单段 Range、416 无效范围，每次先验权，撤权后禁止返回内容和文件大小。
-2. prepare 用 sources 传历史身份与版本，确认前不写入。私人或跨项目分享仍须向本人展示并确认目标成员和范围。confirm 复核权限、版本及成员范围。重放同一令牌返回同一次放回回执，主动再放回重新预检。禁止传 editorId、subjectEdit、savedSubject 或 draft。
+2. prepare 用 sources 传历史身份与版本，预检不写入。本人手动放回成片时，跨项目同样直接提交。confirm 复核权限、版本及成员范围。重放同一令牌返回同一次放回回执，主动再放回重新预检。禁止传 editorId、subjectEdit、savedSubject 或 draft。
 3. restored 在 "13" 读到普通视频 copy，持有可独立授权的完整成片，不复制原作业的交付身份，不产生第二条历史。原片或原节点删除不影响有效副本。
 
 ## 两端接入与回归
@@ -126,7 +126,7 @@ node --input-type=module -e "import {readFileSync} from 'node:fs'; const cases=J
 
 | 工单 | 配对验证 |
 | --- | --- |
-| #124 / #125 | canvas 往返、预连空节点、引用删除与撤销、同名替换、私人素材和跨项目确认。断言零任务。 |
+| #124 / #125 | canvas 往返、预连空节点、引用删除与撤销、同名替换、本人手动放入私人及跨项目媒体无二次分享弹窗、成员变更拒绝写入。断言零任务。 |
 | #126 / #127 | writing、vision、media、agent。验证选区冲突、个人能力声明、原件内容与顺序、大小边界、原键恢复、共享脱敏、快照和过期写回。受控供应商核对仅授权节点各调用一次，编排、放弃、等待和拒绝均零次。 |
 | #128 / #129 | splice、history。覆盖非法边界、三种固定比例及跟随首段、撤权、取消竞态、失败清理、原件 Range、重复提交与放回。按同一作业统计实际节点、历史与对象数。 |
 | #130 | 构建后工作台连接 Java、真实 FFmpeg、受控模型和远程 PostgreSQL 隔离 Schema。执行 #122 的三个联合场景，记录版本、解码和历史复用证据。 |

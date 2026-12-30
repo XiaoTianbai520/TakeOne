@@ -125,7 +125,12 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
         if ("idempotencyKey" in expected) expected.idempotencyKey = expect.stringMatching(/^[a-f0-9-]{36}$/);
         expect(body).toEqual(expected);
         if (scenario === "targetConfirm") {
+          const before = doc();
           snapshot = structuredClone(history.targetReload.response.body.data);
+          // 夹具调整过舞台位置，定向放入只替换结果，不改变任何节点位置。
+          const after = doc();
+          for (const node of after.nodes) node.position = before.nodes.find(n=>n.id===node.id).position;
+          snapshot.text = JSON.stringify(after);
           if (!receiptLost) { receiptLost = true; return route.abort(); }
         }
         return replay(entry);
@@ -316,22 +321,24 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
     await title("镜头1").click();
     const node = page.getByRole("article").filter({has:title("镜头1")});
     await node.getByRole("button",{name:"素材库"}).click();
-    await button("我上传的").click();
-    await button("选用 潮汐.mp4").click();
-    const plan = page.getByRole("dialog",{name:"确认添加到画布"});
-    await expect(plan).toContainText("director、editor");
+    const uploads = button("我上传的");
+    const beforeSwitch = await uploads.boundingBox();
+    await uploads.dblclick({delay:105});
+    await expect(page.getByText(/选用后直接放入此节点/)).toBeVisible();
+    await expect(button("选用 潮汐.mp4")).toBeVisible();
+    expect(Math.abs((await uploads.boundingBox()).y - beforeSwitch.y)).toBeLessThan(2);
     await shot("share");
-    await plan.getByText("取消",{exact:true}).click();
     await page.keyboard.press("Escape");
+    const plan = page.getByRole("dialog",{name:"添加到画布遇到问题"});
     await expect(plan).toHaveCount(0);
+    await expect(node.getByRole("button",{name:"素材库"})).toBeFocused();
     expect(calls).not.toContain(history.targetConfirm.request.url);
     const chooser = page.waitForEvent("filechooser");
     await button("上传视频").click();
     await (await chooser).setFiles({name:"潮汐.mp4",mimeType:"video/mp4",buffer:video});
-    await expect(plan).toContainText("director、editor");
-    await button("确认分享并添加").click();
     await expect(plan.getByRole("alert")).toBeVisible();
-    await button("确认分享并添加").click();
+    await expect(button("确认分享并添加")).toHaveCount(0);
+    await plan.getByRole("button",{name:"重试"}).click();
     await expect(plan).toHaveCount(0);
     await expect(input).toHaveValue(original.nodes[3].data.prompt);
     await toolbar.getByRole("button",{name:"保存",exact:true}).click();
@@ -346,7 +353,7 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
     await expect(input).toHaveValue("保留现场的本地修改");
     await shot("conflict");
     expect(errors).toEqual([]);
-    console.log(theme,width,"四类节点、提及、切换、预连、分享确认与冲突通过，零任务");
+    console.log(theme,width,"四类节点、提及、切换、预连、直接放入、回执重试与冲突通过，零任务");
   } finally {
     if(errors.length) console.error(errors);
     if (!standalone) {

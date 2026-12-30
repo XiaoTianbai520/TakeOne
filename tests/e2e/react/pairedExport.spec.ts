@@ -223,7 +223,6 @@ test("拼接真实三段视频，裁头后交付 16 秒，移除原片后从历�
   await expect(page.getByRole("article").filter({has:page.getByRole("heading",{name:"拼接视频"})})).toHaveCount(1);
   await openHistory(page,movie,1);
   await detail.getByRole("button",{name:"添加到画布"}).click();
-  await page.getByRole("button",{name:"确认添加",exact:true}).click();
   await expect(detail).toBeHidden();
   const restored = JSON.parse((await read(canvas)).text);
   expect(restored.nodes).toHaveLength(2);

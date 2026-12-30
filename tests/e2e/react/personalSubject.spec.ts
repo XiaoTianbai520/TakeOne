@@ -3,7 +3,7 @@ import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 import { placeFixtures, uploadFixture } from "./placement";
 
-test("直接图片和音频独立存入个人库，跨文件夹改名后分享需确认，原画布保持不变", async ({ page }) => {
+test("直接图片和音频独立存入个人库，跨文件夹改名后直接放入，原画布保持不变", async ({ page }) => {
   test.setTimeout(120000);
   await configuredMember(page, "personal_subject_92");
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -57,14 +57,10 @@ test("直接图片和音频独立存入个人库，跨文件夹改名后分享�
   await button("查看 声音").click();
   const detail = page.getByRole("dialog",{name:"个人素材详情"});
   await expect(detail.getByRole("slider",{name:"音频波形"})).toHaveAttribute("aria-disabled","false");
-  await button("添加到画布").click();
-  const plan = page.getByRole("dialog",{name:"确认添加到画布"});
-  await expect(plan).toContainText("声音");
-  await button("取消").click();
+  await expect(detail).toContainText("添加后项目成员可见");
   expect((await read()).nodes).toEqual(before.nodes);
   await button("添加到画布").click();
-  await button("确认分享并添加").click();
-  await expect(plan).toHaveCount(0);
+  await expect(detail).toBeHidden();
   const after = await read();
   expect(after.nodes.slice(0,-1)).toEqual(before.nodes);
   const copy = after.nodes.at(-1);
@@ -101,8 +97,7 @@ test("个人视频移动和放入保留可播放的独立视频", async ({ page 
   await expect(detail).toContainText("场景");
   await expect(detail).toContainText("街灯");
   await button("添加到画布").click();
-  await expect(page.getByRole("dialog", {name:"确认添加到画布"})).toContainText("街灯");
-  await button("确认分享并添加").click();
+  await expect(detail).toBeHidden();
   await expect(page.getByLabel("画布",{exact:true}).getByRole("article")).toHaveCount(2);
   await page.reload();
   const copy = page.getByRole("group", { name:"街灯", exact:true });

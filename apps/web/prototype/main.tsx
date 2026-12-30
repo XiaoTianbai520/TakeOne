@@ -106,6 +106,10 @@ let projects: Project[] = Array.from({ length: titles.length }, (_, i) => ({
 }));
 let uid = 100;
 let loggedIn = true;
+function memberNames(project: Project): string[] {
+  const team = mock("get", projectsUrl + "/" + project.id + "/members", {}, {});
+  return team.map((m: { nickname: string }) => m.nickname);
+}
 function mock(method: string, path: string, payload: any, args: any) {
   if (path.startsWith("/api/workspaces/text/")) return textRequest(path, payload);
   if (path === "/api/agent/list") return [];
@@ -259,7 +263,7 @@ function mock(method: string, path: string, payload: any, args: any) {
 api.defaults.adapter = async (config) => {
   const body = typeof config.data === "string" ? JSON.parse(config.data) : {};
   const data = config.url?.startsWith("/api/asset-library/")
-    ? offlineLibrary(config.method!, config.url, body, config.params ?? {})
+    ? offlineLibrary(config.method!, config.url, body, config.params ?? {}, projects, memberNames)
     : await mock(config.method!, config.url!, body, config.params ?? {});
   if (data?.origin === "composed")
     Object.assign(data, {

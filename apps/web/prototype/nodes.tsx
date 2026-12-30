@@ -25,10 +25,11 @@ import { useEditor, useCanvas, type CanvasEditor } from "@/canvas/editor";
 import type { CanvasNode } from "@/canvas/files";
 import { AssetActions, nextAssetName } from "@/canvas/assetActions";
 import { available, connectReference, disconnect, promptOf, setPrompt, splicePrompt } from "@/canvas/mentions";
-import { kind, kinds, label, type FlowNode } from "@/canvas/node";
+import { LocateCard, kind, kinds, label, type FlowNode } from "@/canvas/node";
 import { PromptToolbar } from "@/canvas/promptToolbar";
 import { Overlay, Sequence, Splice, source, clock, type Cut } from "./splice";
 import { availableMedia, recordResult } from "./library";
+import { projectStore } from "./canvas";
 import "./nodes.css";
 
 const types = { text: "textNode", image: "imageNode", video: "videoNode", audio: "audioNode" } as const;
@@ -58,24 +59,6 @@ function vacant(editor: CanvasEditor, x: number, y: number) {
   }
   return { x, y };
 }
-export function restoreDemo(editor: CanvasEditor, item: Record<string, any>) {
-  const k = item.mediaType as Kind;
-  const created = add(
-    editor,
-    k,
-    vacant(editor, 0, 0),
-    undefined,
-    item.cuts
-      ? { cuts: item.cuts, ratio: item.ratio, mute: item.mute, origin: "composed" }
-      : { outputs: { [k]: { dataType: k.toUpperCase(), value: { url: item.url, mimeType: item.mimeType } } } },
-  );
-  editor.edit((d) => ({
-    ...d,
-    nodes: d.nodes.map((n) =>
-      n.id === created.id ? { ...n, data: { ...n.data, label: nextAssetName(d.nodes, item.displayName) } } : n,
-    ),
-  }));
-}
 function add(editor: CanvasEditor, k: Kind, position: { x: number; y: number }, parent?: string, extra?: Record<string, unknown>) {
   const id = crypto.randomUUID();
   editor.edit((doc) => {
@@ -93,6 +76,13 @@ export function CanvasActions({ drop, close }: { drop?: Drop; close: () => void 
     doc = useCanvas((s) => s.document),
     sel = useCanvas((s) => s.selected);
   const [cuts, open] = useState<Cut[]>();
+  useEffect(() => {
+    const { pending } = projectStore(editor.files.projectId);
+    const ids = pending.get(editor.path);
+    if (!ids || !ids.every(id => doc.nodes.some(n => n.id === id))) return;
+    pending.delete(editor.path);
+    if (ids.length === 1) editor.locate(ids[0]);
+  }, [doc.nodes, editor]);
   useEffect(() => {
     function modifier(event: KeyboardEvent) {
       document.documentElement.classList.toggle("nc-selecting", event.ctrlKey || event.metaKey || event.shiftKey);
@@ -354,6 +344,8 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
       window.removeEventListener("resize", adjust);
     };
   }, [single, !!path]);
+  const card = useRef<HTMLElement>(null);
+  const locating = useCanvas(s => s.locateId === n.id);
   const w = width ?? Number(data.cardWidth ?? (k === "video" ? 358 : 304));
   const preview = cuts ? (
     <Sequence cuts={cuts} ratio={Number(data.ratio)} mute={!!data.mute} />
@@ -375,6 +367,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
   );
   return (
     <article
+      ref={card}
       className={"ws-node nc nc-card kind-" + k}
       data-selected={selected || undefined}
       style={{ width: w }}
@@ -387,6 +380,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
         e.preventDefault();
         if (k !== "text") upload(e.dataTransfer.files[0]);
       }}>
+      {locating && <LocateCard id={n.id} card={card} />}
       <header className="group flex gap-1.5">
         <Icon />
         <h3 className="truncate" title={title}>
@@ -537,6 +531,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
             preview
           ) : (
             <div className="nc-picker">
+              <p className="col-span-full text-xs text-muted">选用后直接放入此节点，项目成员可见。</p>
               {availableMedia(k, editor.files.projectId).map((item) => {
                 const p = item.url;
                 return (

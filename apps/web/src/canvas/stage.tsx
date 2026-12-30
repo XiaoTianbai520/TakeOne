@@ -90,6 +90,7 @@ export function CanvasStage({ projectId }: { projectId: number }) {
     store.setState({ view: {
       reportError: setStageError,
       measure: id => flow.getInternalNode(id)?.measured,
+      restoreViewport(viewport) { void flow.setViewport(viewport); },
       select(ids) { choose(undefined); select(new Set(ids)); },
       fit: ids => positionView(editor, flow, width, height, ids),
       arrange: () => positionView(editor, flow, width, height),
@@ -136,6 +137,20 @@ export function CanvasStage({ projectId }: { projectId: number }) {
   }, [edge, selected, document.nodes, edit, menu]);
   // 小地图读取受控节点的尺寸。测量值只属于视图，不能序列化进画布文件。
   const [sizes, setSizes] = useState(new Map<string, { width: number; height: number }>());
+  const placed = useCanvas(state => state.placed);
+  useEffect(() => {
+    if (!placed || !width || !height || !flow.viewportInitialized) return;
+    if (!placed.every(id => document.nodes.some(node => node.id === id))) {
+      store.setState({ placed: undefined });
+      return;
+    }
+    if (!placed.every(id => sizes.has(id))) return;
+    store.setState({ placed: undefined, locateId: undefined });
+    if (placed.length === 1) editor.locate(placed[0]);
+    else {
+      void flow.fitView({ nodes: placed.map(id => ({id})), padding: "92px", maxZoom: 1 });
+    }
+  }, [placed, width, height, flow, document.nodes, sizes, store, editor]);
   const nodes = useMemo(() => flowNodes(document.nodes, selected, node => sizes.get(node.id)),
     [document.nodes, selected, sizes]);
   useLayoutEffect(() => {
@@ -289,7 +304,10 @@ export function CanvasStage({ projectId }: { projectId: number }) {
         connect(attempt);
       }}
       isValidConnection={connection => validateConnection(document, connection).valid}
-      onConnect={connect} onMoveEnd={(_, viewport) => edit(current => ({ ...current, viewport }))}>
+      onConnect={connect} onMoveEnd={(_, viewport) => edit(current => {
+        const { x, y, zoom } = current.viewport;
+        return viewport.x === x && viewport.y === y && viewport.zoom === zoom ? current : { ...current, viewport };
+      })}>
       {map && <MiniMap style={{ bottom: 62 }} position="bottom-right" ariaLabel="小地图" pannable zoomable nodeColor="var(--muted)" maskColor="color-mix(in srgb, var(--background) 65%, transparent)" />}
       <Background gap={22} size={1.1} color="var(--dot)" />
     </ReactFlow>

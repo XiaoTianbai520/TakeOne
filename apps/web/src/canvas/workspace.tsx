@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { duplicateCanvas, nextCanvasCopyPath } from "@/lib/canvasText";
 import { workspacePath, type Project } from "../projects";
-import { errorText, useUser } from "../session";
+import type { PlacementResult } from "../library/placement";
+import { errorText, queryClient, useUser } from "../session";
 import { SettingsButton } from "../settings/dialog";
 import { AccountMenu, CanvasMoreMenu } from "./actionsMenu";
 import { ManagerPanel } from "./manager";
@@ -67,6 +68,15 @@ export default function CanvasWorkspace({ project }: { project: Project }) {
       const targetPath = requestedPath ?? (previous && paths.includes(previous) ? previous : paths[0]);
       const expectedFileId = requestedPath && typeof state?.canvasFileId === "string" ? state.canvasFileId : undefined;
       const current = await load(targetPath, expectedFileId);
+      if (typeof state?.placement === "string") {
+        const queryKey = ["placement", user.id, project.id, state.placement];
+        const receipt = queryClient.getQueryData<PlacementResult>(queryKey);
+        queryClient.removeQueries({queryKey, exact:true});
+        navigate(workspacePath(project.id), {replace:true, state:null});
+        if (receipt?.path === current.path && receipt.revision === current.revision()) {
+          current.receivePlacement(receipt.nodeIds);
+        }
+      }
       if (state?.locateNodeId && state.path === current.path) {
         navigate(workspacePath(project.id), { replace: true, state: null });
         locate(current, state.locateNodeId, state);

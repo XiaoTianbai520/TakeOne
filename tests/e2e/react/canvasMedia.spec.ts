@@ -36,10 +36,6 @@ test("媒体节点在重开后从三色短片截取首帧、当前帧和尾帧�
     await video.evaluate((element: HTMLVideoElement) => { element.currentTime = 1.5; });
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.seeking)).toBe(false);
     await button(page, "截取" + name).click();
-    const plan = page.getByRole("dialog",{name:"确认添加到画布"});
-    await expect(plan).toContainText("转场 · "+name);
-    await button(page,"确认分享并添加").click();
-    await expect(plan).toBeHidden();
     const frame = page.getByRole("img", { name: "转场 · " + name });
     await expect(frame).toBeAttached();
     const pixel = await frame.evaluate(async image => {
@@ -109,7 +105,8 @@ test("媒体节点从工具栏、拖放、粘贴、节点和参考位置各收�
     await chooser.setFiles({ name, mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
   }
   async function place(total: number) {
-    await dialog.getByRole("button", { name: "确认分享并添加" }).click();
+    await expect(stage.getByRole("article").getByRole("img")).toHaveCount(total);
+    await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(dialog).toHaveCount(0);
     expect(await count(page)).toBe(total);
   }
@@ -144,12 +141,34 @@ test("媒体节点从工具栏、拖放、粘贴、节点和参考位置各收�
   await page.reload();
   await expect(stage.locator(".react-flow__node")).toHaveCount(6);
   await expect(stage.locator(".react-flow__edge")).toHaveCount(2);
+  // 已有结果的同类节点也能直接替换。用保存后的画布核对身份、设置和连线，再撤销。
+  const path = "画布1.json";
+  const read = async () => (await page.request.get("/api/workspaces/files/read",{params:{projectId:id,path}})).json();
+  const before = await read();
+  const image = page.getByRole("group",{name:"图片", exact:true});
+  const changed = page.waitForResponse(r => r.url().endsWith("/api/asset-library/placements") && r.status() === 200);
+  await image.evaluate((el, bytes) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(atob(bytes), char => char.charCodeAt(0))], "替换.png", {type:"image/png"}));
+    el.dispatchEvent(new DragEvent("drop", {dataTransfer:transfer,bubbles:true}));
+  }, bytes);
+  const [target] = (await (await changed).json()).data.nodeIds;
+  const after = await read();
+  const index = before.nodes.findIndex((n:{id:string}) => n.id === target);
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect(after.nodes[index].data.label).toBe("图片");
+  expect(after.nodes[index].data.outputs).not.toEqual(before.nodes[index].data.outputs);
+  after.nodes[index].data.outputs = before.nodes[index].data.outputs;
+  expect(after.nodes).toEqual(before.nodes);
+  expect(after.edges).toEqual(before.edges);
+  await button(page,"撤销").click();
+  await expect.poll(async () => (await read()).nodes).toEqual(before.nodes);
   await button(page, "复制 工具栏").click();
   await expect(stage.locator(".react-flow__node")).toHaveCount(7);
-  expect(await count(page)).toBe(5);
+  expect(await count(page)).toBe(6);
 });
 
-test("媒体节点批量上传断网重试保留进度，取消分享后可从库复用并查看大图", async ({ page }) => {
+test("媒体节点批量上传断网重试保留进度，直接放入后可从库复用并查看大图", async ({ page }) => {
   const id = await project(page, "retry_test82");
   await page.goto("/#/workspace?projectId=" + id);
   let attempt = 0;
@@ -161,15 +180,14 @@ test("媒体节点批量上传断网重试保留进度，取消分享后可从�
   const png = execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","color=blue:s=1080x1920","-frames:v","1","-c:v","png","-f","image2pipe","pipe:1"]);
   await chooser.setFiles(["风景.png", "海岸.png"].map(name => ({ name, mimeType: "image/png", buffer: png })));
   await button(page, "重试上传").click();
-  await expect(button(page, "确认分享并添加")).toBeVisible();
-  await button(page, "取消").click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(2);
+  await button(page,"撤销").click();
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
   expect(await count(page)).toBe(2);
   await button(page, "素材库").click();
   await button(page, "我上传的").click();
   await button(page, "查看 海岸.png").click();
   await button(page, "添加到画布").click();
-  await button(page, "确认分享并添加").click();
   const card = page.getByRole("img",{name:"海岸",exact:true});
   await expect(card).toHaveCSS("object-fit","contain");
   await page.getByRole("heading",{ name:"海岸",exact:true }).click();

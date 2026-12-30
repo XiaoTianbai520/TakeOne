@@ -49,7 +49,7 @@ function Resize({ node }: { node: CanvasNode }) {
 }
 
 // 仅定位目标监听媒体，避免把加载占位或视频的默认高度当作成片高度。
-function LocateCard({ id, card }: { id: string; card: RefObject<HTMLElement | null> }) {
+export function LocateCard({ id, card }: { id: string; card: RefObject<HTMLElement | null> }) {
   const { store } = useEditor();
   const flow = useReactFlow();
   const width = useStore(s => s.width);

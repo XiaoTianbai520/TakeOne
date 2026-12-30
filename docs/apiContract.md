@@ -134,7 +134,7 @@ export interface ApiResponse<T = unknown> {
 
 审批模式与生成授权的业务规则见[产品基准](takeOnePrd.md)和 [ADR 0013](adr/0013-assistant-approval-mode.md)。自主模式不设生成次数限制，使用仅接受图片参考的模型时可自动提取视频主体的关键帧。
 
-新对话默认「需审批」，主助手和子助手共享本对话当前选择。「自主模式」免除常规协作和生成的逐次确认，仍须遵守明确意图和只编排约束。永久删除与私人内容共享始终需要本人二次确认。审批切换、已提交任务恢复和停止规则见[单对话审批契约](api/113-approval.md)。
+新对话默认「需审批」，主助手和子助手共享本对话当前选择。「自主模式」免除常规协作和生成的逐次确认，仍须遵守明确意图和只编排约束。两种模式共享[媒体放入授权规则](adr/0015-manual-media-sharing.md)。永久删除和分享私人对话附件仍须本人确认。审批切换、已提交任务恢复和停止规则见[单对话审批契约](api/113-approval.md)。
 
 需审批时，主助手和子助手均通过生成工具发起确认。普通提问工具 `askUser` 的回答不能授权生成。
 
@@ -1730,9 +1730,10 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 #### 3.9.3 画布放入与编辑
 
 1. `POST /api/asset-library/placements/prepare` 传 `{projectId,path,create,expectedFileId?,expectedRevision?,idempotencyKey,sources}`。目标为项目内 JSON 画布。新建时省略文件身份与版本，编辑已有画布时必须传选择时的文件身份和版本。幂等键由 1–128 个字母、数字、下划线、点、冒号或短横线组成。
-2. 普通添加传 1–100 项 `sources:[{id,version}]`，向已有主体添加时附 `subjectEdit:{targetId,label,subject}`。整份导入、选择作品中的直接参考、恢复草稿三种操作传 `sources:[]`，并分别使用互斥的 `savedSubject:{id,version,targetId?}`、`reference:{id,version,ordinal}` 或 `draft:{id,version}`。
-3. 预检返回 `{token,projectName,path,memberCount,sharing,names,references,members}`。显示目标与随附参考，在需要分享时明确告知可见成员。取消不写画布。确认后 `POST /api/asset-library/placements` 传 `{token,confirm:true}`，服务端锁定并复核权限、来源版本、目标文件身份及成员范围。成功返回 `{projectId,path,revision,nodeIds}`。重放同一次操作使用同一令牌，重新主动添加使用新幂等键。
-4. 每次主动添加产生独立节点，名称冲突时使用可用数字后缀。恢复草稿重新绑定提及并保留原文、直接参考和可复用参数，不自动生成。复制原始提示词只复制纯文本。
+2. 普通添加传 1–100 项 `sources:[{id,version}]`。定向填入或替换时只传一项，同时传 `targetNodeId`，目标必须是已有画布中的同类节点。单独选用作品中的一份直接媒体参考时传 `sources:[]` 与 `reference:{id,version,ordinal}`。此接口不接受草稿恢复或主体编辑字段。
+3. 预检返回 `{token,projectName,path,memberCount,sharing,names,references,members}`，不写画布。[本人主动放入所选媒体](adr/0015-manual-media-sharing.md)即授权本次分享。目标明确后，客户端在同一次操作中预检并提交，无需因 `sharing:true` 再次弹窗。助手代放依据[本人的明确指令](api/113-approval.md#助手代放媒体)判断授权，搜索授权不能代替分享授权。
+   提交时 `POST /api/asset-library/placements` 传 `{token,confirm:true}`，服务端锁定并复核权限、来源版本、目标文件身份及成员范围。成功返回 `{projectId,path,revision,nodeIds}`。重放同一次操作使用同一令牌，重新主动添加使用新幂等键。
+4. 普通添加产生独立节点，名称冲突时使用可用数字后缀。[定向放入](api/122-four-nodes.md#上传选材和定向放入)保留节点身份，替换结果可撤销。两者均不恢复整套创作资料，不自动生成。复制原始提示词只复制纯文本。
 
 画布主体节点为 `subjectNode`，名称来自 `data.label`。`data.subject` 使用 `category,description,images` 及可选 `voice,video`，音色待补时可标记 `data.voicePending`。名称去除首尾空白后 1–20 字，描述最多 1000 字，类型限角色、场景、服装、道具、产品、风格、其他。可引用的图片主体有 1–4 张图片，首张为主图，可带 2–5 秒音色。独立视频主体只用一段 2–15 秒视频。未完成节点只能作为草稿。
 

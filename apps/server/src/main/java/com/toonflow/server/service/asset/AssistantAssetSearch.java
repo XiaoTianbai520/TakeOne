@@ -102,6 +102,27 @@ public class AssistantAssetSearch {
         return new Results(true, scope, items.stream().limit(size).toList(), items.size() > size);
     }
 
+    /** 仅按完整显示名或省略扩展名的名称定位。两项足以判定歧义，不受普通搜索分页影响。 */
+    public List<Item> named(Task task, String scope, String name, String type) {
+        var allowed = permissions(task);
+        var params = parameters(task).addValue("name", name);
+        String sql = switch (scope) {
+            case "saved" -> allowed.saved() ? SAVED_MEDIA : null;
+            case "history" -> allowed.history() == Range.ASK ? null : HISTORY + restrict(task, allowed.history(), null, params);
+            case "uploads" -> allowed.uploads() == Range.ASK ? null : UPLOADS + restrict(task, allowed.uploads(), null, params);
+            default -> throw denied();
+        };
+        if (sql == null) return List.of();
+        String filter = " WHERE (name = :name OR regexp_replace(name, '[.][^.]+$', '') = :name)";
+        if (type != null) {
+            filter += " AND media_type = :type";
+            params.addValue("type", type);
+        }
+        return jdbc.query("SELECT * FROM (" + sql + ") visible" + filter + " LIMIT 2", params,
+                (rs, index) -> new Item(scope, rs.getString("id"), rs.getString("name"), rs.getString("media_type"),
+                        rs.getLong("version"), rs.getObject("project_id", Long.class)));
+    }
+
     private String restrict(Task task, Range allowed, Long project, MapSqlParameterSource params) {
         if (allowed == Range.ASK) throw denied();
         if (project == null && allowed == Range.ALL) return "";

@@ -1,6 +1,10 @@
 type Row = Record<string, any>;
 import data from "./items.json";
 import { clips } from "./media";
+import type { ListedProject } from "@/projects";
+import { projectStore } from "./canvas";
+import { nextAssetName } from "@/canvas/nodeTypes";
+import { inferMimeType } from "@/components/assetLibrary/assetFormat";
 const folders = ["角色参考", "海岸线"].map((name) => ({ name, id: name, parentId: null }));
 const items: Row[] = data
   .filter((i) => i.kind !== "subject")
@@ -32,8 +36,69 @@ const items: Row[] = data
   });
 export const cover = (id: string) => items.find((i) => i.id === id)?.poster;
 export const raw = (id: string) => items.find((i) => i.id === id)?.url;
-export function offlineLibrary(method: string, path: string, body: Row, q: Row) {
+// 仅本次页面内可用。用浏览器本地地址预览，刷新后自动释放。
+export function previewUpload(projectId: number, file: File, key?: string) {
+  const existing = key && items.find(item => item.projectId === projectId && item.key === key);
+  if (existing) return existing;
+  const mimeType = inferMimeType(file.name, file.type);
+  const mediaType = mimeType.split("/")[0];
+  if (!file.size || !["image", "video", "audio"].includes(mediaType)) throw Error("请选择非空的图片、视频或音频文件。");
+  const url = URL.createObjectURL(file);
+  const row = {
+    projectId, key, id: crypto.randomUUID(), version: 1, tab: "uploads", kind: mediaType, mediaType, mimeType,
+    name: file.name, displayName: file.name, fileName: file.name, sizeBytes: file.size, url,
+    poster: mediaType === "image" ? url : undefined, hasThumbnail: mediaType === "image",
+    uploadedAt: new Date().toISOString(), uploader: "我（离线预览）", canDelete: false,
+  };
+  items.unshift(row);
+  return row;
+}
+const plans = new Map<string, Row>();
+function placement(body: Row, projects: ListedProject[], members: (project: ListedProject) => string[]) {
+  const plan = body.confirm ? plans.get(body.token) : body;
+  const project = projects.find(p => p.id === plan?.projectId);
+  if (!plan || !project || !plan.sources?.length) throw Error("请重新选择项目和素材。");
+  const rows: Row[] = plan.sources.map((key: Row) => {
+    const row = items.find(item => item.id === key.id && item.version === key.version);
+    if (!row || (row.tab !== "saved" && !projects.some(p => p.id === row.projectId))) throw Error("素材已变化，请重新选择。");
+    return row;
+  });
+  const store = projectStore(project.id);
+  const current = store.canvases.get(plan.path);
+  if (plan.create ? current : !current || current.id !== plan.expectedFileId || String(current.revision) !== plan.expectedRevision)
+    throw Error("画布已变化或存在同名画布，请重新选择。");
+  if (!body.confirm) {
+    const token = crypto.randomUUID();
+    plans.set(token, plan);
+    return {
+      token, projectName: project.name, path: plan.path, memberCount: project.memberCount, members: members(project),
+      names: rows.map(row => row.displayName), references: [],
+      sharing: rows.some(row => row.tab !== "history" || row.projectId !== project.id),
+    };
+  }
+  plans.delete(body.token);
+  const file = current ?? store.add(plan.path, { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
+  const { nodes } = file.doc;
+  const left = nodes.reduce((x: number, n: Row) => Math.max(x, n.position.x + (n.data?.cardWidth ?? 360) + 70), 0);
+  const nodeIds = rows.map((row, index) => {
+    const id = crypto.randomUUID();
+    const k = row.mediaType;
+    const data = row.cuts
+      ? { cuts: row.cuts, ratio: row.ratio, mute: row.mute, origin: "composed" }
+      : { outputs: { [k]: { dataType: k.toUpperCase(), value: { url: row.url, mimeType: row.mimeType } } } };
+    nodes.push({
+      id, type: k + "Node", position: { x: left + index * 422, y: 100 },
+      data: { ...data, label: nextAssetName(nodes, row.displayName) },
+    });
+    return id;
+  });
+  store.pending.set(plan.path, nodeIds);
+  return { projectId: project.id, path: plan.path, nodeIds, revision: String(++file.revision) };
+}
+
+export function offlineLibrary(method: string, path: string, body: Row, q: Row, projects: ListedProject[], members: (project: ListedProject) => string[]) {
   const [, group, id] = path.slice("/api/asset-library".length).split("/");
+  if (group === "placements") return placement(body, projects, members);
   if (group === "folders") {
     if (method === "get") return { items: folders };
     if (method === "post") {

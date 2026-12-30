@@ -739,6 +739,8 @@ async function reuse(owner: Member, board: Board, fileId: string, films: { first
   await expect(button(page, "切换画布")).toContainText("画布1");
   const selected = await open(films.first);
   const verifying = postResponse(page, placements + "/prepare");
+  const commit = postResponse(page, placements);
+  await expect(selected.detail).toContainText("添加后项目成员可见");
   await button(selected.detail, "添加到画布").click();
   const request = await verifying;
   expect(request.request().postDataJSON()).toMatchObject({
@@ -746,13 +748,11 @@ async function reuse(owner: Member, board: Board, fileId: string, films: { first
   });
   expect(request.request().postDataJSON()).not.toHaveProperty("draft");
   const plan = await data(request);
-  const confirmation = dialog(page, "确认添加到画布");
-  await expect(confirmation).toContainText("仅添加所选媒体");
-  const commit = postResponse(page, placements);
-  await button(confirmation, plan.sharing ? "确认分享并添加" : "确认添加").click();
-  const placement = await data(await commit);
+  const submitted = await commit;
+  expect(submitted.request().postDataJSON()).toEqual({token:plan.token,confirm:true});
+  const placement = await data(submitted);
   expect(placement.nodeIds).toHaveLength(1);
-  await expect(confirmation).toBeHidden();
+  await expect(selected.detail).toBeHidden();
   const saved = await read(owner);
   const copy = find(saved.doc, placement.nodeIds[0]);
   expect(copy).toMatchObject({ type: "videoNode", data: { origin: "composed" } });

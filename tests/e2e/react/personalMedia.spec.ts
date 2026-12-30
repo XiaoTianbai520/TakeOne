@@ -81,7 +81,6 @@ test("个人媒体保存、同名冲突和跨项目复用", async ({ page }) => 
   await expect(button("查看 远景.png")).toHaveCount(0);
   await button("查看 夕阳.png").click();
   await button("添加到画布").click();
-  await button("确认分享并添加").click();
   await expect(page.locator(".react-flow__node")).toHaveCount(1);
   await button("素材库").click();
   await button("我上传的").click();

@@ -36,21 +36,28 @@ export function useNodeUrl(file?: NodeMediaValue) {
 export function MediaChoice({ node }: { node: CanvasNode }) {
   const [open, show] = useState(false);
   const [selected, choose] = useState<MediaItem>();
+  const [scope, change] = useState("本项目");
+  const trigger = useRef<HTMLButtonElement>(null);
+  function close() {
+    show(false);
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  }
   return <>
-    <Button variant="ghost" onClick={() => show(true)}><Library size={15} />素材库</Button>
-    {open && !selected && <Overlay title="素材库" close={() => show(false)}>
-      <Picker mediaType={kind(node)!.output} choose={choose} />
+    <Button ref={trigger} variant="ghost" onClick={() => show(true)}><Library size={15} />素材库</Button>
+    {open && !selected && <Overlay title="素材库" close={close}>
+      <Picker mediaType={kind(node)!.output} choose={choose} scope={scope} change={change} />
     </Overlay>}
     {selected && <PlacementDialog targetNodeId={node.id} sources={[selected]}
       onAdded={() => show(false)} close={() => choose(undefined)} />}
   </>;
 }
 
-function Picker({ mediaType, choose }: { mediaType: string; choose: (item: MediaItem) => void }) {
+function Picker({ mediaType, choose, scope, change }: {
+  mediaType: string; choose: (item: MediaItem) => void; scope: string; change: (scope: string) => void;
+}) {
   const user = useUser();
   const { files } = useEditor();
   const projects = useProjects();
-  const [scope, change] = useState("本项目");
   const personal = scope === "我保存的";
   const history = useLibraryMedia({
     userId: user.id, membership: projects.data?.map(p => p.id).sort().join(",") ?? "",
@@ -59,25 +66,28 @@ function Picker({ mediaType, choose }: { mediaType: string; choose: (item: Media
   });
   const items = history.data?.pages.flatMap(page => page.items).filter(item => item.mediaType === mediaType) ?? [];
   return <>
+    <p className="mb-2 text-xs text-muted">选用后直接放入此节点，项目成员可见。</p>
     <nav aria-label="素材来源" className="flex gap-2">
       {["本项目", "全项目", "我保存的", "我上传的"].map(tab => <Button variant="ghost" key={tab}
         className={scope === tab ? "nc-primary !ml-0" : undefined} aria-pressed={scope === tab}
         onClick={() => change(tab)}>{tab}</Button>)}
     </nav>
-    {history.isError && <p role="alert">{errorText(history.error)} <Button variant="ghost" onClick={() => void history.refetch()}>重试</Button></p>}
-    {history.isPending && <p role="status">正在读取素材…</p>}
-    {history.isSuccess && !items.length && <p>暂无可选素材</p>}
-    <div className="nc-picker">
-      {items.map(item => {
-        const title = itemName(item);
-        return <Button variant="ghost" key={item.id} aria-label={"选用 " + title} onClick={() => choose(item)}>
-          {mediaType === "audio" ? <span>{title}</span>
-            : mediaType === "video" && !item.hasThumbnail ? <video muted preload="metadata" src={mediaCoverUrl(item)} />
-            : <img alt="" src={mediaCoverUrl(item)} />}
-        </Button>;
-      })}
-    </div>
-    {history.hasNextPage && <Button variant="ghost" isDisabled={history.isFetching} onClick={() => void history.fetchNextPage()}>加载更多</Button>}
+    <section key={scope} className="h-[min(46vh,360px)] overflow-auto">
+      {history.isError && <p role="alert">{errorText(history.error)} <Button variant="ghost" onClick={() => void history.refetch()}>重试</Button></p>}
+      {history.isPending && <p role="status">正在读取素材…</p>}
+      {history.isSuccess && !items.length && <p>暂无可选素材</p>}
+      <div className="nc-picker !max-h-none p-1">
+        {items.map(item => {
+          const title = itemName(item);
+          return <Button variant="ghost" key={item.id} aria-label={"选用 " + title} onClick={() => choose(item)}>
+            {mediaType === "audio" ? <span>{title}</span>
+              : mediaType === "video" && !item.hasThumbnail ? <video muted preload="metadata" src={mediaCoverUrl(item)} />
+              : <img alt="" src={mediaCoverUrl(item)} />}
+          </Button>;
+        })}
+      </div>
+      {history.hasNextPage && <Button variant="ghost" isDisabled={history.isFetching} onClick={() => void history.fetchNextPage()}>加载更多</Button>}
+    </section>
   </>;
 }
 

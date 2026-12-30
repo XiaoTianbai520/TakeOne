@@ -29,6 +29,7 @@ vi.mock("@/session", () => ({
     return err?.response?.data?.message || err?.message || "请求失败";
   },
   queryClient: {
+    getQueryData: () => ({ id: 1 }),
     invalidateQueries: (...args: unknown[]) => mockInvalidate(...args),
   },
 }));
@@ -311,10 +312,16 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
 
   it("「添加到画布」仅提交 sources=[{id, version}]，绝不传 draft 恢复时间轴或生成快照", async () => {
     const editor = makeCanvasEditor({ includeVideoNode: false });
+    const commits: unknown[] = [];
+    const accepted = vi.spyOn(editor, "acceptPlacement").mockResolvedValue(undefined);
     const prepareCalls: Array<Record<string, unknown>> = [];
     mockRequest.mockImplementation(async (cfg: { method?: string; url: string; data?: Record<string, unknown> }) => {
       if (cfg.url === "/api/asset-library/generation-history/hist-60s") {
         return composedDetail60s;
+      }
+      if (cfg.url === "/api/asset-library/placements" && cfg.method === "POST") {
+        commits.push(cfg.data);
+        return { projectId: 10, path: "ep1.json", revision: "2", nodeIds: ["new-video"] };
       }
       if (cfg.url === "/api/asset-library/placements/prepare" && cfg.method === "POST") {
         prepareCalls.push(cfg.data ?? {});
@@ -340,14 +347,17 @@ describe("生成历史「合成」标记与成片详情 (#120)", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "添加到画布" })).toBeTruthy();
     });
+    expect(screen.getByText("添加后项目成员可见")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "添加到画布" }));
 
     await waitFor(() => {
-      expect(prepareCalls).toHaveLength(1);
+      expect(accepted).toHaveBeenCalledWith("1", "2", undefined);
     });
+    expect(prepareCalls).toHaveLength(1);
     expect(prepareCalls[0].sources).toEqual([{ id: "hist-60s", version: 1 }]);
     expect(prepareCalls[0].draft).toBeUndefined();
-    expect(screen.getByText(/仅添加所选媒体/)).toBeTruthy();
+    expect(commits).toEqual([{ token: "tok-readd-60s", confirm: true }]);
+    expect(screen.queryByRole("button", { name: "确认添加" })).toBeNull();
   });
 
   it("项目撤权（403/404）时在生成历史与详情提示无权访问，同时「我保存的」个人副本仍可正常访问", async () => {

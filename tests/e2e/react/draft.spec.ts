@@ -42,7 +42,6 @@ test("复制与重新放入保留历史原文和现有节点，不从历史恢�
     expect(previous.nodes).toHaveLength(6);
     await expect(button(page,"去画布编辑")).toHaveCount(0);
     await click("添加到画布");
-    await click("确认添加");
     await expect(page.getByLabel("画布",{exact:true}).getByRole("article")).toHaveCount(7);
     const added = await read();
     expect(added.nodes.at(-1)).toMatchObject({type:"imageNode",data:{outputs:{image:{value:{mimeType:"image/png"}}}}});
@@ -101,9 +100,9 @@ test("重新放入时复核权限，离开项目后仅本人可添加已保存�
     await click("续集");
     await click("新建画布");
     await guest.getByRole("textbox",{name:"画布名称"}).fill("回眸");
-    await click("下一步");
-    await expect(guest.getByRole("dialog",{name:"确认添加到画布"})).toContainText(user.username);
-    await click("确认分享并添加");
+    const target = guest.getByRole("dialog",{name:"选择目标画布"});
+    await expect(target).toContainText("添加后项目成员可见");
+    await target.getByRole("button",{name:"添加到画布"}).click();
     await expect(guest.getByLabel("画布",{exact:true}).getByRole("article")).toHaveCount(1);
     await guest.getByRole("heading",{name:"回眸",exact:true}).click();
     await expect(guest.getByLabel("创作提示词")).toBeEditable();

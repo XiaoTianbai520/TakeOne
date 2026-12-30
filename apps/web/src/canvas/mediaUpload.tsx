@@ -49,7 +49,7 @@ export function MediaUpload({ node, ref }: { ref?: React.Ref<HTMLButtonElement>;
   const [error, report] = useState("");
   const [retry, setRetry] = useState(false);
   const title = node ? "上传" + nodeLabels[node.type as keyof typeof nodeLabels] : "上传到画布";
-  const tooltip = node ? title : "上传到画布（图片、视频、音频或 Markdown）";
+  const tooltip = title + " · 添加后项目成员可见";
 
   async function sendMedia(current: Batch) {
     const { jobs } = current;
@@ -197,8 +197,8 @@ export function MediaUpload({ node, ref }: { ref?: React.Ref<HTMLButtonElement>;
         event.target.value = "";
       }} />
     <span title={tooltip} className="nodrag nopan">
-      {node ? <Button variant="ghost" onClick={() => input.current?.click()}><Upload size={15} />{title}</Button> :
-      <Button ref={ref} isIconOnly size={node ? "sm" : "md"} variant="ghost" aria-label={title}
+      {node ? <Button aria-description={tooltip} variant="ghost" onClick={() => input.current?.click()}><Upload size={15} />{title}</Button> :
+      <Button ref={ref} isIconOnly size={node ? "sm" : "md"} variant="ghost" aria-label={title} aria-description={tooltip}
         onPress={() => input.current?.click()}>
         <Upload size={19} />
       </Button>}
@@ -220,7 +220,7 @@ export function MediaUpload({ node, ref }: { ref?: React.Ref<HTMLButtonElement>;
       <Modal.Container placement="center">
         <Modal.Dialog aria-label="上传到画布">
           <Modal.Heading>上传到画布</Modal.Heading>
-          <p className="my-3 text-sm text-muted">媒体文件成功上传后仅你可见，确认后才会添加到画布；文档仅支持 Markdown（.md / .markdown）。</p>
+          <p className="my-3 text-sm text-muted">上传完成后直接添加到画布，项目成员可见。媒体原件仅你可见。</p>
           {error ? <p className="wrap-anywhere text-sm text-danger" role="alert">{error}</p> : <p role="status">{progress}</p>}
           {error && <Modal.Footer>
             <Button variant="ghost" onPress={close}>关闭</Button>
