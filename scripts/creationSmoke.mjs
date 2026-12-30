@@ -739,12 +739,26 @@ export async function openVision(page, baseUrl, theme, scenario) {
         await route.fulfill({body:upstream});
       } else if (pathname === vision.settings.request.url) await ok(settings);
       else if (pathname === writing.readBody.request.url) {
+        if (scenario === "visionRead" && outcome !== "ready") {
+          await route.fulfill({status:403,json:{code:403,message:"无项目访问权限",data:{code:"ACCESS_DENIED"}}});
+          return true;
+        }
+        if (scenario === "visionMoved" && req.postDataJSON().canvas.revision !== snapshot.revision) {
+          await replay(writing.stale);
+          return true;
+        }
         const { source, text } = body;
         await ok({ source: { ...source, canvas: { ...source.canvas, revision: snapshot.revision } }, text });
       } else if (pathname === vision.preview.request.url) {
         const data = req.postDataJSON();
         previews.push(data);
         const { range } = data.source;
+        if (["visionMoved","visionReplaced"].includes(scenario) && range && data.source.canvas.revision === "9") {
+          if (scenario === "visionReplaced") snapshot.fileId = "replacement";
+          snapshot.revision = "10";
+          await replay(writing.stale);
+          return true;
+        }
         if (data.prompt.includes("@梗概") && !upstream.trim()) {
           await route.fulfill({status:400,json:{code:400,message:"等待输入，请先为「梗概」添加内容",
             data:{code:"WAITING_FOR_INPUT",nodeId:"story",sourceId:"draft"}}});
@@ -765,7 +779,9 @@ export async function openVision(page, baseUrl, theme, scenario) {
       } else if (pathname === vision.suggest.request.url) {
         suggestions.push(req.postDataJSON());
         if (outcome === "suggest") await ok({ ...vision.suggest.response.body.data, source: suggestions.at(-1).source });
-        else if (outcome === "stale") {
+        else if (outcome === "failed") {
+          await route.fulfill({status:502,json:{code:502,message:"模型未返回正文",data:{code:"MODEL_FAILED"}}});
+        } else if (outcome === "stale") {
           body = structuredClone(writing.after.response.body.data);
           await replay(writing.stale);
         } else await replay(vision[outcome]);
@@ -870,13 +886,79 @@ async function visionCheck(page, baseUrl, theme, scenario) {
     expect(errors).toEqual([]);
     return;
   }
+  if (scenario === "visionReselect") {
+    await expect(write).toBeEnabled();
+    await selectNight(page);
+    respond("failed");
+    await write.click();
+    await expect(panel.getByText(/模型未返回正文/)).toBeVisible();
+    await button(page.getByRole("article").filter({has:heading(page,"剧本")}),"编辑正文").click();
+    const editor = page.getByRole("textbox",{name:"编辑文本内容"});
+    await expect(editor).toBeFocused();
+    await editor.press("Control+Home");
+    await editor.press("Shift+ArrowRight");
+    await button(page,"选段写作").click();
+    await expect(panel).toContainText("选段写作 · 海");
+    await expect(write).toBeEnabled();
+    expect(previews.at(-1).source.range).toEqual({start:0,end:1});
+    await heading(page,"海").click();
+    await heading(page,"剧本").click();
+    await expect(write).toBeEnabled();
+    await expect(button(page,"清除写作选段")).toHaveCount(0);
+    expect(previews.at(-1).source.range).toBeUndefined();
+    expect(suggestions).toHaveLength(1);
+    expect(errors).toEqual([]);
+    return;
+  }
+  if (scenario === "visionRead") {
+    await expect(panel.getByRole("alert")).toContainText("无项目访问权限");
+    await expect(write).toBeDisabled();
+    await button(panel,"更多设置").click();
+    await panel.getByText("模型输入预览").press("Enter");
+    await expect(panel.getByText("解决以上问题后可预览")).toBeVisible();
+    expect(previews).toEqual([]);
+    respond("ready");
+    await button(panel,"重新核对输入").click();
+    await expect(write).toBeEnabled();
+    await expect(panel.getByLabel("指定正文")).toHaveText("海🌙夜归");
+    expect(suggestions).toEqual([]);
+    expect(errors).toEqual([]);
+    return;
+  }
+  if (scenario === "visionMoved" || scenario === "visionReplaced") {
+    await expect(write).toBeEnabled();
+    await selectNight(page);
+    await expect(write).toBeDisabled();
+    await button(panel,"重新核对输入").click();
+    if (scenario === "visionReplaced") {
+      await expect(panel.getByRole("alert")).toContainText("画布文件已被替换");
+      await expect(write).toBeDisabled();
+      await expect(button(panel,"重新核对输入")).toBeEnabled();
+      expect(suggestions).toEqual([]);
+      expect(writes).toEqual([]);
+      expect(previews.every(entry => entry.source.canvas.fileId === "canvas-id")).toBe(true);
+      expect(errors).toEqual([]);
+      return;
+    }
+    await expect(write).toBeEnabled();
+    expect(previews.at(-1).source).toMatchObject({range:{start:1,end:4},canvas:{revision:"10"}});
+    expect(suggestions).toEqual([]);
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+    return;
+  }
   if (scenario === "visionStale") {
     await expect(write).toBeEnabled();
     await selectNight(page);
+    await button(panel,"更多设置").click();
+    await panel.getByText("模型输入预览").press("Enter");
+    await expect(panel.getByLabel("指定正文")).toHaveText("🌙夜");
     respond("stale");
     await write.click();
     await expect(panel.getByText("正文已变化，请重新选择")).toBeVisible();
     await button(panel,"知道了").click();
+    await expect(panel.getByText("解决以上问题后可预览")).toBeVisible();
+    await expect(panel.getByLabel("指定正文")).toHaveCount(0);
     await expect(write).toBeDisabled();
     await button(panel,"清除写作选段").press("Enter");
     await expect(write).toBeEnabled();
@@ -1124,7 +1206,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { vision:visionCheck, visionText:visionCheck, visionStale:visionCheck, visionKey:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { vision:visionCheck, visionText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;
