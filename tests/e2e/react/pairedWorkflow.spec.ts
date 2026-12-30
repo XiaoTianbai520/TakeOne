@@ -109,6 +109,7 @@ async function controlledProvider() {
   const media: object[] = [];
   const writing: string[] = [];
   const chatModels: string[] = [];
+  let emptyNextReply = false;
   const received = { script: false, chapter: false, hidden: false };
   let pending: Tool[] = [];
   let serial = 0;
@@ -137,6 +138,10 @@ async function controlledProvider() {
       tool_calls: [{ index: 0, id: "workflow_" + ++serial, type: "function",
         function: { name: request.name, arguments: JSON.stringify(request.args) } }],
     } : { content: raw.includes("指定正文") ? writing.length === 1 ? "海🌙夜归" : "月夜" : "本轮处理结束。" };
+    if (emptyNextReply && "content" in action) {
+      action.content = " ";
+      emptyNextReply = false;
+    }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const choice of [
       { delta: { role: "assistant", ...action }, finish_reason: null },
@@ -165,6 +170,7 @@ async function controlledProvider() {
   });
   return {
     media, png, received, writing, chatModels,
+    failNextWrite() { emptyNextReply = true; },
     async setup(page: Page, models = [{ id: "studio", label: "测试助手" }]) {
       const settings = { providers: [{
         id: "local", label: "本机受控模型", protocol: "openai-completions", apiUrl: baseUrl + "/v1",
@@ -1026,6 +1032,7 @@ test("图文视频写作按首次提及发送去重原件，切换模型保留�
     }
     await input.press("Control+Enter");
     await witness(panel, "vision-blocked");
+    const preview = postResponse(page, markdown + "preview");
     await chooseOption(page, "模型", "看图写作");
     await expect(input).toHaveValue(prompt);
     await expect(panel.getByRole("button", { name: /移除参考/ })).toHaveCount(3);
@@ -1042,11 +1049,27 @@ test("图文视频写作按首次提及发送去重原件，切换模型保留�
     expect(calls).toEqual([]);
     expect(provider.chatModels).toEqual([]);
     expect(provider.media).toEqual([]);
+    const checked = await preview;
+    const expanded = "结合图1、视频1和视频2，写出图1的夜色";
+    expect(await data(checked)).toEqual({ prompt:expanded, text:"海岸入夜", media:[
+      {sourceId:image,kind:"image",label:"海",number:1},
+      {sourceId:two,kind:"video",label:"镜头2",number:1},
+      {sourceId:one,kind:"video",label:"镜头1",number:2},
+    ] });
     await witness(panel, "vision-ready");
+    await button(panel,"更多设置").click();
+    await panel.getByText("模型输入预览").press("Enter");
+    await expect(panel.getByLabel("写作要求")).toHaveText(expanded);
+    await expect(panel.getByLabel("指定正文")).toHaveText("海岸入夜");
+    await expect(panel.getByText(/^(图|视频)[12] · /)).toHaveText(["图1 · 海","视频1 · 镜头2","视频2 · 镜头1"]);
+    expect(provider.chatModels).toEqual([]);
+    await witness(panel,"vision-preview");
+    await panel.getByText("模型输入预览").press("Escape");
     const request = postResponse(page, markdown + "suggest");
     await submit.click();
     const response = await request;
     const current = { ...source, canvas: { projectId, path, fileId, revision } };
+    expect(checked.request().postDataJSON()).toEqual(response.request().postDataJSON());
     expect(response.request().postDataJSON()).toEqual({ source: current, providerId: "local", modelId: "write", prompt });
     expect(await data(response)).toEqual({ source: current, text: "海🌙夜归" });
     const proposal = dialog(page, "修改建议");
@@ -1081,5 +1104,54 @@ test("图文视频写作按首次提及发送去重原件，切换模型保留�
       canvasRevision: revision, textRevision: current.revision, calls, models: provider.chatModels,
       prompt, receivedText: parts[0].text, media,
     }, null, 2));
+
+    // 编辑器选段遇到模型失败，调整直接参考后只重试原片段。所有 API 仍由真实服务处理。
+    await button(page.getByRole("article").filter({ hasText:"海岸入夜" }),"编辑正文").click();
+    const editor = dialog(page,"编辑正文").getByRole("textbox",{ name:"编辑文本内容" });
+    await expect(editor).toBeFocused();
+    await editor.press("Control+End");
+    await editor.press("Shift+ArrowLeft");
+    await editor.press("Shift+ArrowLeft");
+    await button(page,"选段写作").click();
+    await expect(button(page,"清除写作选段")).toBeVisible();
+    await expect(submit).toBeEnabled();
+    const failed = postResponse(page,markdown+"suggest");
+    provider.failNextWrite();
+    await submit.click();
+    const rejection = await failed;
+    expect(rejection.status()).toBe(502);
+    const range = { start:2, end:4 };
+    expect(rejection.request().postDataJSON().source).toEqual({ ...current, range });
+    await expect(panel.getByRole("alert")).toContainText("模型未返回正文");
+    const recheck = postResponse(page,markdown+"preview");
+    await button(panel,"移除参考 镜头1").click();
+    await expect(submit).toBeEnabled();
+    const updated = await recheck;
+    const revised = await data(updated);
+    expect(revised.text).toBe("入夜");
+    expect(revised.media.map((item:{sourceId:string}) => item.sourceId)).toEqual([image,two]);
+    const next = postResponse(page,markdown+"suggest");
+    await submit.click();
+    const retry = await next;
+    expect(retry.request().postDataJSON()).toEqual(updated.request().postDataJSON());
+    const suggestion = await data(retry);
+    expect(suggestion.source).toMatchObject({ fileId:current.fileId, revision:current.revision, range });
+    expect(provider.writing).toHaveLength(3);
+    for (const [index,expected] of [expanded, revised.prompt].entries()) {
+      const received = JSON.parse(provider.writing[index+1]);
+      expect(received[0].text).toBe("写作要求\n" + expected + "\n指定正文\n入夜");
+      expect(received).toHaveLength(index === 0 ? 4 : 3);
+    }
+    await expect(proposal).toContainText("海岸月夜");
+    const saved = postResponse(page,markdown+"save");
+    await button(proposal,"接受").click();
+    const accepted = await saved;
+    const {kind, ...expected} = suggestion.source;
+    expect(kind).toBe("canvasText");
+    expect(accepted.request().postDataJSON()).toEqual({ ...expected, text:"月夜" });
+    const latest = await page.request.post(markdown+"read", { data:await data(accepted) });
+    expect((await latest.json()).data.text).toBe("海岸月夜");
+    expect(calls).toEqual([markdown+"suggest",markdown+"suggest",markdown+"suggest",markdown+"save"]);
+    expect(provider.media).toEqual([]);
   } finally { provider.close(); }
 });

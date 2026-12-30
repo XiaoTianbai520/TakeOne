@@ -701,7 +701,11 @@ export async function openVision(page, baseUrl, theme, scenario) {
   let settings = { ...structuredClone(vision.settings.response.body.data), ui: { theme } };
   const saved = [];
   const suggestions = [];
+  const previews = [], writes = [];
+  if (scenario === "visionKey") settings.providers[0].apiKey = "";
+  let upstream = "";
   let outcome = "suggest";
+  let body = structuredClone(writing.readBody.response.body.data);
   const state = await openFourNodes(page, baseUrl, theme, true, {
     init(snapshot) {
       Object.assign(snapshot, vision.reload.response.body.data);
@@ -709,6 +713,17 @@ export async function openVision(page, baseUrl, theme, scenario) {
       scene.nodes[0].position = { x: 110, y: 142 };
       scene.nodes[1].position = { x: 476, y: 142 };
       scene.nodes[2].position = { x: 840, y: 470 };
+      if (scenario === "visionText") {
+        const upstream = structuredClone(scene.nodes[0]);
+        upstream.id = "draft";
+        upstream.position = {x:476,y:472};
+        upstream.data = { label:"梗概", prompt:"", mentions:[], parameters:{}, textPath:"assets/draft/content.md" };
+        scene.nodes.push(upstream);
+        scene.nodes[0].data.prompt = "结合@梗概";
+        scene.nodes[0].data.mentions = [{ sourceId:"draft", start:2, end:5 }];
+        scene.edges = [...scene.edges.filter(edge => edge.target !== "story"),
+          {id:"draft-story",source:"draft",target:"story"}];
+      }
       if (scenario === "visionWaiting") delete scene.nodes[1].data.outputs;
       if (scenario === "visionAudio") {
         scene.nodes[0].data.prompt = vision.audio.request.body.prompt;
@@ -719,15 +734,41 @@ export async function openVision(page, baseUrl, theme, scenario) {
       }
       snapshot.text = JSON.stringify(scene);
     },
-    async route({ req, pathname, replay, ok, snapshot }) {
-      if (pathname === vision.settings.request.url) await ok(settings);
+    async route({ req, pathname, replay, ok, snapshot, route, searchParams }) {
+      if (pathname.endsWith("/files/read") && searchParams.get("path") === "assets/draft/content.md") {
+        await route.fulfill({body:upstream});
+      } else if (pathname === vision.settings.request.url) await ok(settings);
       else if (pathname === writing.readBody.request.url) {
-        const { source, text } = writing.readBody.response.body.data;
+        const { source, text } = body;
         await ok({ source: { ...source, canvas: { ...source.canvas, revision: snapshot.revision } }, text });
+      } else if (pathname === vision.preview.request.url) {
+        const data = req.postDataJSON();
+        previews.push(data);
+        const { range } = data.source;
+        if (data.prompt.includes("@梗概") && !upstream.trim()) {
+          await route.fulfill({status:400,json:{code:400,message:"等待输入，请先为「梗概」添加内容",
+            data:{code:"WAITING_FOR_INPUT",nodeId:"story",sourceId:"draft"}}});
+          return true;
+        }
+        const sample = vision.preview.response.body.data;
+        const media = sample.media.filter(item => data.prompt.includes("@" + item.label));
+        let prompt = data.prompt.replace("@梗概",upstream);
+        for (const item of media) prompt = prompt.replaceAll("@" + item.label,
+          (item.kind === "image" ? "图" : "视频") + item.number);
+        await ok({ prompt, text: range ? body.text.slice(range.start, range.end) : body.text, media });
+      } else if (pathname === writing.accept.request.url) {
+        writes.push(req.postDataJSON());
+        const { range, text } = writes.at(-1);
+        body.text = range ? body.text.slice(0,range.start) + text + body.text.slice(range.end) : text;
+        body.source = { ...body.source, canvas:writes.at(-1).canvas, revision:String(Number(body.source.revision)+1) };
+        await ok(body.source);
       } else if (pathname === vision.suggest.request.url) {
         suggestions.push(req.postDataJSON());
         if (outcome === "suggest") await ok({ ...vision.suggest.response.body.data, source: suggestions.at(-1).source });
-        else await replay(vision[outcome]);
+        else if (outcome === "stale") {
+          body = structuredClone(writing.after.response.body.data);
+          await replay(writing.stale);
+        } else await replay(vision[outcome]);
       } else if (pathname === vision.probe.request.url) await replay(vision.probe);
       else if (pathname === vision.saveSettings.request.url) {
         expect(req.method()).toBe("PUT");
@@ -738,7 +779,7 @@ export async function openVision(page, baseUrl, theme, scenario) {
       return true;
     },
   });
-  return { ...state, saved, suggestions, respond: name => { outcome = name; } };
+  return { ...state, saved, previews, writes, suggestions, setUpstream: text => { upstream = text; }, respond: name => { outcome = name; } };
 }
 
 async function writingSettingsCheck(page, baseUrl, theme) {
@@ -781,7 +822,7 @@ async function writingSettingsCheck(page, baseUrl, theme) {
 }
 
 async function visionCheck(page, baseUrl, theme, scenario) {
-  const { errors, doc, suggestions, respond } = await openVision(page, baseUrl, theme, scenario);
+  const { errors, doc, suggestions, previews, writes, respond, setUpstream } = await openVision(page, baseUrl, theme, scenario);
   const panel = page.getByRole("region", { name: /提示词面板/ });
   const write = button(page, "写作");
   const input = panel.getByRole("textbox", { name: "创作提示词" });
@@ -797,6 +838,56 @@ async function visionCheck(page, baseUrl, theme, scenario) {
     await page.getByRole("option", { name, exact: true }).click();
   };
   await heading(page, "剧本").click();
+  if (scenario === "visionKey") {
+    await expect(write).toBeDisabled();
+    await expect(panel.getByRole("button", {name:/模型/})).toBeDisabled();
+    await expect(panel.getByRole("alert")).toContainText("密钥");
+    expect(previews).toEqual([]);
+    return;
+  }
+  if (scenario === "visionText") {
+    const alert = panel.getByRole("alert");
+    await expect(alert).toContainText("等待输入");
+    await expect(write).toBeDisabled();
+    await selectNight(page);
+    await expect.poll(() => previews.at(-1)?.source.range).toEqual({start:1,end:4});
+    await expect(alert).toContainText("等待输入");
+    await heading(page,"海").click();
+    await heading(page,"剧本").click();
+    await expect(alert).toContainText("等待输入");
+    await input.press("Control+Enter");
+    await shot(page,theme,"vision-empty-text");
+    setUpstream("归帆入海");
+    await button(panel,"重新核对输入").press("Enter");
+    await expect(write).toBeEnabled();
+    await button(panel,"更多设置").click();
+    await panel.getByText("模型输入预览").press("Enter");
+    await expect(panel.getByLabel("写作要求")).toHaveText("结合归帆入海");
+    await expect(panel.getByLabel("指定正文")).toHaveText("🌙夜");
+    await expect(input).toHaveValue("结合@梗概");
+    await shot(page,theme,"vision-text-ready");
+    expect(suggestions).toHaveLength(0);
+    expect(errors).toEqual([]);
+    return;
+  }
+  if (scenario === "visionStale") {
+    await expect(write).toBeEnabled();
+    await selectNight(page);
+    respond("stale");
+    await write.click();
+    await expect(panel.getByText("正文已变化，请重新选择")).toBeVisible();
+    await button(panel,"知道了").click();
+    await expect(write).toBeDisabled();
+    await button(panel,"清除写作选段").press("Enter");
+    await expect(write).toBeEnabled();
+    respond("suggest");
+    await write.click();
+    await expect(page.getByRole("dialog",{name:"修改建议"})).toContainText("全文修改");
+    expect(suggestions.map(item => item.source.range)).toEqual([{start:1,end:4},undefined]);
+    expect(suggestions.at(-1).source.revision).toBe("4");
+    expect(errors).toEqual([]);
+    return;
+  }
   if (scenario === "visionWaiting" || scenario === "visionAudio") {
     const waiting = scenario === "visionWaiting";
     const entry = waiting ? vision.waiting : vision.audio;
@@ -814,6 +905,15 @@ async function visionCheck(page, baseUrl, theme, scenario) {
   await expect(write).toBeEnabled();
   await expect(panel.getByRole("button", { name: /移除参考/ })).toHaveCount(3);
   await selectNight(page);
+  await button(panel,"更多设置").click();
+  await panel.getByText("模型输入预览").press("Enter");
+  await expect(panel.getByLabel("写作要求")).toHaveText(vision.preview.response.body.data.prompt);
+  await expect(panel.getByLabel("指定正文")).toHaveText("🌙夜");
+  await expect(panel.getByText(/^(图|视频)[12] · /)).toHaveText(["图1 · 海","视频1 · 镜头2","视频2 · 镜头1"]);
+  expect(previews.at(-1)).toEqual(vision.preview.request.body);
+  expect(suggestions).toEqual([]);
+  await shot(page,theme,"vision-preview");
+  await panel.getByText("模型输入预览").press("Escape");
   await write.click();
   await button(page, "放弃").click();
   expect(suggestions).toEqual([vision.suggest.request.body]);
@@ -831,6 +931,8 @@ async function visionCheck(page, baseUrl, theme, scenario) {
   expect(doc().nodes[0].data.mentions).toEqual(JSON.parse(vision.reload.response.body.data.text).nodes[0].data.mentions);
   expect(suggestions).toHaveLength(1);
   await shot(page, theme, "vision-ready");
+  await selectNight(page);
+  await expect(write).toBeEnabled();
   respond("tooLarge");
   await input.press("Control+Enter");
   await expect(panel.getByRole("alert")).toContainText(vision.tooLarge.response.body.message);
@@ -839,10 +941,25 @@ async function visionCheck(page, baseUrl, theme, scenario) {
   await expect(write).toBeDisabled();
   await input.press("Control+Enter");
   await expect(input).toHaveValue(vision.suggest.request.body.prompt);
+  await heading(page,"海").click();
+  await heading(page,"剧本").click();
+  await expect(panel.getByRole("alert")).toContainText("32 MiB");
+  await input.press("End");
+  await input.press("Space");
+  await expect(page.getByText("已保存",{exact:true})).toBeVisible();
+  await expect(write).toBeDisabled();
   await button(page, "移除参考 镜头1").click();
   await expect(write).toBeEnabled();
   await expect(panel.getByRole("alert")).toHaveCount(0);
   expect(suggestions).toHaveLength(2);
+  respond("suggest");
+  await write.click();
+  await expect(page.getByRole("dialog", { name:"修改建议" })).toBeVisible();
+  expect(suggestions.slice(1).map(item => item.source.range)).toEqual([{start:1,end:4},{start:1,end:4}]);
+  expect(previews.at(-1)).toEqual(suggestions.at(-1));
+  await button(page,"接受").click();
+  await expect(page.getByText("海月夜归",{exact:true})).toBeVisible();
+  expect(writes).toEqual([{ ...writing.accept.request.body, canvas:suggestions.at(-1).source.canvas }]);
   expect(errors).toEqual([]);
 }
 
@@ -1007,7 +1124,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { vision:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { vision:visionCheck, visionText:visionCheck, visionStale:visionCheck, visionKey:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

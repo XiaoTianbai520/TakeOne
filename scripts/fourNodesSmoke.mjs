@@ -50,7 +50,7 @@ export async function openFourNodes(page, baseUrl, theme = "dark", standalone = 
   let receiptLost = false;
   const data = {
     "/api/auth/me":user, "/api/workspaces/projects":[project], "/api/workspaces/check":{ projectId:8 },
-    "/api/settings/get":{ ui:{theme},providers:[{id:"studio",label:"片场",enabled:true,models:[{id:"write",label:"写作"}]}] },
+    "/api/settings/get":{ ui:{theme},providers:[{id:"studio",label:"片场",enabled:true,protocol:"openai-completions",apiKey:"<TEST_ONLY>",apiUrl:"https://example.invalid/v1",models:[{id:"write",label:"写作"}]}] },
     "/api/workspaces/files/list":{entries:[file],empty:false}, "/api/agent/list":[], "/api/ai/media/models":[model],
     ...fixture.endpoints,
     "/api/asset-library/generation-history":{items:[],page:0,total:0,size:36},
