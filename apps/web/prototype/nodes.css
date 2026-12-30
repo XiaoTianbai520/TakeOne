@@ -44,7 +44,7 @@
   margin-left: auto;
 }
 .nc-row,
-.nc-modal header,
+.preview-modal > .nc > header,
 .nc-tools {
   display: flex;
   align-items: center;
@@ -149,7 +149,7 @@
 .nc-menu,
 .nc-tools,
 .nc-composer,
-.nc-modal {
+.preview-modal {
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow:
@@ -240,44 +240,60 @@
 .nc-options button {
   justify-content: flex-start;
 }
+.nc-options button[data-active="true"] {
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+.nc-options, .nc-strip {
+  scroll-padding: 4px;
+  padding: 4px;
+}
+.preview-modal header strong {
+  overflow-wrap: anywhere;
+}
+.preview-modal header button {
+  flex-shrink: 0;
+}
+.preview-modal [role="alert"] {
+  color: var(--danger);
+}
 .nc-splice {
   bottom: 80px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
 }
-.nc-modal {
+.preview-modal {
   margin: auto;
   width: min(680px, 94vw);
   max-height: 94vh;
   overflow: auto;
   color: var(--foreground);
 }
-.nc-modal::backdrop {
+.preview-modal::backdrop {
   background: rgb(0 0 0/0.52);
   backdrop-filter: blur(5px);
 }
-.nc-modal > div {
+.preview-modal > .nc {
   padding: 19px 24px;
   display: grid;
   gap: 13px;
   grid-template-columns: minmax(0, 1fr);
 }
-.nc-modal header {
+.preview-modal > .nc > header {
   font-size: 17px;
 }
-.nc-modal footer {
+.preview-modal > .nc > footer {
   padding-top: 14px;
   border-top: 1px solid var(--border);
 }
-.nc-modal footer small {
+.preview-modal > .nc > footer small {
   margin-right: auto;
 }
-.nc-modal footer .nc-primary {
+.preview-modal footer .nc-primary {
   margin-left: 0;
 }
-.nc-modal > div > img,
-.nc-modal > div > video {
+.preview-modal > div > img,
+.preview-modal > div > video {
   max-height: 72vh;
   margin: auto;
   border-radius: 12px;
@@ -296,7 +312,7 @@
   background: black;
   margin: auto;
 }
-.nc-modal .nc-sequence video {
+.preview-modal .nc-sequence video {
   width: auto;
   height: clamp(130px, calc(94dvh - 458px), 320px);
   max-width: 100%;
@@ -354,7 +370,7 @@
   width: 70px;
   background: var(--surface);
 }
-.nc-modal input[type="checkbox"] {
+.preview-modal input[type="checkbox"] {
   accent-color: var(--foreground);
 }
 .nc-media .nc-sequence > .nc-row {
@@ -376,7 +392,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nc-modal .nc-row input {
+.preview-modal .nc-row input {
   font-variant-numeric: tabular-nums;
 }
 .nc-composer .nc-options button {

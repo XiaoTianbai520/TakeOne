@@ -14,16 +14,39 @@ import { nextAssetName, UndoAction } from "./assetActions";
 
 const tools = Object.keys(kinds) as NodeType[];
 
+// 工具栏没有指定落点。沿中心行与中心列查找最近的空位，保留节点标题和连线手柄的间距。
+function freePosition(editor: CanvasEditor, type: NodeType, point: XYPosition) {
+  const { document, view } = editor.store.getState();
+  const { width, height } = kinds[type];
+  const boxes = document.nodes.filter(n => !n.parentNode).map(n => {
+    const size = view?.measure?.(n.id);
+    return {
+      x: n.position.x, y: n.position.y,
+      width: size?.width ?? n.width ?? 358, height: size?.height ?? n.height ?? 200,
+    };
+  });
+  // 将不能放置新节点左上角的区域投影到一条轴上，合并与中心相连的区间。
+  function nearest(value: number, intervals: number[][]) {
+    let low = value, high = value;
+    for (const [start, end] of intervals.sort((a, b) => a[0] - b[0])) {
+      if (start < high && end > high) high = end;
+    }
+    for (const [start, end] of intervals.reverse()) {
+      if (start < low && end > low) low = start;
+    }
+    return high - value <= value - low ? high : low;
+  }
+  const x = nearest(point.x, boxes.filter(b => point.y < b.y + b.height + 64 && point.y + height + 64 > b.y)
+    .map(b => [b.x - width - 56, b.x + b.width + 56]));
+  const y = nearest(point.y, boxes.filter(b => point.x < b.x + b.width + 56 && point.x + width + 56 > b.x)
+    .map(b => [b.y - height - 64, b.y + b.height + 64]));
+  return Math.abs(x - point.x) / width <= Math.abs(y - point.y) / height ? { x, y: point.y } : { x: point.x, y };
+}
+
 export function addContent(editor: CanvasEditor, type: NodeType, point: XYPosition, source?: string, avoid = false) {
   const { nodes } = editor.store.getState().document;
   const name = nextAssetName(nodes, nodeLabels[type]);
-  const position = { ...point };
-  if (avoid) {
-    while (nodes.some(node => Math.abs(node.position.x - position.x) < 32 && Math.abs(node.position.y - position.y) < 32)) {
-      position.x += 40;
-      position.y += 40;
-    }
-  }
+  const position = avoid ? freePosition(editor, type, point) : { ...point };
   const node = newContentNode(type, position, name);
   editor.edit(current => {
     const next = { ...current, nodes: [...current.nodes, node] };

@@ -1,4 +1,4 @@
-import { Button, Switch, TextArea } from "@heroui/react";
+import { Button, Label, Switch, TextArea } from "@heroui/react";
 import { ArrowLeft, ChevronRight, FileJson, Pencil, Plus } from "lucide-react";
 import { useContext, useState } from "react";
 import { Catalog, mediaPresets, mediaTypes, previewTemplate, textPreset, type Provider } from "./modelCatalog";
@@ -104,7 +104,7 @@ function Providers({ kind }: { kind: "text" | "media" }) {
             <ArrowLeft size={17} />
           </Button>
           {editing && <Brand name={editing.label} />}
-          <h3>{editing && (!adding || !text) ? editing.label : "添加供应商"}</h3>
+          <h3 title={editing?.label}>{editing && (!adding || !text) ? editing.label : "添加供应商"}</h3>
           {!text && editing && <span>{mediaTypes(editing)}生成</span>}
           {editing?.supportsBalance && (
             <Button size="sm" variant="ghost" onPress={() => setNotice("离线演示，无法查询余额。")}>
@@ -164,7 +164,7 @@ function Providers({ kind }: { kind: "text" | "media" }) {
             }}>
             <Brand name={item.label} />
             <span>
-              <strong>{item.label}</strong>
+                <strong title={item.label}>{item.label}</strong>
               <small>
                 {text
                   ? item.models
@@ -187,10 +187,10 @@ function Providers({ kind }: { kind: "text" | "media" }) {
                 item.label + (enabled ? " 已启用" : " 已停用"),
               )
             }>
-            {item.enabled ? "已启用" : "已停用"}
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
+            <Switch.Content className="mc-toggle-content">
+              <Label>{item.enabled ? "已启用" : "已停用"}</Label>
+              <Switch.Control><Switch.Thumb /></Switch.Control>
+            </Switch.Content>
           </Switch>
         </div>
       ))}

@@ -1,4 +1,4 @@
-import { Button, Input, Switch } from "@heroui/react";
+import { Button, Input, Label, Switch } from "@heroui/react";
 import { getModelIcon } from "@toonflow/model-icons";
 import { ChevronDown, ChevronLeft, ChevronRight, Cloud, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -69,10 +69,31 @@ function Connection({ item, update, inline }: { item: Provider; update: (changes
   );
 }
 
-function TextModels({ models, change, inline }: { models: Model[]; change: (models: Model[]) => void; inline?: boolean }) {
+function TextModels({ models, change, inline, error }: {
+  models: Model[];
+  change: (models: Model[]) => void;
+  inline?: boolean;
+  error?: ReturnType<typeof validate>;
+}) {
   const prefix = useId();
   const pendingFocus = useRef<number | null>(null);
   const [expanded, setExpanded] = useState(-1);
+  const focusedError = useRef<typeof error>(undefined);
+  useLayoutEffect(() => {
+    if (!error || focusedError.current === error) return;
+    const match = error?.field.match(/^model-(\d+)-/);
+    if (!match || inline) return;
+    const index = Number(match[1]);
+    if (expanded !== index) {
+      setExpanded(index);
+      return;
+    }
+    const input = document.getElementById(prefix + "-row-" + index)?.querySelector<HTMLInputElement>(`input[name="${error!.field}"]`);
+    if (input) {
+      focusField(input);
+      focusedError.current = error;
+    }
+  }, [error, expanded, inline, prefix]);
   useLayoutEffect(() => {
     const index = pendingFocus.current;
     if (index === null) return;
@@ -195,7 +216,7 @@ function MediaOptions({ item, update }: { item: Provider; update: (changes: Part
       {item.apiUrl !== undefined && (
         <label className="mc-field">
           请求地址
-          <Input value={item.apiUrl} onChange={(e) => update({ apiUrl: e.target.value })} />
+          <Input name="api-url" value={item.apiUrl} onChange={(e) => update({ apiUrl: e.target.value })} />
         </label>
       )}
       <details className="mc-detail">
@@ -223,6 +244,14 @@ function MediaOptions({ item, update }: { item: Provider; update: (changes: Part
   );
 }
 
+function focusField(input: HTMLInputElement) {
+  const details = input.closest("details");
+  if (details) details.open = true;
+  input.focus({ preventScroll: true });
+  const row = input.closest(".mc-model");
+  (row ?? input).scrollIntoView({ block: row ? "end" : "center", behavior: "instant" });
+}
+
 export function ModelForm({ initial, adding, others, hello, onSave, onCancel, onRemove }: EditProps) {
   const [item, setItem] = useState(initial);
   const form = useRef<HTMLDivElement>(null);
@@ -234,13 +263,10 @@ export function ModelForm({ initial, adding, others, hello, onSave, onCancel, on
   const [preset, setPreset] = useState(text && adding && initial.id === textPreset().id);
   const [otherDraft, setOtherDraft] = useState(() => textPreset(preset));
   useLayoutEffect(() => {
-    if (!error || !adding || !text) return;
+    if (!error || (!adding && error.field.startsWith("model-"))) return;
     const input = form.current?.querySelector<HTMLInputElement>(`input[name="${error.field}"]`);
-    if (!input) return;
-    input.focus({ preventScroll: true });
-    const row = input.closest(".mc-model");
-    (row ?? input).scrollIntoView({ block: row ? "end" : "center", behavior: "instant" });
-  }, [error, adding, text]);
+    if (input) focusField(input);
+  }, [error, adding]);
   function switchDraft() {
     setOtherDraft(item);
     setPreset(!preset);
@@ -276,10 +302,10 @@ export function ModelForm({ initial, adding, others, hello, onSave, onCancel, on
           <div className="mc-enabled">
             <strong>连接信息</strong>
             <Switch size="sm" isSelected={item.enabled} onChange={(enabled) => update({ enabled })} className="mc-toggle" aria-label="启用此供应商">
-              {item.enabled ? "已启用" : "已停用"}
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
+              <Switch.Content className="mc-toggle-content">
+                <Label>{item.enabled ? "已启用" : "已停用"}</Label>
+                <Switch.Control><Switch.Thumb /></Switch.Control>
+              </Switch.Content>
             </Switch>
           </div>
         )}
@@ -358,7 +384,7 @@ export function ModelForm({ initial, adding, others, hello, onSave, onCancel, on
             <TextModels models={item.models} inline change={(models) => update({ models })} />
           </div>
         )}
-        {text && !adding && <TextModels models={item.models} change={(models) => update({ models })} />}
+        {text && !adding && <TextModels models={item.models} error={error} change={(models) => update({ models })} />}
         {!text && <MediaOptions item={item} update={update} />}
         {onRemove && !confirm && (
           <details className="mc-detail">

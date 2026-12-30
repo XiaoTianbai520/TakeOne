@@ -99,6 +99,9 @@ function placement(body: Row, projects: ListedProject[], members: (project: List
 export function offlineLibrary(method: string, path: string, body: Row, q: Row, projects: ListedProject[], members: (project: ListedProject) => string[]) {
   const [, group, id] = path.slice("/api/asset-library".length).split("/");
   if (group === "placements") return placement(body, projects, members);
+  if (group === "my-uploads" && method === "post") throw Error("离线演示不支持上传");
+  const visible = items.filter(i => i.tab === "saved" || projects.some(p => p.id === i.projectId));
+  const display = (item: Row) => ({ ...item, projectName: projects.find(p => p.id === item.projectId)?.name ?? item.projectName });
   if (group === "folders") {
     if (method === "get") return { items: folders };
     if (method === "post") {
@@ -107,19 +110,45 @@ export function offlineLibrary(method: string, path: string, body: Row, q: Row, 
       return f;
     }
   }
-  if (method === "get" && id) return items.find((i) => i.id === id);
+  if (method === "get" && id) {
+    const item = visible.find(i => i.id === id);
+    if (!item) throw Error("未找到素材。");
+    return display(item);
+  }
+  if (method === "patch" && group === "assets") {
+    const item = visible.find(i => i.id === id && i.tab === "saved");
+    if (!item || item.version !== body.expectedVersion) throw Error("素材已更新，请重新选择。");
+    item.name = item.displayName = body.name;
+    item.folderId = body.folderId;
+    item.folderName = folders.find(f => f.id === body.folderId)?.name;
+    item.version++;
+    return display(item);
+  }
   if (method === "post" && group === "saved" && id === "move") {
-    for (const key of body.items) {
-      const row = items.find((i) => i.id === key.id)!;
+    const target = folders.find(f => f.id === body.folderId);
+    if (!target && body.folderId !== "root") throw Error("目标文件夹已不存在。");
+    const moving = body.items.map((key: Row) => {
+      const row = visible.find((i) => i.id === key.id && i.tab === "saved");
+      if (!row || row.version !== key.expectedVersion) throw Error("素材已变更，请重新选择。");
+      return row;
+    });
+    const names = new Set(visible.filter(i => i.tab === "saved" && (i.folderId ?? "root") === body.folderId &&
+      !moving.includes(i)).map(i => i.displayName));
+    for (const row of moving) {
+      if (names.has(row.displayName)) throw Error("目标文件夹有同名素材，本次未移动任何素材。");
+      names.add(row.displayName);
+    }
+    for (const row of moving) {
       row.folderId = body.folderId;
-      row.folderName = folders.find((f) => f.id === row.folderId)?.name;
+      row.folderName = target?.name;
       row.version++;
     }
     return null;
   }
   if (method === "post" && group === "saved" && !id && body.sources) {
     for (const source of body.sources) {
-      const row = items.find((i) => i.id === source.id)!;
+      const row = visible.find((i) => i.id === source.id);
+      if (!row) throw Error("未找到来源素材。");
       items.unshift({
         ...row,
         id: crypto.randomUUID(),
@@ -135,19 +164,20 @@ export function offlineLibrary(method: string, path: string, body: Row, q: Row, 
     return [];
   }
   if (method !== "get") throw new Error("离线版仅用于浏览、搜索、保存与移动示例素材。");
-  const list = items.filter((i) => {
+  const list = visible.filter((i) => {
     if (group === "subjects" ? i.kind !== "subject" : i.kind === "subject") return false;
     if (i.tab !== (group === "generation-history" ? "history" : group === "my-uploads" ? "uploads" : "saved")) return false;
     return (
       (!q.projectId || i.projectId === q.projectId) &&
       (!q.mediaType || i.mediaType === q.mediaType) &&
-      (!q.folderId || q.folderId === "all" || i.folderId === q.folderId) &&
+      (!q.folderId || q.folderId === "all" || (i.folderId ?? "root") === q.folderId) &&
       (!q.category || i.category === q.category) &&
       (!q.origin || i.origin === q.origin) &&
       i.name.toLowerCase().includes((q.q ?? "").toLowerCase())
     );
   });
-  return { items: list, total: list.length, page: 0, size: 36 };
+  const page = q.page ?? 0;
+  return { items: list.slice(page * 36, (page + 1) * 36).map(display), total: list.length, page, size: 36 };
 }
 
 export const availableMedia = (type: string, project: number) =>

@@ -55,6 +55,83 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   const dialog = (name) => page.getByRole("dialog", { name });
   const heading = (name) => page.getByRole("heading", { name, exact: true });
+  await page.goto(url.href + "?scene=settings");
+  await button("个人账号").click();
+  await page.getByLabel("昵称", { exact: true }).fill("潮生");
+  await button("保存资料").click();
+  await page.getByText("个人资料已保存").waitFor();
+  assert.ok(await button("修改密码").isDisabled());
+  await button("关闭设置").click();
+  await heading("欢迎回来，潮生").waitFor();
+  await button("设置").click();
+  await button("个人记忆").click();
+  const memory = page.getByLabel("个人记忆内容");
+  await memory.fill("试写一段新记忆");
+  await button("外观").click();
+  await button("个人记忆").click();
+  assert.equal(await memory.inputValue(), "试写一段新记忆");
+  await button("保存个人记忆").click();
+  await page.getByText("个人记忆已保存").waitFor();
+  assert.ok(await memory.evaluate(field => document.activeElement === field));
+  for (const [tab, name, edit, save] of [
+    ["文本模型", "Google Gemini", "编辑", "保存修改"],
+    ["媒体模型", "MiniMax H3", "配置", "保存配置"],
+  ]) {
+    await button(tab).click();
+    const toggle = page.getByRole("switch", { name: "启用 " + name });
+    await toggle.focus();
+    await page.keyboard.press("Space");
+    assert.equal(await toggle.isChecked(), false);
+    await button(edit + " " + name).click();
+    const enabled = page.getByRole("switch", { name: "启用此供应商" });
+    assert.equal(await enabled.isChecked(), false);
+    await page.getByText("已停用", { exact: true }).click();
+    await button(save).click();
+    assert.equal(await toggle.isChecked(), true);
+  }
+  await page.goto(url.href + "?scene=home");
+  await button("故事分镜").click();
+  const creation = await page.getByLabel("创作描述").inputValue();
+  await button("开始创作").click();
+  const messages = page.getByRole("region", { name: "对话消息" });
+  await messages.getByText(/离线示例回复/).first().waitFor();
+  assert.equal((await messages.innerText()).split(creation).length, 2);
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("补充一段镜头");
+  await button("发送消息").click();
+  await messages.getByText(/离线示例回复/).nth(1).waitFor();
+  await button("新建对话").click();
+  await button("历史对话").click();
+  await page.getByRole("menuitem", { name: /海边黄昏重逢/ }).click();
+  await messages.getByText(/离线示例回复/).nth(1).waitFor();
+  assert.equal((await messages.innerText()).split(creation).length, 2);
+  await page.goto(url.href + "?scene=home");
+  const [picker] = await Promise.all([page.waitForEvent("filechooser"), button("添加附件").click()]);
+  await picker.setFiles({ name: "示例.md", mimeType: "text/markdown", buffer: Buffer.from("# 合成测试") });
+  await button("开始创作").click();
+  await messages.getByText(/离线示例回复/).first().waitFor();
+  await messages.getByText("仅本人与助手可读").waitFor();
+  await page.goto(url.href + "?scene=flow");
+  for (let i = 0; i < 7; i++) await button("放大").click();
+  await button("快速搜索").click();
+  await page.getByLabel("搜索画布节点").fill("月台");
+  await page.keyboard.press("Enter");
+  await page.getByRole("region", { name: "镜头 02 · 月台 视频提示词面板" }).waitFor();
+  await button("画布管理").click();
+  await button("打开助手").click();
+  await button("定位 镜头 03 · 灯塔").click();
+  await page.getByRole("region", { name: "镜头 03 · 灯塔 视频提示词面板" }).waitFor();
+  await page.waitForFunction(() => {
+    const stage = document.querySelector(".canvasStage").getBoundingClientRect();
+    return [".react-flow__node.selected", ".nc-tools", ".nc-composer"].every((selector) => {
+      const box = document.querySelector(selector)?.getBoundingClientRect();
+      return box && box.left >= stage.left && box.right <= stage.right && box.top >= 0 && box.bottom <= stage.bottom;
+    });
+  });
+  await page.goto(url.href + "?scene=text-toc");
+  await button("跳转到 近景 · 旧信封").click();
+  await button("主动拆分").click();
+  await button("拆分为新节点").click();
+  await page.getByRole("group", { name: "近景 · 旧信封", exact: true }).getByText(/水汽把信封/).waitFor();
   await page.goto(url.href + "?scene=library");
   await button("图片").click();
   for (const name of ["黄昏的海岬", "夏禾回眸"]) {
@@ -197,8 +274,10 @@ try {
   assert.equal(await protocol.inputValue(), "openai-responses");
   await button("添加模型").click();
   await page.getByLabel("模型 ID", { exact: true }).last().fill("deepseek-chat");
+  await button("DeepSeek Chat").click();
   await button("保存修改").click();
   await page.getByText("模型 ID 不能重复。").waitFor();
+  assert.ok(await modelFields[0].evaluate(input => input === document.activeElement));
   await page.getByText("取消", { exact: true }).click();
   await button("媒体模型").click();
   await button("添加供应商").click();
@@ -271,6 +350,7 @@ try {
         if (["登录", "注册", "首次配置文本模型"].includes(label)) {
           await page.locator("input[type=password]:disabled").first().waitFor();
           assert.equal(await page.locator("input[type=password]:enabled").count(), 0);
+          if (label !== "首次配置文本模型") assert.ok(await button(label === "登录" ? "登录" : "注册并登录").isDisabled());
         }
         if (label === "画布管理与助手") {
           await page.getByRole("complementary", { name: "画布管理" }).waitFor();
@@ -308,6 +388,13 @@ try {
     assert.equal(await page.locator(".nc-shot").count(), 3);
     await button("取消").click();
     await scene("splice");
+    await dialog("拼接视频").waitFor();
+    await page.keyboard.press("F2");
+    await nav.waitFor();
+    await checkDialog();
+    await page.keyboard.press("Escape");
+    await nav.waitFor({ state: "hidden" });
+    await dialog("拼接视频").waitFor();
     await button("后移 镜头 01 · 站台").click();
     const start = page.getByRole("spinbutton", { name: /起点/ });
     const end = page.getByRole("spinbutton", { name: /终点/ });
@@ -322,7 +409,7 @@ try {
     assert.ok(await dialog("拼接视频").getByRole("alert").isVisible());
     await end.fill("6");
     await start.fill("2");
-    await page.locator(".nc-modal select").selectOption("1");
+    await page.getByRole("combobox", { name: "画幅" }).selectOption("1");
     await page.getByLabel("保留原声").uncheck();
     await button("开始拼接").click();
     const sequence = page.locator(".nc-media .nc-sequence");
@@ -346,6 +433,7 @@ try {
     await prompt.fill("让气氛更紧张");
     const original = await page.locator(".nc-body").innerText();
     await button("写作").click();
+    await page.getByText(/接受后将替换全文/).waitFor();
     await button("放弃").click();
     assert.equal(await page.locator(".nc-body").innerText(), original);
     await button("写作").click();

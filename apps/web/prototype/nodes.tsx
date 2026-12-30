@@ -1,6 +1,6 @@
 // 统一原型的离线创作交互，复用工作台的选区、画布、文档与引用。
 import { useRef, useState, useEffect } from "react";
-import { Handle, Position, NodeToolbar, useReactFlow, type NodeProps } from "@xyflow/react";
+import { Handle, Position, useReactFlow, useStore, type NodeProps } from "@xyflow/react";
 import {
   Download,
   Maximize2,
@@ -76,6 +76,15 @@ export function CanvasActions({ drop, close }: { drop?: Drop; close: () => void 
     doc = useCanvas((s) => s.document),
     sel = useCanvas((s) => s.selected);
   const [cuts, open] = useState<Cut[]>();
+  const stageWidth = useStore(s => s.width);
+  const previousWidth = useRef(stageWidth);
+  useEffect(() => {
+    const shrank = stageWidth > 0 && stageWidth < previousWidth.current;
+    previousWidth.current = stageWidth;
+    if (!shrank) return;
+    const selected = editor.store.getState().selected;
+    if (selected?.size === 1) editor.reveal([...selected][0]);
+  }, [stageWidth, editor]);
   useEffect(() => {
     const { pending } = projectStore(editor.files.projectId);
     const ids = pending.get(editor.path);
@@ -259,7 +268,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
       queryFn: () => editor.files.readText(textPath, 10000000),
       enabled: !!textPath,
     }).data ?? "";
-  const [proposal, suggest] = useState<{ before: string; after: string }>(),
+  const [proposal, suggest] = useState<{ before: string; after: string; partial: boolean }>(),
     range = useRef([0, 0]);
   useEffect(() => {
     if (!single) range.current = [0, 0];
@@ -316,7 +325,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
     if (k === "text") {
       const paragraph = "最后一班列车穿过海雾。夏禾攥紧那封没有署名的信，听见身后有人轻轻喊她的名字。";
       if (!body) await write(paragraph);
-      else suggest({ before: body, after: end > start ? body.slice(0, start) + paragraph + body.slice(end) : paragraph });
+      else suggest({ before: body, partial: end > start, after: end > start ? body.slice(0, start) + paragraph + body.slice(end) : paragraph });
     } else {
       const pool = samples[k];
       load(pool[(pool.indexOf(path) + 1) % pool.length], true);
@@ -326,24 +335,6 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
     const point = flow.getInternalNode(n.id);
     add(editor, type, vacant(editor, n.position.x + (point?.measured.width ?? 320) + 90, n.position.y), n.id);
   }
-  const tools = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = tools.current;
-    if (!single || !el) return;
-    const adjust = () => {
-      el.style.translate = "none";
-      const r = el.getBoundingClientRect();
-      el.style.translate = Math.max(68 - r.x, Math.min(innerWidth - 12 - r.right, 0)) + "px " + Math.max(0, 64 - r.y) + "px";
-    };
-    const watch = new MutationObserver(adjust);
-    watch.observe(el.parentElement!, { attributes: true, attributeFilter: ["style"] });
-    window.addEventListener("resize", adjust);
-    adjust();
-    return () => {
-      watch.disconnect();
-      window.removeEventListener("resize", adjust);
-    };
-  }, [single, !!path]);
   const card = useRef<HTMLElement>(null);
   const locating = useCanvas(s => s.locateId === n.id);
   const w = width ?? Number(data.cardWidth ?? (k === "video" ? 358 : 304));
@@ -452,6 +443,12 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
           <button
             className="nc-resize nodrag"
             aria-label="调整节点大小"
+            onKeyDown={(event) => {
+              if (!["ArrowRight", "ArrowLeft"].includes(event.key)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              patch({ cardWidth: Math.max(240, Math.min(780, w + (event.key === "ArrowRight" ? 16 : -16))) });
+            }}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
               const start = e.clientX;
@@ -468,8 +465,8 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
               };
             }}
           />
-          <NodeToolbar position={Position.Top} offset={36}>
-            <div ref={tools} className="nc nc-tools nodrag">
+          <PromptToolbar actions={
+            <div className="nc nc-tools nodrag">
               {k === "text" ? (
                 <button onClick={() => editor.openScript(n.id)}>编辑正文</button>
               ) : ready(n) ? (
@@ -519,8 +516,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
                 <span>添加{names[k]}</span>
               )}
             </div>
-          </NodeToolbar>
-          <PromptToolbar>
+          }>
             <Composer node={n} sources={sources} patch={patch} disabled={busy || waiting || !!proposal} generate={generate} />
           </PromptToolbar>
         </>
@@ -561,6 +557,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
       )}
       {proposal && (
         <Overlay title="修改建议" close={() => suggest(undefined)}>
+          <p>{proposal.partial ? "接受后仅替换选中的文字。" : "未选择文字，接受后将替换全文。"}以下是修改后的正文预览。</p>
           <p className="nc-proposal">{proposal.after}</p>
           <footer className="nc-row">
             <small>{proposal.before !== body ? "原文已更改，请重新生成" : "模拟写作"}</small>
@@ -597,7 +594,8 @@ function Composer({
   const editor = useEditor(),
     doc = useCanvas((s) => s.document);
   const [open, pick] = useState(false),
-    [more, toggle] = useState(false);
+    [more, toggle] = useState(false),
+    [active, highlight] = useState(0);
   const ref = useRef<HTMLTextAreaElement>(null);
   const k = media(node),
     input = promptOf(node),
@@ -641,7 +639,7 @@ function Composer({
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !locked && prompt.trim() && !e.nativeEvent.isComposing) void generate();
       }}>
       <div className="nc-row nc-refs">
-        <button aria-label="添加参考" onClick={() => pick(!open)}>
+        <button aria-label="添加参考" aria-expanded={open} onClick={() => { highlight(0); pick(!open); ref.current?.focus(); }}>
           <Plus size={16} />
         </button>
         {sources.map((a) => (
@@ -661,14 +659,14 @@ function Composer({
           </button>
         ))}
         <small title="原型使用固定示例，参数仅用于体验设置">
-          {k === "video" ? "示例视频固定为 16:9 · 6 秒" : k === "image" ? "示例图片固定为横版" : "模拟创作"}
+          {k === "video" ? "生成示例固定为 16:9 · 6 秒" : k === "image" ? "示例图片固定为横版" : "模拟创作"}
         </small>
       </div>
       {open && (
         <div className="nc-options">
           {choices.length
-            ? choices.map((a) => (
-                <button key={a.id} onClick={() => insert(a)}>
+            ? choices.map((a, index) => (
+                <button key={a.id} data-active={index === active} onClick={() => insert(a)}>
                   {names[media(a)]} · {label(a)}
                 </button>
               ))
@@ -679,6 +677,18 @@ function Composer({
         aria-label="创作提示词"
         placeholder={k === "text" ? "输入写作要求，选中正文可局部修改…" : "描述你想创作的" + names[k] + "，输入 @ 引用素材…"}
         value={prompt}
+        onKeyDown={(event) => {
+          if (!open || !choices.length || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            insert(choices[active] ?? choices[0]);
+          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const next = (active + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+            highlight(next);
+            event.currentTarget.parentElement?.querySelectorAll(".nc-options button")[next]?.scrollIntoView({ block: "nearest" });
+          }
+        }}
         ref={ref}
         onChange={(e) => {
           const next = e.target.value;
@@ -689,6 +699,7 @@ function Composer({
             end++;
           const result = splicePrompt(input, start, prompt.length - end, next.slice(start, next.length - end));
           editor.edit((d) => setPrompt(d, node.id, result.input));
+          highlight(0);
           pick(next[e.target.selectionStart - 1] === "@");
         }}
       />

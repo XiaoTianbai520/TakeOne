@@ -1,6 +1,6 @@
 import { Button, Modal } from "@heroui/react";
 import { BookOpen, Contrast, Settings, X } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useUser } from "../session";
 import { adminSections } from "./admin";
 import { Appearance } from "./appearance";
@@ -17,13 +17,24 @@ const help: SettingsSection = { id: "help", label: "使用帮助", icon: BookOpe
 export function SettingsButton({ compact = false }: { compact?: boolean }) {
   const user = useUser();
   const [selectedId, select] = useState(appearance.id);
+  const [visitedMemory, setVisitedMemory] = useState(false);
+  const [open, setOpen] = useState(false);
+  const memory = useRef<HTMLElement>(null);
   const sections = [
     appearance, ...personalSections, ...mediaSections, ...comfySections, ...assistantSections,
     ...(user.role === "admin" ? adminSections : []), help,
   ];
   const current = sections.find(section => section.id === selectedId) ?? appearance;
-  const Panel = current.component;
-  return <Modal onOpenChange={open => { if (open) select(appearance.id); }}>
+  return <Modal isOpen={open} onOpenChange={next => {
+    if (next) {
+      select(appearance.id);
+      setVisitedMemory(false);
+    } else if (memory.current?.querySelector("[data-unsaved]") &&
+        !window.confirm("个人记忆或行为准则有未保存的修改。放弃修改并关闭设置？")) {
+      return;
+    }
+    setOpen(next);
+  }}>
     <Button variant="ghost" aria-label="设置" isIconOnly={compact}>
       <Settings size={17} />{!compact && "设置"}
     </Button>
@@ -36,18 +47,25 @@ export function SettingsButton({ compact = false }: { compact?: boolean }) {
               {sections.map(({ id, label, icon: Icon }) => <Button key={id}
                 variant={id === current.id ? "secondary" : "ghost"}
                 aria-current={id === current.id ? "page" : undefined}
-                fullWidth className="settings-tab" onPress={() => select(id)}>
+                fullWidth className="settings-tab" onPress={() => {
+                  if (id === "memory") setVisitedMemory(true);
+                  select(id);
+                }}>
                 <Icon size={15} />{label}
               </Button>)}
             </nav>
           </aside>
-          <section key={current.id} className="settings-body">
-            <header className="settings-head">
-              <h2>{current.label}</h2>
-              <Modal.CloseTrigger aria-label="关闭设置" className="settings-close"><X size={17} /></Modal.CloseTrigger>
-            </header>
-            <Suspense fallback={<p role="status">正在加载…</p>}><Panel /></Suspense>
-          </section>
+          {/* 切换分类保留两个文档的草稿和读取版本，仅限当前账号、本次弹窗。 */}
+          {sections.filter(s => s === current || (s.id === "memory" && visitedMemory)).map(({ id, label, component: Panel }) =>
+            <section key={user.id + ":" + id} className="settings-body" ref={id === "memory" ? memory : undefined}
+              style={id !== current.id ? { display: "none" } : undefined}>
+              <header className="settings-head">
+                <h2>{label}</h2>
+                <Modal.CloseTrigger aria-label="关闭设置" className="settings-close"><X size={17} /></Modal.CloseTrigger>
+              </header>
+              <Suspense fallback={<p role="status">正在加载…</p>}><Panel /></Suspense>
+            </section>
+          )}
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>

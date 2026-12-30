@@ -28,11 +28,11 @@ export function Overlay({ title, close, children }: { title: string; close: () =
       aria-label={title}
       onCancel={close}
       onKeyDown={(e) => e.stopPropagation()}
-      className="nc-modal nc"
+      className="preview-modal"
       onClick={(e) => {
         if (e.target === el.current) close();
       }}>
-      <div>
+      <div className="nc">
         <header>
           <strong>{title}</strong>
           <button onClick={close} aria-label="关闭窗口">

@@ -1,7 +1,7 @@
 import { Button, TextArea } from "@heroui/react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { errorText, queryClient, request, useUser } from "../session";
 import { PreferenceRow } from "./preferenceRow";
 import { saveSettings, useSettings } from "./store";
@@ -41,16 +41,18 @@ function DocumentEditor({ name, title }: { name: "memory" | "agents"; title: str
     gcTime: 0,
   });
   const [draft, setDraft] = useState<string>();
+  const input = useRef<HTMLTextAreaElement>(null);
   const [pending, setPending] = useState(false);
   const [confirm, setConfirm] = useState<"reload" | "delete">();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const content = draft ?? query.data?.content ?? "";
-  const dirty = content !== query.data?.content;
+  const dirty = draft !== undefined && draft !== query.data?.content;
   const busy = pending || query.isFetching;
 
   async function reload() {
+    input.current?.focus({ preventScroll: true });
     setConfirm(undefined);
     setStatus("");
     const result = await query.refetch();
@@ -62,6 +64,8 @@ function DocumentEditor({ name, title }: { name: "memory" | "agents"; title: str
 
   async function save(value: string) {
     if (!query.data || busy || conflict) return;
+    // 保存按钮即将禁用。让焦点留在当前文档，Esc 仍能触发弹窗的草稿保护。
+    input.current?.focus({ preventScroll: true });
     setConfirm(undefined);
     setPending(true);
     setError("");
@@ -84,13 +88,13 @@ function DocumentEditor({ name, title }: { name: "memory" | "agents"; title: str
     }
   }
 
-  return <section className="settings-card grid gap-2">
+  return <section className="settings-card grid gap-2" data-unsaved={dirty || undefined}>
     <div className="flex items-center justify-between">
       <h3 className="font-semibold">{title}</h3>
       <span className="text-muted">{dirty && "未保存 · "}{content.length} / 20000</span>
     </div>
-    <TextArea fullWidth rows={4} maxLength={20000} aria-label={title + "内容"} value={content}
-      disabled={!query.data || busy} onChange={event => {
+    <TextArea ref={input} fullWidth rows={4} maxLength={20000} aria-label={title + "内容"} value={content}
+      disabled={!query.data} readOnly={busy} onChange={event => {
         setDraft(event.target.value);
         setConfirm(undefined);
         setStatus("");
@@ -100,7 +104,7 @@ function DocumentEditor({ name, title }: { name: "memory" | "agents"; title: str
     {status && <p role="status">{status}</p>}
     <div className="flex items-center gap-2">
       {confirm ? <>
-        <span className="mr-auto">{confirm === "delete" ? "将清空所有项目共用的" + title + "及本页草稿，无法撤销。" : "将放弃本页未保存的修改。"}</span>
+          <span className="mr-auto">{confirm === "delete" ? "将清空所有项目共用的" + title + "及该栏草稿，无法撤销。" : "将放弃「" + title + "」未保存的修改。"}</span>
         <Button variant="ghost" onPress={() => setConfirm(undefined)}>取消</Button>
         {confirm === "delete" ? <Button variant="danger" onPress={() => void save("")}>确认删除</Button>
           : <Button onPress={() => void reload()}>放弃修改并加载</Button>}

@@ -515,6 +515,7 @@
   padding-block: 12px;
 }
 .mc .mc-note {
+  overflow-wrap: anywhere;
   margin-top: 8px;
   padding: 16px 0;
   border-top: 1px solid var(--mc-line);
@@ -537,7 +538,21 @@
   margin: 12px 0;
 }
 .mc-media-model {
+  overflow-wrap: anywhere;
   display: block;
   margin: 8px 0;
   font-size: 13px;
+}
+.mc-toggle, .mc-heading > :not(h3) {
+  flex-shrink: 0;
+}
+.mc-toggle .mc-toggle-content {
+  gap: 9px;
+}
+.mc-heading h3, .mc-open strong, .mc-open small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  display: block;
 }

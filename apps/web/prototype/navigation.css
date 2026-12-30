@@ -21,6 +21,11 @@
   color: var(--foreground);
   background: var(--default);
 }
+.preview-credentials {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 13px;
+}
 .preview-launch:focus-visible,
 .preview-map a:focus-visible {
   outline: 2px solid var(--focus);
@@ -122,7 +127,7 @@
   font-size: 12px;
 }
 
-body:has([role="dialog"]) .preview-launch {
+body:has([role="dialog"], dialog:modal) .preview-launch {
   visibility: hidden;
 }
 body:has(#agentPanel:not([hidden]), #canvasManager) .preview-launch {

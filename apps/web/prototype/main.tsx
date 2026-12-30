@@ -1,8 +1,8 @@
 // 离线宿主只在内存内响应。正式页面没有任何预览选项。
 import "@/style.css";
 import { PrototypeNav, scene, start } from "./navigation";
-import { canvasCounts, focusKind, textRequest, previewPrompt } from "./canvas";
-import { useRef, useState } from "react";
+import { countCanvases, focusKind, textRequest, previewPrompt } from "./canvas";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Button } from "@heroui/react";
@@ -12,6 +12,7 @@ import { AccountSettings } from "@/settings/appearance";
 import { projectsUrl, type ListedProject as Project } from "@/projects";
 import type { Settings } from "@/settings/store";
 import { offlineLibrary } from "./library";
+import { assistantRequest, previewReply } from "./assistant";
 import Workspace from "@/canvas/workspace";
 import { Login } from "@/login";
 import { personalSections } from "@/settings/personal";
@@ -31,7 +32,7 @@ for (const [id, component] of [
   Object.assign(section, { component });
 }
 const params = new URLSearchParams(location.search);
-const user: AuthUser = {
+let user: AuthUser = {
   id: 1,
   username: "demo",
   nickname: "林禾",
@@ -95,7 +96,7 @@ const recent = [0, 0, 1, 3, 6, 9].map((days, i) => {
 });
 let projects: Project[] = Array.from({ length: titles.length }, (_, i) => ({
   id: i + 1,
-  canvasCount: canvasCounts[i],
+  canvasCount: countCanvases(i + 1),
   role: roles[i % 3],
   memberCount: [3, 2, 5, 1, 4, 3][i],
   cover: { kind: "asset", id: "demo-" + [0, 3, 2, 1, 5, 4][i], version: 1, hasThumbnail: true },
@@ -112,7 +113,7 @@ function memberNames(project: Project): string[] {
 }
 function mock(method: string, path: string, payload: any, args: any) {
   if (path.startsWith("/api/workspaces/text/")) return textRequest(path, payload);
-  if (path === "/api/agent/list") return [];
+  if (path.startsWith("/api/agent/")) return assistantRequest(path, method === "get" ? args : payload);
   if (path === "/api/ai/media/models")
     return [
       {
@@ -172,7 +173,9 @@ function mock(method: string, path: string, payload: any, args: any) {
     return null;
   }
   if (path === "/api/auth/profile") {
-    user.nickname = payload.nickname;
+    user = { ...user, nickname: payload.nickname };
+    projects = projects.map(p => p.role === "owner" ? { ...p, ownerNickname: user.nickname } : p);
+    void queryClient.invalidateQueries({ queryKey: ["projects", user.id] });
     return user;
   }
   if (path === "/api/settings/personalization/get") return { content: docs[args.document], revision: "1" };
@@ -195,7 +198,10 @@ function mock(method: string, path: string, payload: any, args: any) {
     return item;
   }
   if (path === "/api/ai/media/balance") return { balance: null };
-  if (path === "/api/comfyui/instances") return [];
+  if (path === "/api/comfyui/instances") {
+    if (method === "get") return [];
+    throw Error("离线预览无法连接或保存 ComfyUI 实例。请在工作台中配置。");
+  }
   if (path === "/api/admin/settings") return method === "get" ? registration : (registration = payload);
   if (path === "/api/admin/users") return { items: [{ ...user, ownedProjectCount: 2, joinedProjectCount: 4 }], total: 1 };
   if (path === "/api/ffmpeg/status")
@@ -213,7 +219,7 @@ function mock(method: string, path: string, payload: any, args: any) {
       download: { phase: "idle", received: 0 },
     };
   if (path === projectsUrl && method === "get") {
-    return projects;
+    return projects.map(p => ({ ...p, canvasCount: countCanvases(p.id) }));
   }
   if (path === projectsUrl && method === "post") {
     const project: Project = {
@@ -302,6 +308,8 @@ guard.observe(document.body, { childList: true, subtree: true });
 const fetchLocal = window.fetch.bind(window);
 window.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
   const url = input instanceof Request ? input.url : String(input);
+  if (url === "/api/agent" && init?.method === "POST" && typeof init.body === "string")
+    return Promise.resolve(previewReply(init.body));
   if (/^(blob:|data:)/.test(url)) return fetchLocal(input, init);
   return Promise.reject(new Error("离线原型不发送网络请求"));
 }, window.fetch);
@@ -335,6 +343,11 @@ function Demo() {
     queryClient.setQueryData(["settings", user.id], settings);
   }
   const project = projects.find((p) => p.id === Number(new URLSearchParams(route.search).get("projectId"))) ?? projects[0];
+  useEffect(() => {
+    if (route.pathname !== "/workspace" || !project || !session.data) return;
+    projects = [{ ...project, lastOpenedAt: new Date().toISOString() }, ...projects.filter(p => p.id !== project.id)];
+    void queryClient.invalidateQueries({ queryKey: ["projects", user.id] });
+  }, [route.pathname, project?.id, session.data?.id]);
   if (!session.data)
     return (
       <main className="grid h-dvh place-content-center gap-5">

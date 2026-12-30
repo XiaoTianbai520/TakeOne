@@ -10,6 +10,21 @@ const out = resolve(root, "../../docs/design");
 // 只在离线构建中替换文件、会话和媒体地址。源组件变更时中止，避免悄悄退回真实接口。
 const overrides = new Map([
   [
+    "/src/login.tsx",
+    [
+      ['<Button type="submit" size="lg" fullWidth className="mt-2 h-11 rounded-xl" isDisabled={pending}>',
+       '<p className="preview-credentials">仅展示表单，离线预览不接收密码。</p><Button type="submit" size="lg" fullWidth className="mt-2 h-11 rounded-xl" isDisabled>'],
+      ['onPress={() => setVisible(!visible)}', "isDisabled"],
+    ],
+  ],
+  [
+    "/src/settings/profile.tsx",
+    [
+      ['<Button className="justify-self-start" type="submit" isDisabled={pending} variant="secondary">修改密码',
+       '<p className="preview-credentials">仅展示表单，离线预览不接收密码。</p><Button className="justify-self-start" type="submit" isDisabled variant="secondary">修改密码'],
+    ],
+  ],
+  [
     "/src/canvas/stage.tsx",
     [
       [

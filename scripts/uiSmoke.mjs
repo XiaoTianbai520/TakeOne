@@ -232,6 +232,7 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
   const file = { name: "第一幕.json", path: "第一幕.json", id: "scene1", type: "file", kind: "canvas", revision: "1", sizeBytes: Buffer.byteLength(canvas) };
   const endpoints = {
     "/api/auth/me": user,
+    "/api/settings/personalization/get": { content: "示例", revision: "1" },
     "/api/settings/get": { ui: { theme }, providers: [{ id: "studio", label: "工作室", enabled: true, models: [{ id: "gpt-4", label: "剧本模型" }] }] },
     "/api/workspaces/projects": [project, ...["海风", "灯塔日记", "末班车", "夏日剪辑"].map((name, i) => ({
       ...project, id: project.id + i + 1, name, lastOpenedAt: null,
@@ -305,6 +306,10 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
   };
   await page.route("**/api/**", async route => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/settings/personalization/save") {
+      const { content, revision } = route.request().postDataJSON();
+      return route.fulfill({ json: { code: 200, data: { content, revision: String(Number(revision) + 1) } } });
+    }
     if (url.pathname === "/api/workspaces/files/write" && route.request().method() === "PUT") {
       const snapshot = endpoints["/api/workspaces/files/read"];
       const params = url.searchParams;
@@ -455,6 +460,26 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     await expect(preferences.getByRole("switch", { name: "高亮直接连线" })).toBeChecked();
     await button("个性化").click();
     await expect(preferences.getByRole("button", { name: /我保存的/ })).toContainText("仅在我要求时");
+    await button("个人记忆").click();
+    const memory = preferences.getByLabel("个人记忆内容");
+    const instructions = preferences.getByLabel("AGENTS.md 行为准则内容");
+    await expect(memory).toHaveValue("示例");
+    await memory.fill("按镜头编号整理");
+    await instructions.fill("先确认人物关系");
+    await button("外观").click();
+    await expect(memory).toBeHidden();
+    await button("个人记忆").click();
+    await expect(memory).toHaveValue("按镜头编号整理");
+    await expect(instructions).toHaveValue("先确认人物关系");
+    await button("保存个人记忆").click();
+    await expect(preferences.getByText("个人记忆已保存")).toBeVisible();
+    await expect(memory).toBeFocused();
+    const warning = page.waitForEvent("dialog");
+    page.once("dialog", prompt => prompt.dismiss());
+    await page.keyboard.press("Escape");
+    expect((await warning).message()).toContain("未保存");
+    await expect(memory).toHaveValue("按镜头编号整理");
+    await instructions.fill("示例");
     await button("使用帮助").click();
     await expect(page.getByRole("heading", { level: 1, name: "TakeOne 使用手册" })).toBeVisible();
     await capture("help", { 手册标题: page.getByRole("heading", { level: 1, name: "TakeOne 使用手册" }) });
@@ -538,6 +563,17 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
       await verifyVideoSwitch(page, snapshot);
       await verifyPromptBars(page, snapshot);
       await verifyEditorCursor(page, snapshot, file, project.id);
+      snapshot.text = JSON.stringify({ toonflowCanvas: true, nodes: [], edges: [], viewport: {x:0, y:0, zoom:1} });
+      await page.reload();
+      for (const kind of ["文本", "图片", "音频", "视频", "文本"]) await button("添加" + kind + "节点").click();
+      const nodes = page.locator(".react-flow__node");
+      await expect(nodes).toHaveCount(5);
+      await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+      expect(await nodes.evaluateAll(elements => {
+        const boxes = elements.map(el => el.getBoundingClientRect());
+        return boxes.every((a, i) => boxes.slice(i + 1).every(b =>
+          a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+      })).toBe(true);
     }
     expect(errors).toEqual([]);
   } finally {

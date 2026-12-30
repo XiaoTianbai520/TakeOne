@@ -97,8 +97,8 @@ export function PrototypeNav() {
       setHidden(false);
       setOpen((value) => !value);
     }
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
+    document.addEventListener("keydown", key, true);
+    return () => document.removeEventListener("keydown", key, true);
   }, []);
   const theme = document.documentElement.dataset.theme;
   return (
@@ -117,7 +117,7 @@ export function PrototypeNav() {
         </button>
       )}
       <Modal isOpen={open} onOpenChange={setOpen}>
-        <Modal.Backdrop className="preview-backdrop">
+        <Modal.Backdrop className="preview-backdrop" UNSTABLE_portalContainer={document.querySelector<HTMLDialogElement>("dialog:modal") ?? undefined}>
           <Modal.Container placement="center">
             <Modal.Dialog aria-label="原型导航" className="preview-map">
               <header style={{ backgroundImage: "linear-gradient(90deg, #101419 28%, #101419dd 36%, transparent 75%),url(" + covers[0] + ")" }}>
