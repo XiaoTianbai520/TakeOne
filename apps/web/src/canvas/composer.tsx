@@ -95,7 +95,7 @@ export function Composer({ node: rendered, task, writing, children }: {
     patch({ parameters: { ...parameters, ...change } })) : undefined;
   const refs = useReferenceInput(node, selected, parameters);
   const unavailable = model || !node.data?.modelId ? "" : "当前模型不可用，请更换模型。";
-  const checked = useWritingPreview(writing, sources, prompt, text[index]);
+  const checked = useWritingPreview(writing, sources, prompt, !!node.data?.modelId, text[index]);
   const problem = k === "text" ? checked.problem
     : form?.problems.length ? form.problems.join("。") + "。请调整参数或切换模型。"
     : selected ? refs.problem : unavailable;

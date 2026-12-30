@@ -646,7 +646,7 @@ async function historyCheck(page,baseUrl,theme,scenario) {
 async function editFocusCheck(page, baseUrl, theme) {
   let source;
   let text = "";
-  const {errors} = await openFourNodes(page,baseUrl,theme,true,{
+  const {errors,calls} = await openFourNodes(page,baseUrl,theme,true,{
     init(snapshot, doc) {
       snapshot.text = JSON.stringify({...doc(),nodes:[],edges:[]});
     },
@@ -679,7 +679,17 @@ async function editFocusCheck(page, baseUrl, theme) {
   const body = page.getByRole("textbox",{name:"编辑文本内容"});
   await page.mouse.dblclick(340,340);
   await page.getByRole("menuitem",{name:"文本",exact:true}).click();
-  await expect(page.getByRole("textbox",{name:"创作提示词"})).toBeVisible();
+  const prompt = page.getByRole("textbox",{name:"创作提示词"});
+  const write = button(page,"写作");
+  await expect(prompt).toBeVisible();
+  await expect(write).toBeDisabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await shot(page,theme,"empty-text");
+  await prompt.fill("写一段开场");
+  await expect(write).toBeDisabled();
+  await prompt.press("Control+Enter");
+  await prompt.fill("");
+  await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("");
   await edit.click();
   await expect(body).toBeFocused();
@@ -693,6 +703,7 @@ async function editFocusCheck(page, baseUrl, theme) {
   await expect(body).toHaveText("第一幕");
   await page.keyboard.press("Escape");
   await expect(action).toBeFocused();
+  expect(calls).not.toContain(writing.suggest.request.url);
   expect(errors).toEqual([]);
 }
 const vision = sample("vision");
@@ -723,6 +734,10 @@ export async function openVision(page, baseUrl, theme, scenario) {
         scene.nodes[0].data.mentions = [{ sourceId:"draft", start:2, end:5 }];
         scene.edges = [...scene.edges.filter(edge => edge.target !== "story"),
           {id:"draft-story",source:"draft",target:"story"}];
+      }
+      if (scenario === "visionUnavailable") {
+        Object.assign(scene.nodes[0].data, { modelId:"missing", prompt:"", mentions:[] });
+        scene.edges = scene.edges.filter(edge => edge.target !== "story");
       }
       if (scenario === "visionWaiting") delete scene.nodes[1].data.outputs;
       if (scenario === "visionAudio") {
@@ -854,6 +869,16 @@ async function visionCheck(page, baseUrl, theme, scenario) {
     await page.getByRole("option", { name, exact: true }).click();
   };
   await heading(page, "剧本").click();
+  if (scenario === "visionUnavailable") {
+    await expect(write).toBeDisabled();
+    await expect(panel.getByRole("alert")).toContainText("可用模型");
+    await input.fill("走向远方");
+    await input.press("Control+Enter");
+    expect(previews).toEqual([]);
+    expect(suggestions).toEqual([]);
+    expect(errors).toEqual([]);
+    return;
+  }
   if (scenario === "visionKey") {
     await expect(write).toBeDisabled();
     await expect(panel.getByRole("button", {name:/模型/})).toBeDisabled();
@@ -1265,7 +1290,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { vision:visionCheck, visionText:visionCheck, visionNewText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { vision:visionCheck, visionText:visionCheck, visionNewText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionUnavailable:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

@@ -51,11 +51,12 @@ function writingProblem(sources: CanvasNode[], inputs?: WritingInput[]) {
 }
 
 export function useWritingPreview(writing: WritingState | undefined, sources: CanvasNode[], prompt: string,
-  model?: ReturnType<typeof useTextModels>[number]) {
+  hasModelId: boolean, model?: ReturnType<typeof useTextModels>[number]) {
   const editor = useEditor();
   const { id } = useUser();
   const revision = useCanvas(state => state.status === "saved" ? editor.revision() : undefined);
-  const local = writing ? writingProblem(sources, model?.writingInputs) || (!model
+  const missingModel = !model && (hasModelId || sources.length > 0 || !!prompt.trim());
+  const local = writing ? writingProblem(sources, model?.writingInputs) || (missingModel
     ? "请先选择可用模型，或在「设置 → 文本模型」中补全 API 地址和密钥。" : "") : "";
   const source = writing?.source;
   const remote = !!writing && sources.length > 0;
