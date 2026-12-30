@@ -1,0 +1,112 @@
+import { hashKey, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import type { useTextModels } from "../assistant/modelPicker";
+import { errorText, request, useUser } from "../session";
+import type { WritingInput } from "../settings/providers";
+import { isTextVersionConflict, type CanvasTextReadInput } from "@/lib/canvasText";
+import { getNodeOutputMedia, hasNodeOutput } from "./connections";
+import { useCanvas, useEditor } from "./editor";
+import type { CanvasNode } from "./files";
+import { kind, label, nodeLabels } from "./nodeTypes";
+
+type Preview = {
+  prompt: string;
+  text: string;
+  media: { sourceId: string; kind: "image" | "video"; label: string; number: number }[];
+};
+
+export type WritingRejection = { key: string; message: string };
+export type WritingState = {
+  source?: Omit<CanvasTextReadInput, "canvas">;
+  text: string;
+  rejected?: WritingRejection;
+  clear: (checked: WritingRejection) => void;
+  reload: () => void;
+  remember: () => void;
+  submit?: (key?: string, revision?: string) => void;
+};
+
+function nameOf(node: CanvasNode) {
+  return nodeLabels[node.type as keyof typeof nodeLabels];
+}
+
+function writingProblem(sources: CanvasNode[], inputs?: WritingInput[]) {
+  const audio = sources.find(source => source.type === "audioNode");
+  if (audio) return "写作不支持音频，请移除「" + label(audio) + "」。";
+  const missing = sources.find(source => !hasNodeOutput(source));
+  if (missing) return "等待输入，请先为「" + label(missing) + "」添加" + nameOf(missing) + "。";
+  const unsupported = sources.filter(source => {
+    const output = kind(source)?.output;
+    if (output === "text") return false;
+    return (output !== "image" && output !== "video") || !inputs?.includes(output);
+  });
+  if (!unsupported.length) return "";
+  const names = unsupported.map(source => nameOf(source) + "「" + label(source) + "」").join("、");
+  if (!inputs) return "没有可用模型处理" + names + "。请切换模型，或在「设置 → 文本模型」中补全 API 地址和密钥。";
+  return "当前模型不支持" + names + "。请切换模型，或移除这些参考。可在「设置 → 文本模型」中确认写作参考。";
+}
+
+export function useWritingPreview(writing: WritingState | undefined, sources: CanvasNode[], prompt: string,
+  model?: ReturnType<typeof useTextModels>[number]) {
+  const editor = useEditor();
+  const { id } = useUser();
+  const revision = useCanvas(state => state.status === "saved" ? editor.revision() : undefined);
+  const local = writing ? writingProblem(sources, model?.writingInputs) || (!model
+    ? "请先选择可用模型，或在「设置 → 文本模型」中补全 API 地址和密钥。" : "") : "";
+  const source = writing?.source;
+  const remote = !!writing && sources.length > 0;
+  // 同一批参考的拒绝不能被改名、无关编辑、切换选段或画布版本刷新清掉。
+  const key = remote ? hashKey([model?.providerId, model?.modelId, model?.writingInputs,
+    sources.map(item => {
+      const media = getNodeOutputMedia(item);
+      return [item.id, item.data?.textPath, media?.resultId, media?.version];
+    }).sort()]) : undefined;
+  const rejection = writing?.rejected?.key === key ? writing?.rejected : undefined;
+  const data = remote && !local && source && model && revision && editor.fileId && prompt.trim() ? {
+    source: { ...source, canvas: editor.identity() }, prompt, providerId:model.providerId, modelId:model.modelId,
+  } : undefined;
+  const check = useQuery({
+    queryKey: ["writingPreview", id, data, key],
+    queryFn: ({ signal }) => request<Preview>({ url:"/api/workspaces/text/preview", method:"POST", data, signal }),
+    enabled: !!data && !rejection,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnMount: "always",
+  });
+  const failed = data && check.isError && !check.isFetching;
+  const remember = writing?.remember;
+  useEffect(() => {
+    if (failed) remember?.();
+  }, [failed, remember]);
+  const problem = local || (failed ? errorText(check.error) : rejection?.message ?? "");
+  const pending = remote && !problem && !!prompt.trim() && (!data || check.isFetching || !check.data);
+  const preview = writing && source && !problem && !pending && prompt.trim()
+    ? remote ? check.data : { prompt, media:[], text:source.range
+      ? writing.text.slice(source.range.start, source.range.end) : writing.text }
+    : undefined;
+  const retry = data && !check.isFetching && (failed || rejection) ? async () => {
+    if (failed && isTextVersionConflict(check.error) && source?.fileId) writing?.reload();
+    else {
+      const result = await check.refetch();
+      if (rejection && (result.isSuccess || isTextVersionConflict(result.error))) writing?.clear(rejection);
+    }
+  } : undefined;
+  const submit = preview && writing?.submit ? () => writing.submit?.(key, remote ? revision : undefined) : undefined;
+  return { problem, pending, preview, retry, submit };
+}
+
+export function WritingPreview({ preview, selected, pending, problem }: {
+  preview?: Preview; selected: boolean; pending: boolean; problem: boolean;
+}) {
+  if (pending) return <p role="status">正在核对模型输入…</p>;
+  if (!preview) return <p>{problem ? "解决以上问题后可预览" : "暂无可预览内容"}</p>;
+  return <>
+    <p aria-label="写作要求" className="mt-2">{preview.prompt}</p>
+    <h4 className="mt-2 text-muted">{selected ? "指定正文 · 选段" : "指定正文 · 全文"}</h4>
+    <p aria-label="指定正文">{preview.text || "空正文"}</p>
+    {preview.media.map(item => <p key={item.sourceId} className="mt-1">
+      {item.kind === "image" ? "图" : "视频"}{item.number} · {item.label}
+    </p>)}
+  </>;
+}

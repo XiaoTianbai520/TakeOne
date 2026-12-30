@@ -4,10 +4,10 @@ import { hashKey, useQuery } from "@tanstack/react-query";
 import { NotebookPen } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isTextVersionConflict, readCanvasText, saveCanvasText, validateTextRange,
-  type CanvasTextRef, type TextRange } from "@/lib/canvasText";
+  type CanvasTextRef } from "@/lib/canvasText";
 import { previewKey } from "@/markdown/draft";
 import { errorText, queryClient, request, useUser, type AuthUser } from "../session";
-import { useSettings } from "../settings/store";
+import type { WritingRejection } from "./writingPreview";
 import { Composer } from "./composer";
 import { useEditor, useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
@@ -56,11 +56,8 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   const [proposal, suggest] = useState<Proposal>();
   const [busy, setBusy] = useState(false);
   const [message, notice] = useState("");
-  const [rejected, rejectInput] = useState<{ revision: string; message: string }>();
-  const providers = useSettings().providers;
-  useEffect(() => rejectInput(undefined), [active, providers]);
-  const invalid = useCanvas(state => rejected && state.status === "saved" &&
-    editor.revision() === rejected.revision ? rejected.message : "");
+  const [rejected, rejectInput] = useState<WritingRejection>();
+  const [retrySelection, retain] = useState<CanvasTextRef>();
   const [conflict, block] = useState(false);
   const flight = useRef<AbortController>(undefined);
   const paragraph = useRef<HTMLParagraphElement>(null);
@@ -72,8 +69,11 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     // 只滚动建议正文。多行替换从首行开始读，保留前文作为对照。
     panel.scrollTop += first.top - panel.getBoundingClientRect().top - panel.clientHeight / 4;
   },[proposal,single]);
-  const range = useRef<TextRange>(undefined);
-  const selected = useCanvas(state => state.writingSelection?.nodeId === node.id ? state.writingSelection : undefined);
+  const selection = useCanvas(state => state.writingSelection?.nodeId === node.id ? state.writingSelection : undefined);
+  const selected = selection ?? retrySelection;
+  const rememberSelection = useCallback(() => {
+    if (selection) retain(selection);
+  }, [selection]);
   const savedSource = body.data?.source;
   const matches = selected && savedSource && !body.isFetching &&
     selected.fileId === savedSource.fileId && selected.revision === savedSource.revision &&
@@ -87,13 +87,12 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     if (active) return clearSelected;
   },[active,clearSelected]);
   const clearRange = useCallback(() => {
-    range.current = undefined;
     const selection = window.getSelection();
     if (selection?.rangeCount === 1 && paragraph.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
       selection.removeAllRanges();
     }
   }, []);
-  const visible = active && body.data ? body.data.text.slice(0,4096) : preview.data ?? "";
+  const visible = active ? body.data?.text.slice(0,4096) ?? "" : preview.data ?? "";
   const failed = active ? body.isError : preview.isError;
   useEffect(() => () => {
     flight.current?.abort();
@@ -110,18 +109,24 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     return state.document.nodes.find(n => n.id === node.id && n.type === "textNode");
   }
 
-  async function run(accept?: Proposal) {
+  function resetSelection() {
+    retain(undefined);
+    clearSelected();
+    clearRange();
+  }
+
+  async function run(accept?: Proposal, referenceKey?: string, checkedRevision?: string) {
     const target = current();
     if (!target || target.data?.textPath !== node.data?.textPath || flight.current || conflict) return;
     const controller = new AbortController();
     flight.current = controller;
     const signal = controller.signal;
-    const selection = selected?.range ?? range.current;
-    clearSelected();
+    // 成功收到建议前一直保留原正文身份与选段，修正参考、切换返回和网络重试均不能扩大范围。
+    if (!accept) rememberSelection();
     clearRange();
     setBusy(true);
     notice("");
-    let submittedRevision: string | undefined;
+    let submitting = false;
     try {
       if (!await editor.flush()) throw new Error(editor.store.getState().error);
       const ready = current();
@@ -132,15 +137,18 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
       if (!pending) {
         const saved = body.data;
         if (path && !saved) throw new Error("请先读取正文");
+        if (checkedRevision && checkedRevision !== canvas.revision) throw new Error("画布已变化，请核对后再写作");
+        if (selected && !matches) throw new Error("正文已变化，请重新选择或清除选段");
         const source = { ...saved?.source, kind: "canvasText" as const, nodeId: node.id, canvas,
-          range: selection && validateTextRange(saved!.text, selection) };
+          range: selected?.range && validateTextRange(saved!.text, selected.range) };
         const { providerId, modelId, prompt } = target.data!;
-        submittedRevision = canvas.revision;
+        submitting = true;
         const result = await request<{ text: string }>({ method: "POST", url: "/api/workspaces/text/suggest",
           data: { source, providerId, modelId, prompt }, signal });
-        submittedRevision = undefined;
+        submitting = false;
         const latest = current();
         if (signal.aborted || flight.current !== controller || !latest) return;
+        resetSelection();
         // 其他节点交付也会整份重读画布。仍在同一个写作操作中时保留建议，禁止按过期绑定应用。
         if (editor.revision() !== canvas.revision || hashKey([latest.data]) !== hashKey([target.data])) {
           suggest({ before:saved?.text ?? "",source,text:result.text });
@@ -178,8 +186,8 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
     } catch (error) {
       if (signal.aborted) return;
       const code = axios.isAxiosError(error) && error.response?.data?.data?.code;
-      if (submittedRevision && (code === "MODEL_INPUT_INVALID" || code === "WAITING_FOR_INPUT")) {
-        rejectInput({ revision: submittedRevision, message: errorText(error) });
+      if (submitting && referenceKey && (code === "MODEL_INPUT_INVALID" || code === "WAITING_FOR_INPUT")) {
+        rejectInput({ key: referenceKey, message: errorText(error) });
       } else if (isTextVersionConflict(error)) {
         block(true);
         notice("正文版本冲突，原文和建议已保留，请核对最新正文");
@@ -211,8 +219,16 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
   return <>
     <div className="nc-body" onDoubleClick={edit}>
       <p ref={paragraph} className={single ? "nodrag" : ""} onMouseUp={e => {
-        clearSelected();
-        range.current = selectedRange(e.currentTarget, visible);
+        if (busy || !active || !body.data) return;
+        const range = selectedRange(e.currentTarget, visible);
+        if (!range && selected) {
+          if (!retrySelection) clearSelected();
+          return;
+        }
+        if (range) {
+          retain(undefined);
+          editor.store.setState({ writingSelection: { ...body.data.source, range } });
+        }
       }}>
         {failed ? "正文读取失败" : path && !visible && (active ? body.isPending : preview.isPending)
           ? "加载中…" : visible || "双击编辑正文，或使用 AI 写作"}
@@ -226,15 +242,22 @@ export function TextBody({ node, single }: { node: CanvasNode; single: boolean }
         <Button variant="ghost" onClick={editFromButton}>编辑正文</Button>
       </div>
     }>
-      <Composer node={node} onSubmit={busy || invalid || proposal || (path && !body.isSuccess) || (selected && !matches)
-        ? undefined : () => void run()}>
+      <Composer node={node} writing={{
+        source: !active || proposal || (path && (!body.isSuccess || body.isFetching)) || (selected && !matches)
+          ? undefined : { ...savedSource, kind:"canvasText", nodeId:node.id, range:selected?.range },
+        text: body.data?.text ?? "",
+        rejected,
+        clear: checked => rejectInput(previous => previous === checked ? undefined : previous),
+        reload: () => void body.refetch(),
+        remember: rememberSelection,
+        submit: busy || conflict ? undefined : (key, revision) => void run(undefined, key, revision),
+      }}>
         {busy && <p role="status">写作中…</p>}
-        {invalid && <p role="alert">{invalid}</p>}
         {!proposal && message && <p role="alert">{message} <Button variant="ghost" onClick={dismiss}>知道了</Button></p>}
         {selected?.range && <div className="nc-row">
-          {matches && body.data ? <span className="truncate">选段写作 · {body.data.text.slice(selected.range.start,selected.range.end)}</span>
+          {matches && body.data ? <span className="truncate">{retrySelection ? "保留选段" : "选段写作"} · {body.data.text.slice(selected.range.start,selected.range.end)}</span>
             : body.isFetching ? <span>正在核对选段…</span> : <span role="alert">正文已变化，请重新选择</span>}
-          <Button variant="ghost" size="sm" aria-label="清除写作选段" onClick={clearSelected}>清除选段</Button>
+          <Button variant="ghost" size="sm" aria-label="清除写作选段" isDisabled={busy} onClick={resetSelection}>清除选段</Button>
         </div>}
       </Composer>
     </PromptToolbar>}

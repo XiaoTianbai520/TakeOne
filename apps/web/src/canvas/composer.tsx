@@ -14,7 +14,7 @@ import { modelParameters } from "./modelParameters";
 import { ModelInputPreview } from "./modelInputPreview";
 import { useReferenceInput } from "./referenceInput";
 import { useNodeUrl } from "./nodeMedia";
-import type { WritingInput } from "../settings/providers";
+import { useWritingPreview, WritingPreview, type WritingState } from "./writingPreview";
 
 function ReferencePhoto({ node }: { node: CanvasNode }) {
   const url = useNodeUrl(getNodeOutputMedia(node));
@@ -25,25 +25,9 @@ function nameOf(node: CanvasNode) {
   return nodeLabels[node.type as keyof typeof nodeLabels];
 }
 
-function writingProblem(sources: CanvasNode[], inputs?: WritingInput[]) {
-  const audio = sources.find(source => source.type === "audioNode");
-  if (audio) return "写作不支持音频，请移除「" + label(audio) + "」。";
-  const missing = sources.find(source => !hasNodeOutput(source));
-  if (missing) return "等待输入，请先为「" + label(missing) + "」添加" + nameOf(missing) + "。";
-  const unsupported = sources.filter(source => {
-    const output = kind(source)?.output;
-    if (output === "text") return false;
-    return (output !== "image" && output !== "video") || !inputs?.includes(output);
-  });
-  if (!unsupported.length) return "";
-  const names = unsupported.map(source => nameOf(source) + "「" + label(source) + "」").join("、");
-  return (inputs ? "当前模型不支持" : "尚未选择可用模型，无法使用") + names +
-    "。请切换模型，或移除这些参考。可在「设置 → 文本模型」中确认写作参考。";
-}
-
-export function Composer({ node: rendered, task, onSubmit, children }: {
+export function Composer({ node: rendered, task, writing, children }: {
   children?: React.ReactNode;
-  node: CanvasNode; task?: ReturnType<typeof useGenerationTask>; onSubmit?: () => void;
+  node: CanvasNode; task?: ReturnType<typeof useGenerationTask>; writing?: WritingState;
 }) {
   const editor = useEditor();
   const doc = useCanvas(s => s.document);
@@ -76,7 +60,7 @@ export function Composer({ node: rendered, task, onSubmit, children }: {
   const sources = Array.from(new Set(input.mentions.map(m => m.sourceId)))
     .map(id => doc.nodes.find(n => n.id === id)).filter(n => n !== undefined);
   const choices = doc.nodes.filter(a => available(a, node));
-  const text = useTextModels();
+  const text = useTextModels("writing");
   const media = useMediaModels();
   const models = k === "text" ? text : media.data?.filter(model => model.type === k) ?? [];
   const index = models.findIndex(model => model.modelId === node.data?.modelId && model.providerId === node.data.providerId);
@@ -99,7 +83,8 @@ export function Composer({ node: rendered, task, onSubmit, children }: {
     patch({ parameters: { ...parameters, ...change } })) : undefined;
   const refs = useReferenceInput(node, selected, parameters);
   const unavailable = model || !node.data?.modelId ? "" : "当前模型不可用，请更换模型。";
-  const problem = k === "text" ? writingProblem(sources, text[index]?.writingInputs) || unavailable
+  const checked = useWritingPreview(writing, sources, prompt, text[index]);
+  const problem = k === "text" ? checked.problem
     : form?.problems.length ? form.problems.join("。") + "。请调整参数或切换模型。"
     : selected ? refs.problem : unavailable;
   function insert(a: CanvasNode) {
@@ -120,7 +105,7 @@ export function Composer({ node: rendered, task, onSubmit, children }: {
   const inputFields = selected && refs.fields.revision ? {
     mediaType: selected.type, providerId: selected.providerId, modelId: selected.modelId, ...parameters, ...refs.fields,
   } : undefined;
-  const submit = inputFields && task ? () => void task.submit(inputFields) : onSubmit;
+  const submit = inputFields && task ? () => void task.submit(inputFields) : checked.submit;
   const {retry,withdraw,warning} = useGenerationRecovery(node.id,task?.recovery,problem || refs.pending ? undefined : inputFields);
   const locked = !submit || !!problem || !model || sources.some(n => !hasNodeOutput(n)) || !!task?.busy;
   const button = k === "text" ? "写作" : hasNodeOutput(node) ? "重新生成" : "生成";
@@ -222,11 +207,14 @@ export function Composer({ node: rendered, task, onSubmit, children }: {
       </div>
       {form?.required}
       {(problem || task?.message || warning) && <p role="alert">{problem || task?.message || warning}</p>}
+      {checked.retry && <Button size="sm" className="justify-self-start" variant="ghost"
+        onClick={checked.retry}>重新核对输入</Button>}
       {more && <div className="nc-more">
         {form?.fields}
         <details>
           <summary>模型输入预览</summary>
-          {selected && prompt.trim() ? refs.pending ? <p role="status">正在核对模型输入…</p> :
+          {writing ? <WritingPreview preview={checked.preview} selected={!!writing.source?.range}
+            pending={checked.pending} problem={!!problem} /> : selected && prompt.trim() ? refs.pending ? <p role="status">正在核对模型输入…</p> :
             !problem && <ModelInputPreview refs={refs} model={selected} /> :
             <p>{prompt || "暂无提示词"}</p>}
         </details>
