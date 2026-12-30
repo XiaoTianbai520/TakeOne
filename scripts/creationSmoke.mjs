@@ -234,7 +234,8 @@ export async function openCreation(page, baseUrl, theme, scenario) {
         body = structuredClone(writing.after.response.body.data);
         if (!chosen) body.text = data.text;
         if (scenario === "stale") await saving.promise;
-        await replay(scenario === "stale" ? writing.stale : writing.accept);
+        if (scenario === "saveLost") await route.abort();
+        else await replay(scenario === "stale" ? writing.stale : writing.accept);
       }
       return true;
     },
@@ -258,6 +259,57 @@ async function selectNight(page) {
   await page.mouse.move(right-1,y,{steps:8});
   await page.mouse.up();
   expect(await selectedText(page)).toBe("🌙夜");
+}
+
+async function writingSwitchCheck(page, baseUrl, theme) {
+  const file = { ...sample("canvas").save.response.body.data, type: "file" };
+  const next = { ...file, id: "second", name: "next.json", path: "next.json" };
+  const pending = [Promise.withResolvers(), Promise.withResolvers()];
+  let attempts = 0, requests = 0;
+  const { errors, calls } = await openFourNodes(page, baseUrl, theme, true, {
+    endpoints: { "/api/workspaces/files/list": { entries: [file, next], empty: false } },
+    async route({ req, pathname, searchParams, route, snapshot, replay, ok }) {
+      if (pathname.endsWith("/files/read") && searchParams.get("path") === next.path) {
+        if (!searchParams.has("snapshot")) await route.fulfill({ body: snapshot.text });
+        else if (!attempts++) await route.fulfill({ status: 403, json: { code: 403, message: "无项目访问权限" } });
+        else await ok({ ...snapshot, fileId: next.id });
+      } else if (pathname === writing.readBody.request.url) {
+        const { source, text } = writing.readBody.response.body.data;
+        await ok({ source: { ...source, canvas: req.postDataJSON().canvas }, text });
+      } else if (pathname === writing.suggest.request.url) {
+        await pending[requests++].promise;
+        await replay(writing.full);
+      } else return false;
+      return true;
+    },
+  });
+  const change = async () => {
+    await button(page, "切换画布").click();
+    await page.getByRole("menuitem", { name: "next" }).click();
+  };
+  const proposal = page.getByRole("dialog", { name: "修改建议" });
+  await heading(page, "剧本").click();
+  await button(page, "写作").click();
+  await expect.poll(() => requests).toBe(1);
+  await change();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByText("写作中…")).toBeVisible();
+  pending[0].resolve();
+  await expect(proposal).toContainText("月夜归海");
+  await button(page, "放弃").click();
+  await button(page, "关闭").click();
+  await button(page, "写作").click();
+  await expect.poll(() => requests).toBe(2);
+  const aborted = page.waitForEvent("requestfailed", req => req.url().endsWith(writing.suggest.request.url));
+  await change();
+  await expect(button(page, "切换画布")).toContainText("next");
+  await aborted;
+  pending[1].resolve();
+  await heading(page, "剧本").click();
+  await expect(button(page, "写作")).toBeEnabled();
+  await expect(proposal).toHaveCount(0);
+  expect(calls).not.toContain(writing.accept.request.url);
+  expect(errors).toEqual([]);
 }
 
 async function writingCheck(page, baseUrl, theme, scenario) {
@@ -316,6 +368,14 @@ async function writingCheck(page, baseUrl, theme, scenario) {
     const proposal = page.getByRole("dialog",{name:"修改建议"});
     await expect(proposal).toContainText("海月夜归");
     await shot(page,theme,"proposal");
+    if (scenario === "saveLost") {
+      await button(page,"接受").click();
+      await expect(proposal).toHaveCount(0);
+      await expect(page.getByText("海月夜归",{exact:true})).toBeVisible();
+      expect(writes).toHaveLength(1);
+      expect(errors).toEqual([]);
+      return;
+    }
     await button(page,"放弃").click();
     expect(writes).toHaveLength(0);
     await expect(proposal).toHaveCount(0);
@@ -1315,7 +1375,7 @@ async function main() {
   const filter = process.argv[3]?.split(",");
   const matrix = !filter || process.argv.includes("--matrix");
   try {
-    const cases = { vision:visionCheck, visionText:visionCheck, visionNewText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionUnavailable:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, promptPosition:promptPositionCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
+    const cases = { writingSwitch:writingSwitchCheck, saveLost:writingCheck, vision:visionCheck, visionText:visionCheck, visionNewText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionUnavailable:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, promptPosition:promptPositionCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
     for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
       for (const [name,check] of Object.entries(cases)) {
         if (filter && !filter.includes(name)) continue;

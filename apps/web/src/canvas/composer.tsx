@@ -14,7 +14,8 @@ import { modelParameters } from "./modelParameters";
 import { ModelInputPreview } from "./modelInputPreview";
 import { useReferenceInput } from "./referenceInput";
 import { useNodeUrl } from "./nodeMedia";
-import { useWritingPreview, WritingPreview, type WritingState } from "./writingPreview";
+import { useWritingPreview, type WritingInputState } from "./writing/usePreview";
+import { WritingPreview } from "./writing/Preview";
 
 function ReferencePhoto({ node }: { node: CanvasNode }) {
   const url = useNodeUrl(getNodeOutputMedia(node));
@@ -27,7 +28,7 @@ function nameOf(node: CanvasNode) {
 
 export function Composer({ node: rendered, task, writing, children }: {
   children?: React.ReactNode;
-  node: CanvasNode; task?: ReturnType<typeof useGenerationTask>; writing?: WritingState;
+  node: CanvasNode; task?: ReturnType<typeof useGenerationTask>; writing?: WritingInputState;
 }) {
   const editor = useEditor();
   const doc = useCanvas(s => s.document);

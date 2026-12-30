@@ -1,34 +1,24 @@
 import { hashKey, useQuery } from "@tanstack/react-query";
-import { useEffect, useReducer } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import axios from "axios";
-import type { useTextModels } from "../assistant/modelPicker";
-import { errorText, request, useUser } from "../session";
-import type { WritingInput } from "../settings/providers";
-import { isTextVersionConflict, type CanvasTextReadInput } from "@/lib/canvasText";
-import { getNodeOutputMedia, hasNodeOutput } from "./connections";
-import { useCanvas, useEditor } from "./editor";
-import type { CanvasNode } from "./files";
-import { kind, label, nodeLabels } from "./nodeTypes";
+import type { useTextModels } from "@/assistant/modelPicker";
+import { errorText, request, useUser } from "@/session";
+import type { WritingInput } from "@/settings/providers";
+import { isTextVersionConflict } from "@/lib/canvasText";
+import { getNodeOutputMedia, hasNodeOutput } from "../connections";
+import { useCanvas, useEditor } from "../editor";
+import type { CanvasNode } from "../files";
+import { kind, label, nodeLabels } from "../nodeTypes";
+import type { useWriting } from "./useWriting";
 
-type Preview = {
+export type Preview = {
   prompt: string;
   text: string;
   media: { sourceId: string; kind: "image" | "video"; label: string; number: number }[];
 };
 
-export type WritingRejection = { key: string; message: string };
-export type WritingState = {
-  source?: Omit<CanvasTextReadInput, "canvas">;
-  text: string;
-  rejected?: WritingRejection;
-  clear: (checked: WritingRejection) => void;
-  reading: boolean;
-  readError: string;
-  reload: () => void;
-  remember: () => void;
-  waitForText: (sourceId?: string) => void;
-  submit?: (key?: string, revision?: string) => void;
-};
+export type WritingInputState = Pick<ReturnType<typeof useWriting>,
+  "source" | "text" | "reading" | "readError" | "reload" | "remember" | "waitForText" | "rejected" | "clear" | "submit">;
 
 function nameOf(node: CanvasNode) {
   return nodeLabels[node.type as keyof typeof nodeLabels];
@@ -50,7 +40,7 @@ function writingProblem(sources: CanvasNode[], inputs?: WritingInput[]) {
   return "当前模型不支持" + names + "。请切换模型，或移除这些参考。可在「设置 → 文本模型」中确认写作参考。";
 }
 
-export function useWritingPreview(writing: WritingState | undefined, sources: CanvasNode[], prompt: string,
+export function useWritingPreview(writing: WritingInputState | undefined, sources: CanvasNode[], prompt: string,
   hasModelId: boolean, model?: ReturnType<typeof useTextModels>[number]) {
   const editor = useEditor();
   const { id } = useUser();
@@ -72,6 +62,9 @@ export function useWritingPreview(writing: WritingState | undefined, sources: Ca
   } : undefined;
   // 同一画布版本下协作者也能单独更新上游正文。展开或手动核对使用新查询，旧结果不再可见。
   const [attempt, recheck] = useReducer(n => n + 1, 0);
+  const retrying = useRef<symbol>(undefined);
+  const inputKey = hashKey([id, data, key, attempt]);
+  useLayoutEffect(() => () => { retrying.current = undefined; }, [inputKey, editor]);
   const check = useQuery({
     queryKey: ["writingPreview", id, data, key, attempt],
     queryFn: ({ signal }) => request<Preview>({ url:"/api/workspaces/text/preview", method:"POST", data, signal }),
@@ -108,26 +101,14 @@ export function useWritingPreview(writing: WritingState | undefined, sources: Ca
   if (writing?.readError && !writing.reading) retry = writing.reload;
   else if (data && !pending && (failed || rejection)) {
     retry = failed && isTextVersionConflict(check.error) ? writing?.reload : async () => {
+      const token = Symbol();
+      retrying.current = token;
       const result = await check.refetch();
+      if (retrying.current !== token) return;
       if (rejection && (result.isSuccess || isTextVersionConflict(result.error))) writing?.clear(rejection);
     };
   }
   const submit = preview && writing?.submit ? () => writing.submit?.(key, remote ? revision : undefined) : undefined;
   const refresh = data && sources.some(item => item.type === "textNode") ? retry ?? recheck : undefined;
   return { problem, pending, preview, retry, submit, hint, refresh };
-}
-
-export function WritingPreview({ preview, selected, pending, hint }: {
-  preview?: Preview; selected: boolean; pending: boolean; hint: string;
-}) {
-  if (pending) return <p role="status">正在核对模型输入…</p>;
-  if (!preview) return <p>{hint}</p>;
-  return <>
-    <p aria-label="写作要求" className="mt-2">{preview.prompt}</p>
-    <h4 className="mt-2 text-muted">{selected ? "指定正文 · 选段" : "指定正文 · 全文"}</h4>
-    <p aria-label="指定正文">{preview.text || "空正文"}</p>
-    {preview.media.map(item => <p key={item.sourceId} className="mt-1">
-      {item.kind === "image" ? "图" : "视频"}{item.number} · {item.label}
-    </p>)}
-  </>;
 }

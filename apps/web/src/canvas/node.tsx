@@ -2,7 +2,7 @@ import { Button } from "@heroui/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { getViewportForBounds, Handle, Position, useStore, useReactFlow, type Node, type NodeProps } from "@xyflow/react";
 import { useGenerationTask } from "./generationTask";
-import { TextBody } from "./writing";
+import { TextBody } from "./writing/TextBody";
 import { useEditor, useCanvas } from "./editor";
 import type { CanvasNode } from "./files";
 import { AssetActions } from "./assetActions";
