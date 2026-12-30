@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
 import path from "node:path";
 import { expect } from "@playwright/test";
 import { launchBrowser, pageOptions } from "./design-fidelity/capture.mjs";
@@ -15,7 +16,7 @@ const clip = {providerId:"studio", modelId:"clip",label:"受控视频", type:"vi
 const models = [clip,{...clip,label:"纯文字",modelId:"textOnly",mode:["text"]},
   {...clip,label:"工作流",modelId:"custom",protocol:"comfyui",workflowVersionId:"model-5",workflowVersionNumber:5,
     customParameters:[{type:"string",name:"style",label:"风格",required:true},{type:"integer",name:"width",label:"宽度",min:1}]}];
-const out = process.argv[2] ?? ".tmp/creation";
+let out;
 const heading = (page, name) => page.getByRole("heading", {name,exact:true});
 const button = (page, name) => page.getByRole("button", {name,exact:true});
 const shot = (page, theme, name) => page.screenshot({
@@ -694,8 +695,9 @@ async function historyCheck(page,baseUrl,theme,scenario) {
     await expect(detail.getByText(/提及 2 次/)).toBeVisible();
     await shot(page,theme,"snapshot");
     await detail.getByRole("button",{name:"添加到画布",exact:true}).click();
-    await button(page,"确认添加").click();
+    await expect(detail).toHaveCount(0);
     await expect(heading(page,"镜头1 副本")).toBeVisible();
+    expect(doc().nodes.filter(node => node.id === "copy")).toHaveLength(1);
     expect(doc().nodes[3].data.outputs.video.value.resultId).toBe("film1");
     expect(doc().nodes.at(-1).data.outputs.video.value.resultId).toBe("new-film");
     expect(submits.length).toBe(0);
@@ -1368,28 +1370,105 @@ async function copyConflictCheck(page,baseUrl,theme,scenario) {
   expect(errors).toEqual([]);
 }
 
+const writingCases = {
+  writingSwitch: writingSwitchCheck,
+  saveLost: writingCheck,
+  vision: visionCheck,
+  visionText: visionCheck,
+  visionNewText: visionCheck,
+  visionStale: visionCheck,
+  visionMoved: visionCheck,
+  visionReplaced: visionCheck,
+  visionRead: visionCheck,
+  visionReselect: visionCheck,
+  visionKey: visionCheck,
+  visionUnavailable: visionCheck,
+  visionWaiting: visionCheck,
+  visionAudio: visionCheck,
+  writingSettings: writingSettingsCheck,
+  draftRefresh: writingCheck,
+  boundRefresh: writingCheck,
+  longWriting: longWritingCheck,
+  textMedia: textMediaCheck,
+  promptPosition: promptPositionCheck,
+  editFocus: editFocusCheck,
+  full: writingCheck,
+  draft: writingCheck,
+  draftConflict: writingCheck,
+  bound: writingCheck,
+  writing: writingCheck,
+  stale: writingCheck,
+};
+const cases = {
+  ...writingCases,
+  copyConflict: copyConflictCheck,
+  copyWriteConflict: copyConflictCheck,
+  timeout: generationCheck,
+  shared: generationCheck,
+  retry: generationCheck,
+  retryRejected: generationCheck,
+  retryReload: generationCheck,
+  retryChanged: generationCheck,
+  retryFound: generationCheck,
+  retryRevision: generationCheck,
+  retryOwner: generationCheck,
+  history: historyCheck,
+  branch: branchCheck,
+  race: generationCheck,
+  recover: generationCheck,
+  cancel: generationCheck,
+  settings: settingsCheck,
+};
+
+function plan() {
+  const { positionals, values } = parseArgs({ allowPositionals: true, options: {
+    quick: { type: "boolean" }, writing: { type: "boolean" }, matrix: { type: "boolean" }, list: { type: "boolean" },
+  } });
+  const [directory, filter] = positionals;
+  if (positionals.length > 2 || (values.quick && values.matrix) || (values.writing && filter !== undefined)) {
+    throw new Error("场景筛选参数冲突，请指定输出目录和逗号分隔的场景名，或使用 --writing");
+  }
+  out = directory ?? ".tmp/creation";
+  const selected = filter === undefined ? Object.keys(values.writing ? writingCases : cases)
+    : [...new Set(filter.split(",").map(name => name.trim()))];
+  for (const name of selected) {
+    if (!Object.hasOwn(cases, name)) throw new Error("未知创作场景 " + JSON.stringify(name));
+  }
+  if (!selected.length) throw new Error("未选择创作场景");
+  const matrix = values.matrix || (!values.quick && !values.writing && filter === undefined);
+  const viewports = matrix ? ["dark", "light"].flatMap(theme =>
+    [[1280, 720, theme], [1600, 960, theme], [2560, 1440, theme]]) : [[1280, 720, "dark"]];
+  return { cases: selected, viewports, list: values.list };
+}
+
 async function main() {
-  mkdirSync(out,{recursive:true});
-  const {server,baseUrl} = await startStaticServer();
-  const browser = await launchBrowser();
-  const filter = process.argv[3]?.split(",");
-  const matrix = !filter || process.argv.includes("--matrix");
+  const { cases: selected, viewports, list } = plan();
+  if (list) return console.log(JSON.stringify({ cases: selected, viewports }));
+  if (!existsSync("build/web/index.html")) throw new Error("缺少 Web 构建，请先运行 bun run build");
+  mkdirSync(out, { recursive: true });
+  const { server, baseUrl } = await startStaticServer();
+  let browser;
   try {
-    const cases = { writingSwitch:writingSwitchCheck, saveLost:writingCheck, vision:visionCheck, visionText:visionCheck, visionNewText:visionCheck, visionStale:visionCheck, visionMoved:visionCheck, visionReplaced:visionCheck, visionRead:visionCheck, visionReselect:visionCheck, visionKey:visionCheck, visionUnavailable:visionCheck, visionWaiting:visionCheck, visionAudio:visionCheck, writingSettings:writingSettingsCheck, draftRefresh:writingCheck, boundRefresh:writingCheck, copyConflict:copyConflictCheck, copyWriteConflict:copyConflictCheck, longWriting:longWritingCheck, textMedia:textMediaCheck, timeout:generationCheck, promptPosition:promptPositionCheck, editFocus:editFocusCheck,full:writingCheck,shared:generationCheck,retry:generationCheck,retryRejected:generationCheck,retryReload:generationCheck,retryChanged:generationCheck,retryFound:generationCheck,retryRevision:generationCheck,retryOwner:generationCheck,history:historyCheck,draft:writingCheck,draftConflict:writingCheck, bound:writingCheck, branch:branchCheck, race:generationCheck,recover:generationCheck,cancel:generationCheck,settings:settingsCheck, writing:writingCheck, stale:writingCheck };
-    for (const theme of ["dark","light"]) for (const [w,h] of [[1280,720],[1600,960],[2560,1440]]) {
-      for (const [name,check] of Object.entries(cases)) {
-        if (filter && !filter.includes(name)) continue;
-        if (!matrix && (w !== 1280 || theme !== "dark")) continue;
-        const page = await browser.newPage(pageOptions(w,h,theme));
+    browser = await launchBrowser();
+    // 每个视口使用独立上下文和截图文件名，同一视口内保持串行。
+    async function runViewport([width, height, theme]) {
+      for (const name of selected) {
+        const page = await browser.newPage(pageOptions(width, height, theme));
         try {
-          await check(page,baseUrl,theme,name);
-          console.log(w,theme,name,"通过");
+          await cases[name](page, baseUrl, theme, name);
         } catch (error) {
-          await shot(page,theme,name+"-failed");
-          throw error;
+          await shot(page, theme, name + "-failed");
+          throw new Error([width, theme, name, "失败"].join(" "), { cause: error });
         } finally { await page.close(); }
       }
+      console.log(width, theme, selected.length, "个创作场景通过");
     }
-  } finally { await browser.close(); server.close(); }
+    for (let i = 0; i < viewports.length; i += 3) {
+      await Promise.all(viewports.slice(i, i + 3).map(runViewport));
+    }
+  } finally {
+    server.close();
+    await browser?.close();
+  }
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) await main();

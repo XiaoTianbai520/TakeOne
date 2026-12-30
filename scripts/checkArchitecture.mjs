@@ -23,9 +23,12 @@ export function violations(path, content) {
 }
 
 if (pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-  for (const path of files.split("\0")) {
+  const list = flags => execFileSync("git", ["ls-files", flags, "--exclude-standard", "-z"],
+    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).split("\0");
+  // 未暂存的删除和重命名仍在索引中。只排除 Git 确认删除的旧路径，其他读取错误照常失败。
+  const deleted = new Set(list("-d"));
+  for (const path of list("-co")) {
+    if (deleted.has(path)) continue;
     if (!/(\.(java|tsx?|jsx?|mjs|vue|json|md|sql|ya?ml|properties|sh|example|html)|Dockerfile|Jenkinsfile)$/.test(path)) continue;
     for (const hit of violations(path, readFileSync(path, "utf8"))) {
       console.error("ADR 0008", hit);

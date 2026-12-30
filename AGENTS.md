@@ -36,8 +36,8 @@
 | [用户手册](docs/userManual.md)、[部署手册](docs/deploymentRunbook.md) | 用户路径变化或发布/回滚操作 |
 | [线上巡检](docs/agents/operations.md)、[数据恢复](docs/dataRecovery.md) | 生产预检、验收、归属和对象完整性核对 |
 | [本地启动 SOP](docs/agents/localDev.md) | 启动/重启/健康检查本地开发环境（Agent 直接运行 `bun run dev:stack`） |
-| [并行开发](docs/agents/parallelDevelopment.md) | 工单依赖、工作树管理、配对契约核对、集成合并与本地草稿保护 |
-| [回归验证](docs/agents/verification.md) | 按改动选测、全量验收、排查浏览器失败与留存证据 |
+| [并行开发](docs/agents/parallelDevelopment.md) | 并行任务默认用独立工作树，核对依赖、配对契约、交付基线与本地草稿 |
+| [回归验证](docs/agents/verification.md) | 局部交互与异步回归、按改动选测、最终提交验收、浏览器排障与证据 |
 | [工单与领域约定](docs/agents/issue-tracker.md) | `XiaoTianbai520/TakeOne` GitHub Issues 操作；分诊标签见 [triage-labels.md](docs/agents/triage-labels.md)，领域文档布局见 [domain.md](docs/agents/domain.md) |
 | [历史归档](docs/archive/) | 追溯历史需求、验收细节与旧版调研 |
 

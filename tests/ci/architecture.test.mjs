@@ -1,7 +1,46 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { violations } from "../../scripts/checkArchitecture.mjs";
+
+test("架构检查跳过未暂存删除，继续检查改名和新增文件", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "takeone-architecture-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)));
+  const git = (...args) => execFileSync("git", args, { cwd, env, windowsHide: true });
+  const run = () => spawnSync(process.execPath, [fileURLToPath(new URL("../../scripts/checkArchitecture.mjs", import.meta.url))],
+    { cwd, env, encoding: "utf8", windowsHide: true });
+  git("init", "-q");
+  git("config", "core.autocrlf", "false");
+  mkdirSync(join(cwd, "apps"));
+  const source = name => join(cwd, "apps", name);
+  writeFileSync(source("old.ts"), "agentRuntime");
+  writeFileSync(source("removed.ts"), "agentRuntime");
+  git("add", "apps");
+  renameSync(source("old.ts"), source("new name.ts"));
+  rmSync(source("removed.ts"));
+  writeFileSync(source("added.ts"), "agentRuntime");
+  const failure = run();
+  assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /ADR 0008 apps\/new name.ts/);
+  assert.match(failure.stderr, /ADR 0008 apps\/added.ts/);
+  assert.doesNotMatch(failure.stderr, /ENOENT/);
+  writeFileSync(source("new name.ts"), "export {}");
+  writeFileSync(source("added.ts"), "export {}");
+  const success = run();
+  assert.equal(success.status, 0, success.stderr);
+  // Git 未报告删除的路径即使读取失败也不能被忽略。
+  if (process.platform !== "win32") {
+    symlinkSync("missing", source("broken.ts"));
+    const broken = run();
+    assert.notEqual(broken.status, 0);
+    assert.match(broken.stderr, /ENOENT/);
+  }
+});
 
 test("构建和测试都经过工作树锁，长驻开发服务单独编译", () => {
   const read = path => readFileSync(new URL("../../" + path, import.meta.url), "utf8");

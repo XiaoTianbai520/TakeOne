@@ -53,7 +53,7 @@ export async function waitForMain(sha, read = github, wait = pause, {
   }
 }
 
-function checkCheckout(sha) {
+export function checkCheckout(sha) {
   const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
   if (git("rev-parse", "HEAD") !== sha || git("status", "--porcelain", "--untracked-files=all")) {
     throw new Error("发布目录必须是目标 SHA 的干净检出");

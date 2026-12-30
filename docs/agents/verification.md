@@ -4,6 +4,27 @@
 
 Java 集成与浏览器测试只连接远程 PostgreSQL `192.168.1.102:5432/TakeOne`，使用隔离 Schema、独立存储前缀和受控供应商。通过进程环境注入访问配置，勿把凭据写入工作树、命令行或报告。
 
+## 局部交互回归
+
+已有画布局部交互先定位受影响的操作、失败恢复与共享入口。先运行 `bun run build`，以下命令复用本次构建，用静态页面和受控响应检查浏览器行为，不启动后端或调用供应商。根目录构建仅隐藏逐文件体积，失败时查看本地 `.tmp/web-build.log`。修改样式或布局仍按[视觉验收流程](../design/baselines/README.md)检查双主题截图与基准。
+
+| 入口 | 适用范围 |
+| --- | --- |
+| `bun run test:writing` | 写作、选段、参考、冲突和焦点 |
+| `bun run test:creation` | 全部创作场景，1280×720 深色，GitHub Actions 执行 |
+| `bun run test:creation:matrix` | 全部创作场景，三种桌面尺寸和深浅主题，发布验证执行 |
+
+加 `--list` 仅查看场景和视口。定位单条路径可用 `node scripts/creationSmoke.mjs .tmp/creation-local writingSwitch,saveLost`，追加 `--matrix` 覆盖全部视口。失败截图保存在相应输出目录。未知场景或空筛选会报错。涉及真实接口配对、数据归属和持久化时，还需按下节运行相应集成验证。
+
+## 异步操作回归清单
+
+写作、生成、助手交付、素材放入等流程改动时，按受影响的边界选测。使用可控延迟和失败响应，断言可见状态、请求目标及实际写入次数。
+
+- 切换节点、画布、账号后再返回，分别放行旧成功和旧失败。新请求、输入、忙碌状态不受干扰。切换失败时检查原操作是否保留。
+- 分别只改正文版本、画布版本、同名文件身份。在生成中和等待确认时核对过期结果不可应用，原稿、建议和本地修改可找回。
+- 区分明确拒绝、主动取消、回执丢失。拒绝展示具体原因，取消不冒充成功。丢失时按身份与版本读回，或按幂等键查询，无法确认时不重复写入或生成。
+- 拖延核对或让其失败，检查可用按钮确实响应、关闭与焦点恢复。选段重试不能扩大范围，新选段取代旧选段。
+
 ## 按改动选测
 
 先用 `bun run test:changed --list` 查看路径到回归组的映射、Java 类和 Playwright 文件。移除 `--list` 才会执行。默认覆盖暂存、未暂存和未跟踪文件。分支验收使用 `bun run test:changed --base origin/main`，加入共同祖先以来的提交。先确认本地基准与预期远端一致。
@@ -17,10 +38,22 @@ Java 集成与浏览器测试只连接远程 PostgreSQL `192.168.1.102:5432/Take
 
 手选多组用 `node scripts/regression.mjs permissions consistency`。组间去重后只构建一次，同次 Maven 调用中包含 BrowserIT。分组和路径匹配集中在 [regression.mjs](../../scripts/regression.mjs)。无法分类的代码改动运行全部四组。仅文档或空选择会明确跳过，不能据此宣称测试通过。
 
+## 最终提交验证
+
+在独立工作树中指定实际目标基线和待交付的完整提交。下例验证 Web 改动，先列出差异与检查计划，再执行。仅列出计划不算通过。
+
+```powershell
+$tip = git rev-parse HEAD
+bun run verify:delivery --base origin/main --expect $tip --web --list
+bun run verify:delivery --base origin/main --expect $tip --web
+```
+
+基线可传已核实的本地引用或完整 SHA，必须是本次提交的祖先。命令核对本地引用，不会自动拉取或推送。默认运行 `verify`，`--web` 运行门禁、架构与 Web 检查、类型检查、Web 单测、构建、UI 冒烟和创作快速回归，追加 `--matrix` 将快速回归换为完整创作矩阵。工作区有草稿、检查失败、提交或基线改变时停止。保留验证输出中的基线、交付 SHA 和实际检查范围。发布和涉及后端的改动继续执行对应检查。
+
 ## 确认发布候选
 
 - `bun run verify` 运行快速门禁、类型检查、单测及构建。修改布局时再执行 `bun run test:ui-smoke`，检查 `.tmp/ui-smoke/` 下三个桌面宽度的深浅主题截图。
-- `bun run verify:all` 在快速验证后依次执行双主题烟测、远程集成和无筛选浏览器回归。四组业务回归只覆盖部分用例。发布还要遵循[部署手册](../deploymentRunbook.md)中的提交和远端检查。
+- `bun run verify:all` 在快速验证后依次执行双主题烟测、完整创作矩阵、远程集成和无筛选浏览器回归。四组业务回归只覆盖部分用例。发布还要遵循[部署手册](../deploymentRunbook.md)中的提交和远端检查。
 - 构建与测试用仓库命令，单独运行 Maven 用 `node scripts/maven.mjs -B -ntp -f apps/server/pom.xml test -Dtest=WorkspaceFileIntegrationTest`。同一工作树自动排队，Linux 需要 `flock`。锁由操作系统释放，勿删除 `.tmp/maven.lock`。若中断后仍等待，先检查前一个 Maven 子进程是否退出。
 - `dev:stack` 和桌面启动脚本的常驻开发服务使用 `takeone-dev`，类文件单独存放在 `.tmp/dev-stack/target`。直接执行裸 `mvn` 会绕过包装器。锁只覆盖 Maven 阶段，同一树运行浏览器时勿另起前端构建。需要并行验收时用[独立工作树](parallelDevelopment.md)。
 

@@ -1,5 +1,9 @@
 # 多工单并行与本地合并
 
+## 先确认基线
+
+并行任务默认各用一棵托管工作树。开始前在主检出运行 `git status -sb` 和 `git worktree list`，确认目标分支、已有草稿及同一文件的并行改动。交付到远端时，先更新目标分支的远端跟踪引用，用 `git log --oneline --left-right origin/main...HEAD` 核实分叉。仅交付本次任务时，从已核实的目标提交创建本地基线分支，再传给下方 `--base`。不要把其他未发布的提交一起推送。
+
 ## 先登记，再创建
 
 从主检出根目录统一使用 `node scripts/agentWorktree.mjs`（全平台通用，避免 Windows `ExecutionPolicy` 拦截；若使用 [agentWorktree.ps1](../../scripts/agentWorktree.ps1) 须传 `-ExecutionPolicy Bypass`）。以下示例以已有的本地 `main` 为集成分支，实际操作时替换为本次选定的本地分支。
@@ -20,6 +24,12 @@ node scripts/agentWorktree.mjs install 51-api
 ## 前后端配对契约
 
 前后端并行实施同一规格时，配对接口约定统一写入 `docs/api/<工单编号>-*.md`。在启动每批前端/后端实施前及最终双轴评审前，主动只读核对配对集成分支的 `docs/api/`，并同步更新 `tests/ci/apiContracts.test.mjs`（随 `bun run test:gate` 执行），避免请求字段或响应结构漂移。
+
+## 最终提交验收
+
+提交前在工单树执行 `git status -sb`、`git diff --cached --check` 和 `git diff --cached`，逐项核对范围，共用文件按区块暂存。提交后对准备交付的干净检出执行[最终提交验证](verification.md#最终提交验证)。合并、变基、挑选提交或换基线后，用新提交重跑受影响的验证。补丁相同不能证明两个检出的依赖和调用方相同。
+
+获授权推送前重新查询远端目标和来源分支，确认基线未前移、提交列表和差异均在交付范围内。推送完成后用 `git ls-remote --heads origin <分支>` 核对尖端与通过验证的完整 SHA 一致。
 
 ## 合入、归档与清理
 

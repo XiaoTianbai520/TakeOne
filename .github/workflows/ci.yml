@@ -51,6 +51,8 @@ jobs:
         run: node --test tests/visual/designFidelity.test.mjs
       - name: Run dual-theme UI smoke checks and approved visual baselines
         run: bun run test:ui-smoke
+      - name: Check canvas creation workflows with controlled responses
+        run: bun run test:creation
       - name: Test site isolation and migration planning
         run: bash tests/ci/site.sh
       - name: Build and inspect production image

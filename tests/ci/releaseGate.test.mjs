@@ -99,11 +99,12 @@ test("Jenkins 只归档本次构建的脱敏浏览器报告及 Surefire 结果",
   assert.deepEqual(collect().split(",").sort(), current.sort());
 });
 
-test("verify:all 在构建后依次运行 UI 冒烟、集成与端到端测试，任一步失败即停止", () => {
+test("verify:all 在构建后依次运行 UI 冒烟、创作矩阵、集成与端到端测试，任一步失败即停止", () => {
   const { scripts } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
   assert.deepEqual(scripts["verify:all"].split(/\s*&&\s*/), [
     "bun run verify",
     "bun run test:ui-smoke",
+    "bun run test:creation:matrix",
     "bun run test:integration",
     "bun run test:e2e:built",
   ]);
