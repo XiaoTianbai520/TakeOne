@@ -9,6 +9,14 @@ TakeOne 本地开发只需两个进程，均由脚本管理：
 
 根目录 `start.bat` 是面向人的桌面启动器（会弹窗、开浏览器），Agent 不用它作为后台作业入口。
 
+## 共享库保护
+
+直接运行 JAR 或从 IDE 调用 Java 主入口也默认启用预检。两个入口都通过 `-Ptakeone-dev` 启动。新 Java 进程先校验 Flyway 及当前数据，遇到版本差异或不可读画布、绑定和配置时停止。已运行的进程不会重新预检，可独立执行 `bun run ops:compat` 核对共享环境。预检只限制启动迁移，服务就绪后正常业务仍可写入。
+
+需要自动建表时，预先准备专用远程 Schema，名称须匹配 `dev_[a-z0-9_]+`。在标准 JDBC 地址后只加 `?currentSchema=<schema>`，同时将 `SPRING_FLYWAY_SCHEMAS`、`SPRING_FLYWAY_DEFAULT_SCHEMA` 指向同一 Schema，设置 `TOONFLOW_STORAGE_KEY_PREFIX=dev/<schema>/` 和 `TOONFLOW_STORAGE_MANAGE_BUCKET=false`。不满足隔离条件时不自动执行 SQL。集成测试仍由测试基类独立创建环境。
+
+预检失败先核对实际入口、数据库和对象前缀，按[恢复流程](../dataRecovery.md)处理。不要关闭 Flyway、执行 repair、手改历史或用裸启动绕过检查。
+
 ## Agent 标准动作（最短路径）
 
 1. 在仓库根用 **受管后台作业** 运行：

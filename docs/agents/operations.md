@@ -8,6 +8,8 @@
 | `bun run ops:preflight` | 在状态检查上核对前后端和镜像、Compose、两层 Nginx、PG 就绪、后端端口隔离、磁盘、FFmpeg 编码和容器访问 Windows ComfyUI 的能力。 |
 | `bun run ops:verify` | 检查生产 SHA 与本地 HEAD 一致，执行预检和内外网真实浏览器登录页、开放注册标志、匿名接口 401 验收。签名探针对内网和 HTTPS 各创建两个随机对象，检查上传和下载内容、拒绝无签名、篡改和方法不符的公网请求，在 finally 中删除这些探针。 |
 | `bun run ops:data` | 在远程 TakeOne 执行[只读核对](../dataRecovery.md)，会下载全部被引用的原件计算摘要，避开高峰。 |
+| `bun run ops:compat` | 用工作树构建的 Java 产物只读检查共享库版本、活动画布、绑定、正文和配置，按失败阶段汇总。 |
+| `bun run ops:rehearse` | 仅在远程隔离 Schema 和测试桶演练合成历史样本，结束清理。 |
 
 先预检，再按[发布手册](../deploymentRunbook.md)跟踪目标 SHA。线上验收失败时保留阶段、状态码和构建号，不转发原始日志、签名查询串或环境变量。外网域名变动时先确认隧道归属。SSH 不通时先确认局域网路径，不修改防火墙。ComfyUI 依赖工作站 192.168.1.111:8188 在线。
 

@@ -12,6 +12,13 @@ TakeOne 的工单和需求规格使用 GitHub Issues。使用 `gh` 在 `XiaoTian
 - 添加或移除标签时，使用 `gh issue edit <编号> --add-label <标签>` 或 `--remove-label <标签>`。标签映射见 [分诊标签](triage-labels.md)。
 - 评论使用 `gh issue comment <编号> --body-file <文件>`。关闭前先评论说明，再运行 `gh issue close <编号>`。
 
+## 涉及存量的工单
+
+拆票时标注受影响的读写方、存量范围、失败行为及验收入口。需要离线迁移时单列可追踪的迁移任务，关联发布阻塞关系。主 Agent 在关单评论中列出以下证据，敏感明细只保存在受控位置。
+
+- 记录目标提交、隔离演练与回归结果、只读盘点的范围及异常数，无影响时写明依据。
+- 分开记录代码交付和上线状态。仅代码范围的子票可在其验收完成后关闭，并链接未完成的迁移任务。包含迁移或恢复老项目的工单须有正式授权、双备份校验、切换记录及逐项复验，缺失时保持打开。
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.**

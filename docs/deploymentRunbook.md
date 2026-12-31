@@ -23,7 +23,7 @@ FFmpeg 默认采用 `auto`，优先使用数据目录中的下载版，再查找
 | 外网入口（宿主既有） | cpolar `takeone` 隧道 → 宿主既有 `/etc/nginx/toonflow-public.conf`（`127.0.0.1:13002`）→ 宿主 Nginx `:80`；随机公网域名以 cpolar 在线隧道为准，不写入发布脚本 |
 | 数据库 | 复用服务器现有 `192.168.1.102:5432` 上的 `TakeOne` 库 |
 | 数据与备份 | `/data/takeone` → 容器 `/app/data`；迁移前备份在 `/data/backup/postgres/takeone-<运行ID>.dump` |
-| 版本记录 | `currentRelease`（后端 SHA）、`currentWebRelease`（前端 SHA）、`currentMigrationsHash`（Flyway 脚本集指纹） |
+| 版本记录 | `currentRelease`（后端 SHA）、`currentWebRelease`（前端 SHA）、`currentMigrationsHash`（SQL 与持久化读写代码指纹） |
 
 SSH 别名 `myServer` 的 Tailscale 域名不可解析时，沿用已核验的主机密钥从局域网连接：
 
@@ -83,9 +83,11 @@ TOONFLOW_DB_PASSWORD=<与数据库角色一致的密码>
 
 ## 3. 迁移闸门与备份
 
-`deploy.sh` 对 `apps/server/src/main/resources/db/migration` 下全部 `.sql` 排序后计算 SHA-256 指纹：
+Jenkins 和宿主使用同一份 `deploy/migrationPlan.sh`，按仓库相对路径排序，覆盖 Flyway SQL、应用配置、启动检查、服务端文件与绑定、文本编解码、对象存储、设置、声明式供应商模板、画布落位、模型字段与媒体类型，以及 Web 画布读写与设置。范围以脚本清单为准，新增入口须同步维护。目录内重构也可能触发审批。首次从旧指纹升级预期要求重新审批。
 
-- 指纹与 `currentMigrationsHash` 相同：普通发布，不改数据库结构。
+批准前核对[隔离演练和恢复清单](dataRecovery.md)。宿主构建目标镜像后，在切换和执行 SQL 前通过一次性容器运行 `--check-release-data`，允许待执行 SQL，空 public 首装跳过业务扫描。缺表、当前数据无法读取或对象不可达时停止，按受控离线方案处理后重新核验。该检查不执行迁移，正式 Compose 使用完整版本 SHA 标明发布启动，由 Flyway 校验和执行 SQL。禁止在开发环境手工模拟发布启动。
+
+- 指纹与 `currentMigrationsHash` 相同仍执行数据可读性检查。宿主自动备份仅覆盖 PostgreSQL。涉及正式数据转换时，单独完成并验证 RustFS 全量备份，确认停写、恢复点和回退权限。
 - 指纹变化或首次建立基线需要审批。损坏的指纹会阻止发布。宿主脚本收到不匹配的迁移审批时以 3 退出。
 - 确认后、切换前执行 `docker exec postgres pg_dump -Fc -U root -d TakeOne`，校验非空且 `pg_restore --list` 可读，保存为 `/data/backup/postgres/takeone-<运行ID>.dump`（权限 0600），路径写入 `lastMigrationBackup`。
 - 迁移由新版本启动时 Flyway 执行。**自动回滚只恢复上一版应用镜像与前端，不回滚数据库**；不兼容迁移需要按备份人工恢复并先停写。

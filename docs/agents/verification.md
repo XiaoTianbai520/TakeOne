@@ -39,6 +39,12 @@ Java 集成与浏览器测试只连接远程 PostgreSQL `192.168.1.102:5432/Take
 
 手选多组用 `node scripts/regression.mjs permissions consistency`。组间去重后只构建一次，同次 Maven 调用中包含 BrowserIT。分组和路径匹配集中在 [regression.mjs](../../scripts/regression.mjs)。无法分类的代码改动运行全部四组。仅文档或空选择会明确跳过，不能据此宣称测试通过。
 
+## 持久化变更
+
+先运行 `bun run test:gate` 和 `bun run ops:rehearse`。前者检查转换边界及入口接线，后者使用远程独立 Schema 和测试桶，纳入 consistency 与全量集成。发布脚本另在 Linux 运行 `bash tests/ci/site.sh` 检查审批指纹。新增历史格式要扩展[演练样本与断言](../dataRecovery.md)，只用空库新建项目不能覆盖旧项目。
+
+对获准核验的共享环境分别记录 `bun run ops:data`、`bun run ops:compat`，以及目标入口下逐项目的打开结果。SQL 尚未应用时记录版本阻塞，继续做隔离验证。
+
 ## 最终提交验证
 
 在独立工作树中指定实际目标基线和待交付的完整提交。下例验证 Web 改动，先列出差异与检查计划，再执行。仅列出计划不算通过。

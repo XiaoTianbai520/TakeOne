@@ -6,8 +6,8 @@ Java 21（虚拟线程）与 Spring Boot 3 统一提供 88 个接口，默认端
 
 ## 编译与运行
 
-在本目录执行 `mvn package -DskipTests`，然后执行 `java -jar target/server-1.0.0-SNAPSHOT.jar`。
-开发与联调只连接下方指定的远程 PostgreSQL 16，隔离验证使用独立 Schema。Flyway 执行 当前 V1 基线，管理 44 张核心表。切换分支后建议使用 `mvn clean package -DskipTests` 清除旧构建中残留的迁移脚本。
+在仓库根目录执行 `bun run dev:stack`。单独打包用 `node scripts/maven.mjs -B -ntp -f apps/server/pom.xml clean package -DskipTests`。
+开发与联调只连接指定远程 PostgreSQL 的独立 Schema。IDE、直接 JAR 和开发脚本启动默认只校验共享库，不自动执行迁移。按[本地启动说明](../../docs/agents/localDev.md)配置独立开发环境。正式切换遵循[部署手册](../../docs/deploymentRunbook.md)。
 
 | 环境变量 | 默认值 / 说明 |
 | --- | --- |
