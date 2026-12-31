@@ -375,10 +375,17 @@ async function generate(owner: Member, peer: Member, provider: Provider, request
   expect(requests).toEqual([]);
   expect((await list(peer)).total).toBe(0);
   const answer = postResponse(page, "/api/agent/answer");
-  const saving = page.waitForRequest(request => {
-    const url = new URL(request.url());
-    return request.method() === "PUT" && url.pathname === "/api/workspaces/files/write"
-      && url.searchParams.get("path") === path && request.postData()?.includes('"generation"') === true;
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method()==="PUT" && new URL(request.url()).pathname==="/api/workspaces/files/write"
+        && request.postData()?.includes('"generation"')) writes.push(request.url());
+  });
+  const saving = page.waitForResponse(async response => {
+    const url = new URL(response.url());
+    if (url.pathname!=="/api/workspaces/files/read" || url.searchParams.get("path")!==path ||
+        !url.searchParams.has("snapshot") || !response.ok()) return false;
+    const snapshot = (await response.json()).data;
+    return snapshot.fileId===approvedFile.fileId && snapshot.revision===String(Number(approvedFile.revision)+1);
   });
   await button(card, "确认生成").click();
   const receipt = await answer;
@@ -388,16 +395,18 @@ async function generate(owner: Member, peer: Member, provider: Provider, request
   await expect(button(page, "停止执行")).toBeHidden({ timeout: 30_000 });
   expect((await page.request.post("/api/agent/answer", { data: decision })).status()).toBe(404);
   expect(provider.media).toEqual([{ url: "/draw", prompt: "蓝色海面", n: 1, size: "2K" }]);
-  const persist = await saving;
-  const params = new URL(persist.url()).searchParams;
-  expect(params.get("expectedFileId")).toBe(approvedFile.fileId);
-  expect(params.get("expectedRevision")).toBe(approvedFile.revision);
-  const starting = JSON.parse(persist.postData()!).nodes.filter((n: CanvasNode) => "generation" in n.data);
+  const persist = (await (await saving).json()).data;
+  expect(writes).toEqual([]);
+  const starting = JSON.parse(persist.text).nodes.filter((n: CanvasNode) => "generation" in n.data);
   expect(starting.map((n: CanvasNode) => n.id)).toEqual([image]);
   const idempotencyKey = starting[0].data.generation.key;
   const task = await page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
   expect(task.status()).toBe(200);
-  const { status, resultFiles, resultAssets } = (await task.json()).data;
+  const { id, status, resultFiles, resultAssets } = (await task.json()).data;
+  const requestUrl = "/api/ai/media/requests/"+encodeURIComponent(idempotencyKey);
+  const registered = await page.request.get(requestUrl,{params:{projectId}});
+  expect((await registered.json()).data).toMatchObject({state:"accepted",taskId:id,fileId:approvedFile.fileId,nodeId:image});
+  expect((await peer.page.request.get(requestUrl,{params:{projectId}})).status()).toBe(404);
   expect(status).toBe("completed");
   expect(resultAssets).toHaveLength(1);
   expect(resultFiles).toHaveLength(1);

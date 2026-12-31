@@ -161,27 +161,31 @@ export async function autonomousScene(
   };
 }
 
-/** 与真实工作台相同的条件保存、预览和单件提交。仅用于没有打开工作台的契约场景。 */
+/** 按当前保存版本预览，由服务端登记和受理单件提交。仅用于没有打开工作台的契约场景。 */
 export async function submitImage(page:Page, projectId:number, path:string, nodeId="shot", replay=false) {
-  const { doc, write } = await editableCanvas(page,projectId,path);
+  const snapshot = (await (await page.request.get("/api/workspaces/files/read",{params:{projectId,path,snapshot:true}})).json()).data;
+  const doc = JSON.parse(snapshot.text);
   const target = doc.nodes.find((node:{id:string})=>node.id===nodeId);
   const {providerId,modelId,parameters} = target.data;
-  const owner = (await (await page.request.get("/api/auth/me")).json()).data.id;
-  const snapshot = (await (await page.request.get("/api/workspaces/files/read",{params:{projectId,path,snapshot:true}})).json()).data;
-  expect(JSON.parse(snapshot.text)).toEqual(doc);
   const canvasInput = {path,nodeId,fileId:snapshot.fileId,revision:snapshot.revision};
   const input = {projectId,mediaType:"image",providerId,modelId,...parameters,canvasInput};
   const preview = await page.request.post("/api/ai/media/preview",{data:input});
   await expect(preview).toBeOK();
   const idempotencyKey = crypto.randomUUID();
-  target.data.generation = {owner,key:idempotencyKey};
-  const saved = await write(doc);
-  expect(saved.fileId).toBe(canvasInput.fileId);
-  const data = {...input,...(await preview.json()).data.fields,idempotencyKey,
-    canvasInput:{...canvasInput,revision:saved.revision}};
+  const data = {...input,...(await preview.json()).data.fields,idempotencyKey};
   const post = () => page.request.post("/api/ai/media/tasks",{data});
   const tasks = await Promise.all(replay ? [post(),post()] : [post()]);
-  for (const response of tasks) await expect(response).toBeOK();
-  if (replay) expect((await tasks[1]!.json()).data.id).toBe((await tasks[0].json()).data.id);
+  const accepted = new Set<string>();
+  for (const response of tasks) {
+    await expect(response).toBeOK();
+    const {data:view} = await response.json();
+    expect(view).toMatchObject({requestId:idempotencyKey,projectId,fileId:canvasInput.fileId,nodeId,attempt:1});
+    expect(["submitting","accepted"]).toContain(view.state);
+    if (view.state==="accepted") {
+      expect(view.taskId).toBeTruthy();
+      accepted.add(view.taskId);
+    }
+  }
+  expect(accepted.size).toBe(1);
   return {projectId,idempotencyKey};
 }
