@@ -15,6 +15,7 @@ import com.toonflow.server.agent.runtime.MentionSourceService;
 import com.toonflow.server.config.RuntimeConfiguration;
 import com.toonflow.server.media.controller.MediaGenerationController;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.media.service.GenerationRequests;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
@@ -95,6 +96,11 @@ class AgentRoutingConditionTest {
         @Bean
         MediaTaskService mediaTaskService() {
             return mock(MediaTaskService.class);
+        }
+
+        @Bean
+        GenerationRequests generationRequests() {
+            return mock(GenerationRequests.class);
         }
     }
 
