@@ -545,7 +545,18 @@ class AssetBrowserTransferIntegrationTest extends AbstractServerIntegrationTest 
                 "text/plain", (long) probe.length);
         ObjectStorage.PresignedUrl expiredGet = storage.presignGet(expiryKey, Duration.ofSeconds(1), null, false);
         ObjectStorage.PresignedUrl expiredHead = storage.presignHead(expiryKey, Duration.ofSeconds(1));
-        Thread.sleep(1800);
+        // 以 RustFS 返回的时间确认三个短时 URL 均已过期，避免工作站和服务端时钟相差一秒时误判。
+        var expiry = java.util.stream.Stream.of(expiredPut.expiresAt(), expiredGet.expiresAt(), expiredHead.expiresAt())
+                .max(java.time.Instant::compareTo).orElseThrow();
+        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+        while (true) {
+            var clock = send("HEAD", headPresign.url(), Map.of("Origin", BROWSER_ORIGIN), null);
+            assertThat(clock.status()).isEqualTo(200);
+            var date = java.time.ZonedDateTime.parse(clock.header("Date"), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+            if (date.toInstant().isAfter(expiry)) break;
+            assertThat(System.nanoTime() - deadline).as("RustFS 时钟未在限定时间内超过过期时间").isNegative();
+            Thread.sleep(250);
+        }
         assertThat(send("PUT", expiredPut.url(), Map.of("Origin", BROWSER_ORIGIN, "Content-Type", "text/plain"),
                 probe).status()).isEqualTo(403);
         assertThat(send("GET", expiredGet.url(), Map.of("Origin", BROWSER_ORIGIN), null).status()).isEqualTo(403);

@@ -17,7 +17,7 @@ const suites = {
   consistency: {
     java: [
       "WorkspaceFileIntegrationTest", "AssetCopyUpdateIntegrationTest", "StorageLifecycleIntegrationTest",
-      "CompositionInputProtectionIntegrationTest", "GeneratedAssetCaptureIntegrationTest", "CanvasTextIntegrationTest", "CanvasMediaTest",
+      "CompositionInputProtectionIntegrationTest", "GeneratedAssetCaptureIntegrationTest", "MigrationRehearsalIntegrationTest", "StartupCheckTest", "CanvasTextIntegrationTest", "CanvasMediaTest",
       "CompositionIntegrationTest", "ExportIntegrationTest", "CutoverIntegrationTest", "CutoverManifestIntegrationTest",
     ],
     browser: ["appearance", "files", "script", "assistantDelivery", "placement", "references", "canvas", "canvasMedia", "cutover",

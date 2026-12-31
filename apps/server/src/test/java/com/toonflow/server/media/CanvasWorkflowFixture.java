@@ -17,10 +17,16 @@ final class CanvasWorkflowFixture {
 
     static byte[] audio(java.nio.file.Path ffmpeg, java.nio.file.Path directory, String format) throws Exception {
         var target = directory.resolve("fixture." + format);
-        var process = new ProcessBuilder(ffmpeg.toString(), "-loglevel", "error", "-f", "lavfi", "-i",
-                "anullsrc=r=24000:cl=mono", "-t", "1", "-y", target.toString()).inheritIO().start();
-        assertThat(process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-        assertThat(process.exitValue()).isZero();
+        var process = new ProcessBuilder(ffmpeg.toString(), "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                "anullsrc=r=24000:cl=mono", "-t", "1", "-y", target.toString())
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        try {
+            process.getOutputStream().close();
+            assertThat(process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)).as("生成 %s 静音样本超时", format).isTrue();
+            assertThat(process.exitValue()).isZero();
+        } finally {
+            if (process.isAlive()) process.destroyForcibly().waitFor();
+        }
         return java.nio.file.Files.readAllBytes(target);
     }
 

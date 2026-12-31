@@ -6,6 +6,7 @@ services:
   server:
     container_name: takeone-server
     image: takeone-server:${TOONFLOW_RELEASE:?release SHA is required}
+    command: ["--takeone-release=${TOONFLOW_RELEASE:?release SHA is required}"]
     init: true
     restart: unless-stopped
     # 使用宿主网络并把 Spring Boot 限制在回环地址：Nginx 从 127.0.0.1 直连后端，

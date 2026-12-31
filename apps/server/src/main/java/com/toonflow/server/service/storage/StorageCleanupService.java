@@ -229,7 +229,7 @@ public class StorageCleanupService {
         }
     }
 
-    private record Action(long id, String prefix, String multipartKey, String multipartId, OffsetDateTime repeatUntil) {
+    private record Action(long id, String prefix, String multipartKey, String multipartId, boolean repeatPending) {
     }
 
     /** 同步尝试所有清理目标；仅对象删除真实失败时返回可重试业务错误。 */
@@ -247,11 +247,14 @@ public class StorageCleanupService {
     }
 
     private void cleanLocked(String scope, long id) {
+        // 用同一次数据库取时判断重试和保留期限。清理开始时仍可上传的目标要留到期后再扫一次。
         List<Action> actions = jdbc.query("""
-                SELECT id, prefix, multipart_key, multipart_id, repeat_until FROM storage_cleanup_action
+                SELECT id, prefix, multipart_key, multipart_id,
+                       repeat_until IS NOT NULL AND repeat_until > now() AS repeat_pending
+                FROM storage_cleanup_action
                 WHERE scope = ? AND scope_id = ? AND (retry_at <= now() OR last_error IS NOT NULL) ORDER BY id
                 """, (rs, n) -> new Action(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                rs.getObject(5, OffsetDateTime.class)), scope, id);
+                rs.getBoolean("repeat_pending")), scope, id);
         for (Action action : actions) {
             RuntimeException failure = null;
             try {
@@ -279,7 +282,7 @@ public class StorageCleanupService {
                         """, code, action.id());
                 continue;
             }
-            if (action.repeatUntil() != null && action.repeatUntil().isAfter(OffsetDateTime.now())) {
+            if (action.repeatPending()) {
                 jdbc.update("""
                         UPDATE storage_cleanup_action SET retry_at = repeat_until, last_error = NULL,
                         multipart_key = NULL, multipart_id = NULL WHERE id = ?

@@ -104,6 +104,7 @@ class StorageCheck {
                         select object_key,sha256,size_bytes from workspace_file
                         union select object_key,sha256,size_bytes from workspace_file_revision
                         union select object_key,sha256,size_bytes from asset_item
+                        union select object_key,sha256,size_bytes from canvas_media where sha256 is not null
                         """)) {
                     while (rows.next()) {
                         String key = rows.getString(1);

@@ -295,7 +295,7 @@ main() {
     log "目标版本 $RELEASE；上一后端 ${PREV_RELEASE:-<无>}；上一前端 ${PREV_WEB:-<无>}"
 
     local new_hash plan migration_changed=0
-    plan=$(bash "$WORKSPACE/deploy/migrationPlan.sh" "$migrations" "$APP_ROOT/currentMigrationsHash")
+    plan=$(bash "$WORKSPACE/deploy/migrationPlan.sh" "$migrations" "$APP_ROOT/currentMigrationsHash" "$WORKSPACE")
     if [[ "$plan" == unchanged ]]; then
         new_hash=$(cat "$APP_ROOT/currentMigrationsHash")
     else
@@ -315,6 +315,9 @@ main() {
         --target backend \
         --file "$dockerfile" "$WORKSPACE"
     bash "$WORKSPACE/deploy/inspectBackend.sh" "$IMAGE_REPO:$RELEASE"
+
+    log "检查目标版本对现有画布、绑定与配置的读取能力"
+    compose_file "$WORKSPACE/deploy/compose.yaml" "$RELEASE" run --rm --no-deps -T server --check-release-data
 
     mkdir -p "$WEB_ROOT/releases"
     chmod 0755 "$WEB_ROOT" "$WEB_ROOT/releases"

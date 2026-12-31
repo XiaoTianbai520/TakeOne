@@ -51,10 +51,17 @@ function storageCheck(mode, ...args) {
   const config = parseEnv(readFileSync(".env.local", "utf8"));
   const env = { ...process.env };
   for (const key of ["STORAGE_ENDPOINT", "STORAGE_BUCKET", "STORAGE_ACCESS_KEY", "STORAGE_SECRET_KEY",
-    ...(mode === "data" ? ["DB_URL", "DB_USERNAME", "DB_PASSWORD"] : [])]) {
+    ...(["compat", "data"].includes(mode) ? ["DB_URL", "DB_USERNAME", "DB_PASSWORD"] : [])]) {
     const name = "TOONFLOW_" + key;
     if (!config[name]) throw new Error("missing " + name);
     env[name] = config[name];
+  }
+  if (mode === "compat") {
+    env.TOONFLOW_STORAGE_KEY_PREFIX = config.TOONFLOW_STORAGE_KEY_PREFIX ?? "";
+    env.TOONFLOW_STORAGE_REGION = config.TOONFLOW_STORAGE_REGION ?? "us-east-1";
+    env.TOONFLOW_STORAGE_PATH_STYLE = config.TOONFLOW_STORAGE_PATH_STYLE ?? "true";
+    run("mvn", ["-q", "-f", "apps/server/pom.xml", "clean", "package", "-DskipTests"]);
+    return run("java", ["-jar", "apps/server/target/server-1.0.0-SNAPSHOT.jar", "--check-compat"], undefined, env);
   }
   const directory = mkdtempSync(join(tmpdir(), "takeone-ops-"));
   try {
@@ -69,7 +76,7 @@ function storageCheck(mode, ...args) {
 }
 
 function main(mode) {
-  if (mode === "data") return storageCheck(mode);
+  if (mode === "data" || mode === "compat") return storageCheck(mode);
   if (!["status", "preflight", "verify"].includes(mode)) throw new Error("unknown operation");
   const host = run("ssh", ["-o", "BatchMode=yes", "myServer", "bash", "-s", "--", mode],
     readFileSync("scripts/ops/host.sh", "utf8").replaceAll("\r", ""));

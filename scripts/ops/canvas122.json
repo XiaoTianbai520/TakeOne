@@ -1,0 +1,25 @@
+{
+  "documents": {"assets/story/content.md": "已有正文\n第二行"},
+  "models": [["studio", "picture"]],
+  "images": {"assets/source.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},
+  "canvases": [
+    {
+      "toonflowCanvas":true, "viewport":{"x":12,"y":7,"zoom":1},
+      "nodes":[
+        {"id":"role","type":"work","position":{"x":20,"y":10},"data":{"kind":"role","title":"向导🌙","body":"原文\n保留换行"}},
+        {"id":"shot","type":"work","position":{"x":99,"y":39},"data":{"kind":"shot","title":"出发","body":""}}
+      ],
+      "edges":[{"id":"ref","source":"role","target":"shot"}]
+    },
+    {
+      "toonflowCanvas":true, "viewport":{"x":0,"y":0,"zoom":0.9},
+      "nodes":[
+        {"id":"story","type":"textNode","position":{"x":0,"y":0},"data":{"label":"剧本","textPath":"assets/story/content.md"}},
+        {"id":"note","type":"work","position":{"x":0,"y":400},"data":{"kind":"note","title":"天气","body":"晴"}},
+        {"id":"image","type":"imageGenerationNode","initialized":true,"position":{"x":360,"y":0},"data":{"label":"海报","prompt":"  天空\n","model":"[\"studio\",\"picture\"]","ratio":"1:1","outputs":{"image":{"value":{"url":"assets/source.png","mimeType":"image/png"}}}}},
+        {"id":"video","type":"videoGenerationNode","position":{"x":720,"y":0},"data":{"label":"成片","prompt":"出发","model":"[\"missing\",\"film\"]","duration":4}}
+      ],
+      "edges":[{"id":"ref","source":"image","target":"video","sourceHandle":"out","targetHandle":"in"}]
+    }
+  ]
+}

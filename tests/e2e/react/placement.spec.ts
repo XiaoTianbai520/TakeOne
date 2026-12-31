@@ -51,6 +51,8 @@ test("画布副本批量放入、重名和撤销", async ({ page }) => {
   const canvas = await readCanvas();
   expect(canvas.nodes.map((n: { data: { label: string } }) => n.data.label)).toEqual(["夏禾", "林川", "夏禾 1", "夏禾 2"]);
   expect(await (await page.request.get(root + canvas.nodes[0].data.outputs.image.value.url)).body()).toEqual(png);
+  // 重新打开时视口可能仍聚焦最后放入的节点，先让首个节点的操作区离开左侧工具栏。
+  await button(page, "适应画布").click();
   await button(page, "重命名 夏禾").click();
   await page.getByRole("textbox", { name: "资产名称" }).fill("林川");
   await button(page, "确定").click();

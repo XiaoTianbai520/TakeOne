@@ -75,7 +75,7 @@ pipeline {
                         docker run --rm --privileged --pid=host --network host --user 0 \
                             --entrypoint /usr/bin/nsenter myubuntu/jenkins:lts-jdk21-docker \
                             -t 1 -m -u -i -n -p -- \
-                            /bin/bash /opt/apps/takeone-ci/workspace/deploy/migrationPlan.sh "$RELEASE_WORKSPACE/apps/server/src/main/resources/db/migration" /opt/apps/takeone/currentMigrationsHash
+                            /bin/bash /opt/apps/takeone-ci/workspace/deploy/migrationPlan.sh "$RELEASE_WORKSPACE/apps/server/src/main/resources/db/migration" /opt/apps/takeone/currentMigrationsHash "$RELEASE_WORKSPACE"
                     ''').trim()
                     env.APPROVAL = 'unchanged'
                     if (plan != 'unchanged') {
@@ -83,7 +83,7 @@ pipeline {
                             error('无法确认迁移指纹')
                         }
                         timeout(time: 20, unit: 'MINUTES') {
-                            input message: "确认备份 TakeOne 并执行迁移？提交 ${env.RELEASE_SHA}，旧指纹:新指纹 ${plan}", ok: '确认备份和迁移'
+                            input message: "确认已核对存量兼容、对象备份与回退方案，允许备份数据库并切换 SQL 或业务格式？提交 ${env.RELEASE_SHA}，旧指纹:新指纹 ${plan}", ok: '确认备份和迁移'
                         }
                         sh '''#!/usr/bin/env bash
                             set -eu
