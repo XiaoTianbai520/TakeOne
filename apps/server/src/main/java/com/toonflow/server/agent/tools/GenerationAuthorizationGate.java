@@ -202,8 +202,8 @@ public final class GenerationAuthorizationGate {
             batch.add(new MediaTaskService.AgentRequest(shot.type(), payload, shot.key(), target));
         }
         var submitted = tasks.submitAgentBatch(context.userId(), context.projectId(), batch, check,
-                () -> context.canvasSession().call("canvasCommitted", Map.of("expected", revision,
-                        "committed", Long.toString(Math.incrementExact(Long.parseLong(revision))))), () -> {
+                committed -> context.canvasSession().call("canvasCommitted",
+                        Map.of("expected", revision, "committed", committed, "generation", true)), () -> {
             try {
                 if (!fileId.equals(files.stat(context.projectId(), path, context.userId()).id())) throw changed();
                 check.run();

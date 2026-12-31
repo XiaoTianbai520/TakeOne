@@ -27,13 +27,15 @@ public class GenerationInputs {
     private final MediaGenerationTaskMapper tasks;
     private final JdbcTemplate jdbc;
     private final CanvasMedia media;
+    private final GenerationRequestStore requests;
     private final ObjectStorage storage;
 
     private final ProjectAccessService projects;
     private final WorkspaceFileService files;
 
     GenerationInputs(MediaGenerationTaskMapper tasks, JdbcTemplate jdbc, CanvasMedia media, ObjectStorage storage,
-                     ProjectAccessService projects, WorkspaceFileService files) {
+                     ProjectAccessService projects, WorkspaceFileService files, GenerationRequestStore requests) {
+        this.requests = requests;
         this.projects = projects;
         this.files = files;
         this.tasks = tasks;
@@ -53,6 +55,7 @@ public class GenerationInputs {
         else projects.authorizeCanvas(task.getProjectId(), task.getUserId());
         projects.lockMembership(task.getProjectId(), task.getUserId());
         if (canvas == null) {
+            if (task.getIdempotencyKey()!=null) requests.reserve(task.getUserId(),task.getIdempotencyKey());
             tasks.insert(task);
             holdFileInputs(task);
             // hold 持有引用文件的 FOR SHARE 锁，此时复核出卡时看到的身份与摘要。

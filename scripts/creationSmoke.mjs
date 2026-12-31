@@ -50,7 +50,7 @@ export async function openCreation(page, baseUrl, theme, scenario) {
       if (pathname.endsWith("/files/read") && ["assets/story/content.md","assets/empty/content.md"].includes(searchParams.get("path"))) {
         return route.fulfill({body:body.text}).then(()=>true);
       }
-      if (scenario === "race" && pathname.endsWith("/files/write") && searchParams.get("expectedRevision") !== snapshot.revision) {
+      if ((scenario === "race" || scenario === "stalled") && pathname.endsWith("/files/write") && searchParams.get("expectedRevision") !== snapshot.revision) {
         await replay(sample("canvas").stale);
         return true;
       }
@@ -112,7 +112,8 @@ export async function openCreation(page, baseUrl, theme, scenario) {
           expect(req.method()).toBe("POST");
           expect(req.postDataJSON()).toEqual({...media.retry.request.body,revision:snapshot.revision});
           retries.push(req.postDataJSON());
-          await ok({...media.retry.response.body.data,requestId,canvasRevision:snapshot.revision});
+          if (scenario==="retryResponseLost") await route.abort();
+          else await ok({...media.retry.response.body.data,requestId,canvasRevision:snapshot.revision});
           return true;
         }
         expect(pathname).toBe(url);
@@ -149,6 +150,8 @@ export async function openCreation(page, baseUrl, theme, scenario) {
           snapshot.revision = String(Number(snapshot.revision)+1);
           snapshot.text = JSON.stringify(scene);
         }
+        // 服务端已登记，连接始终不返回。等待浏览器请求自行超时。
+        if (scenario==="stalled") return true;
         if (submits.length===1 && (scenario==="recover" || scenario.startsWith("retry"))) await route.abort();
         else if (scenario==="timeout") await route.fulfill({status:408,body:"Request Timeout"});
         else await ok({...media.submit.response.body.data,requestId:key,canvasRevision:snapshot.revision});
@@ -523,6 +526,17 @@ async function generationCheck(page,baseUrl,theme,scenario) {
     await expect(generate).toBeEnabled();
     await generate.click();
     await expect.poll(()=>submits.length).toBe(1);
+    if (scenario==="stalled") {
+      const draft = page.getByRole("textbox",{name:"创作提示词"});
+      await draft.fill("保留本地草稿");
+      await expect(page.getByText(/生成中 60%/)).toBeVisible({timeout:40000});
+      await expect(draft).toHaveValue("保留本地草稿");
+      await expect(button(page,"重试")).toHaveCount(0);
+      expect(submits).toHaveLength(1);
+      expect(retries).toHaveLength(0);
+      expect(errors).toEqual([]);
+      return;
+    }
     if (scenario.startsWith("retry")) {
       const retry = button(page,"重试");
       const withdraw = button(page,"撤回未受理请求");
@@ -530,16 +544,27 @@ async function generationCheck(page,baseUrl,theme,scenario) {
       expect(await page.evaluate(key => Object.keys(sessionStorage).some(name=>name.includes(key)),
         submits[0].idempotencyKey)).toBe(false);
       if (scenario!=="retryChanged") await expect(retry).toBeEnabled({timeout:10000});
-      if (scenario==="retryReload" || scenario==="retryOwner") {
+      if (scenario==="retryReload") {
         await page.reload();
         await select();
         await expect(retry).toBeEnabled();
       }
-      if (scenario==="retryRevision" || scenario==="retryRejected") {
+      if (scenario==="retryMoved") {
+        const from = doc().nodes[3].position;
+        const title = await page.locator('[data-id="v1"] h3').boundingBox();
+        await page.mouse.move(title.x+20,title.y+8);
+        await page.mouse.down();
+        await page.mouse.move(title.x-30,title.y+28,{steps:8});
+        await page.mouse.up();
+        await expect.poll(()=>doc().nodes[3].position).not.toEqual(from);
+        await select();
+        await expect(retry).toBeEnabled();
+      }
+      if (scenario==="retryRevision") {
         await page.getByRole("textbox",{name:"创作提示词"}).fill("新提示");
         await expect.poll(()=>doc().nodes[3].data.prompt).toBe("新提示");
       }
-      if (["retryChanged","retryRevision","retryRejected"].includes(scenario)) {
+      if (["retryChanged","retryRevision"].includes(scenario)) {
         await expect(generate).toBeEnabled();
         await expect(retry).toHaveCount(0);
         await expect(withdraw).toHaveCount(0);
@@ -557,6 +582,8 @@ async function generationCheck(page,baseUrl,theme,scenario) {
         if (scenario==="retryReload") {
           await shot(page,theme,"retry");
           await retry.press("Enter");
+        } else if (scenario==="retryResponseLost") {
+          await retry.evaluate(el => { el.click(); el.click(); });
         } else await retry.click();
         await expect(page.getByText(/生成中 60%/)).toBeVisible();
         if (scenario==="retry") expect(submits).toEqual([submits[0],submits[0]]);
@@ -1372,14 +1399,15 @@ const cases = {
   copyConflict: copyConflictCheck,
   copyWriteConflict: copyConflictCheck,
   timeout: generationCheck,
+  stalled: generationCheck,
   shared: generationCheck,
   retry: generationCheck,
-  retryRejected: generationCheck,
+  retryResponseLost: generationCheck,
   retryReload: generationCheck,
   retryChanged: generationCheck,
   retryFound: generationCheck,
   retryRevision: generationCheck,
-  retryOwner: generationCheck,
+  retryMoved: generationCheck,
   history: historyCheck,
   branch: branchCheck,
   race: generationCheck,

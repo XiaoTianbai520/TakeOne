@@ -48,7 +48,14 @@ async function run(editor: CanvasEditor, owner: number, { name, args }: Call, si
     return { fileId: editor.fileId, revision: editor.revision() };
   }
   if (name === "canvasCommitted") {
-    await editor.acceptPlacement(String(args.expected), String(args.committed));
+    if (args.generation === true) {
+      // 登记只改变服务端绑定，不应成为用户可撤销的操作。
+      await editor.refreshIfSaved(() => {
+        signal.throwIfAborted();
+        if (editor.revision() !== args.expected && editor.revision() !== args.committed) throw new Error("画布已更改");
+      });
+      if (editor.revision() !== args.committed) throw new Error("画布已更改，请重新核对");
+    } else await editor.acceptPlacement(String(args.expected), String(args.committed));
     return editor.revision();
   }
   if (name === "prepareGeneration") {

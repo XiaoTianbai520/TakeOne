@@ -120,6 +120,22 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     }
   });
 
+  it("助手登记生成标记只同步服务端版本，不能用撤销删除在途标记", async () => {
+    const saved = canvas.reload.response.body.data;
+    const files = projectFiles(8,user.id);
+    const marked = JSON.parse(saved.text);
+    marked.nodes[3].data.generation = {owner:user.id,key:"movie"};
+    files.readTextSnapshot = async () => ({...saved,text:JSON.stringify(marked),encoding:"utf-8",revision:"10"});
+    const editor = createEditor(files,"book.json",{...saved,document:JSON.parse(saved.text)});
+    vi.spyOn(api,"request").mockImplementation(async () => ok(true));
+    await canvasCall(editor,user.id,{type:"canvasCall",name:"canvasCommitted",callId:"registered",
+      args:{expected:saved.revision,committed:"10",generation:true}},new AbortController().signal);
+    expect(editor.revision()).toBe("10");
+    expect(editor.store.getState().canUndo).toBe(false);
+    await editor.undo();
+    expect(editor.store.getState().document.nodes[3].data?.generation).toEqual({owner:user.id,key:"movie"});
+  });
+
   it("审批后只确认已保存的目标，不由前端写恢复键，缺少目标时整批拒绝", async () => {
     const saved = canvas.reload.response.body.data;
     const files = projectFiles(8,user.id);

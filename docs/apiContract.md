@@ -141,7 +141,7 @@ export interface ApiResponse<T = unknown> {
 1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
 2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
 3. `POST /api/agent/answer` 的生成确认仅接收 `{projectId,sessionFile,callId,decision}`。主助手和子助手都使用主对话的 `sessionFile`。只有 `decision="approve"` 同意整批，涉及关键帧时卡片明确显示「确认使用关键帧并生成」。拒绝、取消、跳过或重放不发起新调用。版本、原文、模型、参数或参考输入变化时须重新确认。
-4. 批准后，服务端发起 checkGeneration({fileId,revision,jobs:[{nodeId,key}]})。客户端核对保存版本与目标，不写标记。服务端统一登记整批就绪节点，经 canvasCommitted 通知页面，复核授权和输入后原子受理并派发。
+4. 批准后，服务端发起 checkGeneration({fileId,revision,jobs:[{nodeId,key}]})。客户端核对保存版本与目标，不写标记。服务端统一登记整批就绪节点，经 canvasCommitted({expected,committed,generation:true}) 通知页面同步版本，复核授权和输入后原子受理并派发。
 5. generationBatchSettled({nodeIds}) 刷新服务端交付的结果。停止后系统清理未受理绑定，重开不补交。
 
 

@@ -52,9 +52,9 @@ export function useGenerationTask(node: CanvasNode) {
   const lookup = useQuery<Output>({
     queryKey,
     queryFn: async ({ signal }) => {
-      if (key) return validate(await request<Task>({ url: tasks + "/by-key", signal, params: { projectId, idempotencyKey: key } }));
+      if (key) return validate(await request<Task>({ url: tasks + "/by-key", timeout:10000, signal, params: { projectId, idempotencyKey: key } }));
       try {
-        return await request<Output>({url:tasks+"/shared-result",signal,
+        return await request<Output>({url:tasks+"/shared-result",timeout:10000,signal,
           params:{projectId,fileId:editor.fileId,path:editor.path,nodeId:node.id}});
       } catch (error) {
         // 其他成员只重读画布，自动清理后不再停留在旧节点状态。
@@ -100,7 +100,7 @@ export function useGenerationTask(node: CanvasNode) {
     if (!task || cancelling || !currentUser(owner) || terminal(task)) return;
     setCancelling(true);
     try {
-      const result = validate(await request<Task>({ method:"POST", url:tasks + "/" + encodeURIComponent(task.id) + "/cancel" }));
+      const result = validate(await request<Task>({ method:"POST", timeout:30000, url:tasks + "/" + encodeURIComponent(task.id) + "/cancel" }));
       if (!currentUser(owner)) return;
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData(queryKey, result);

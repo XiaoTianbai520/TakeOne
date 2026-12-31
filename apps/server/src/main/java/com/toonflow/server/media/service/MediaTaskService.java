@@ -77,8 +77,6 @@ public class MediaTaskService {
     @Autowired
     private org.springframework.beans.factory.ObjectProvider<GenerationRequests> recovery;
 
-    public GenerationRequests requests() { return recovery.getObject(); }
-
     private final MediaGenerationTaskMapper taskMapper;
     private final DeclarativeMediaProviderEngine providerEngine;
     private final ComfyUiWorkflowService comfyUiWorkflowService;
@@ -143,8 +141,8 @@ public class MediaTaskService {
     public record AgentRequest(String type, JsonNode payload, String key, CanvasTarget target) {}
 
     public List<MediaGenerationTask> submitAgentBatch(long user, long project, List<AgentRequest> batch,
-                                                     Runnable verify, Runnable registered, Runnable beforeDispatch) {
-        return requests().agent(user, project, batch, verify, registered, beforeDispatch);
+                                                     Runnable verify, java.util.function.Consumer<String> registered, Runnable beforeDispatch) {
+        return recovery.getObject().agent(user, project, batch, verify, registered, beforeDispatch);
     }
 
     /** 一次批准的各镜先在同一版本锁内冻结。提交事务成功后才并行派发，首个回执不能使同批其他镜头过期。 */
@@ -1208,6 +1206,10 @@ public class MediaTaskService {
     public CanvasPreview preview(long userId, long projectId, String type, JsonNode request) {
         validateTypeAndModel(type, request);
         var input = CanvasInput.resolve(workspaceFileService, objectMapper, userId, projectId, type, request);
+        return preview(userId, projectId, type, request, input);
+    }
+
+    CanvasPreview preview(long userId, long projectId, String type, JsonNode request, CanvasInput input) {
         var target = workflow(userId, type, request);
         return target == null ? providerEngine.preview(userId, projectId, type, request, input)
                 : providerEngine.workflowPreview(userId, projectId, type, request, input, target);
@@ -1289,7 +1291,7 @@ public class MediaTaskService {
                         ref.get("nodeId").textValue());
                 if (target != null && !target.equals(resolved)) throw CanvasInput.invalid();
                 target = resolved;
-            } else throw new BusinessException(409, "请先保存当前节点恢复键并重新核对输入", Map.of("code", "FILE_VERSION_CONFLICT"));
+            } else throw new BusinessException(409, "画布生成请求已变化，请重新核对输入", Map.of("code", "FILE_VERSION_CONFLICT"));
             if (canvas.data().has("outputs")) snapshot.set("previous", canvas.data().get("outputs"));
             snapshot.set("parameters", canvas.data().get("parameters"));
         }

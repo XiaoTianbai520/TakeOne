@@ -14,7 +14,7 @@ import org.springframework.stereotype.Repository;
 class GenerationRequestStore {
     record Row(long owner, String key, long project, String file, String path, String node, String type,
                String marker, UUID batch, String initial, String input, String settings, int attempt, String state,
-               String task, String revision, boolean active, boolean expired) {
+               String task, String revision, boolean active, boolean expired, boolean discarded) {
         Canvas canvas(String version) { return new Canvas(project, path, file, version); }
         boolean finished() { return task != null || state.equals("invalidated") || state.equals("expired"); }
     }
@@ -35,7 +35,7 @@ class GenerationRequestStore {
                 rs.getString("media_type"), rs.getString("marker_id"), rs.getObject("batch_id", UUID.class),
                 rs.getString("initial_digest"), rs.getString("input_digest"), rs.getString("settings_digest"), rs.getInt("attempt"),
                 rs.getString("state"), rs.getString("task_id"), rs.getString("revision"),
-                rs.getBoolean("active"), rs.getBoolean("expired"));
+                rs.getBoolean("active"), rs.getBoolean("expired"), rs.getBoolean("discarded"));
     }
 
     Row find(long owner, String key, boolean lock) {
@@ -48,6 +48,26 @@ class GenerationRequestStore {
                  WHERE r.state IN ('submitting','checking','retryable') AND inspect_at<=clock_timestamp()
                  ORDER BY inspect_at LIMIT 32
                 """, this::map);
+    }
+
+    // 普通媒体任务和画布登记共用用户键，两张表之间的唯一性由事务锁跨入口保护。
+    void reserve(long owner, String key) {
+        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, ?))", Object.class, key, owner);
+        if (find(owner,key,false)!=null) throw keyConflict();
+    }
+
+    static BusinessException keyConflict() {
+        return new BusinessException(409,"该请求已用于其他生成内容",Map.of("code","IDEMPOTENCY_CONFLICT"));
+    }
+
+    // 仅后台清理可使用当前项目所有者的写权限。原发起者已离开时不读取其模型或重建输入。
+    long inspectionWriter(Row request) {
+        return db.queryForObject("""
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM workspace_project_member m
+                                          WHERE m.project_id=p.id AND m.user_id=?)
+                            THEN ? ELSE p.owner_user_id END
+                FROM workspace_project p WHERE p.id=? FOR SHARE OF p
+                """,Long.class,request.owner(),request.owner(),request.project());
     }
 
     boolean hasTask(long owner, String key) {
@@ -106,6 +126,13 @@ class GenerationRequestStore {
                 WHERE owner_id=? AND request_key=? AND attempt=? AND marker_id=? AND task_id IS NULL
                   AND state IN ('submitting','checking','retryable')
                 """, state,row.owner(),row.key(),row.attempt(),row.marker()));
+    }
+
+    void postponeStopped(Row row, boolean discard) {
+        db.update("""
+                UPDATE generation_request SET state='checking', discarded=discarded OR ?, inspect_at=clock_timestamp()
+                WHERE owner_id=? AND request_key=? AND attempt=? AND marker_id=? AND state='submitting'
+                """,discard,row.owner(),row.key(),row.attempt(),row.marker());
     }
 
     void postpone(Row row) {

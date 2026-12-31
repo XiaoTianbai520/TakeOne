@@ -110,6 +110,34 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
         throw new AssertionError("任务未结束");
     }
 
+    private void verifyRemovedMember(TestHttp user, long project, String catalog, ObjectNode submit) throws Exception {
+        var member = registerNamed("removed", "Passw0rd!123");
+        var former = (TestHttp) member[0];
+        String members = "/api/workspaces/projects/" + project + "/members";
+        assertThat(user.request("POST",members,Map.of("username",member[1],"role","editor")).status()).isEqualTo(200);
+        assertThat(former.request("POST","/api/providers/media/add",Map.of("source",catalog)).status()).isEqualTo(200);
+        var initial = bind(cases().get("preview"),project,submit.at("/canvasInput/fileId").asText(),
+                submit.at("/canvasInput/revision").asText());
+        var preview = former.request("POST","/api/ai/media/preview",initial);
+        assertThat(preview.status()).as(preview.raw()).isEqualTo(200);
+        initial.setAll((ObjectNode)preview.data().get("fields"));
+        initial.put("idempotencyKey","removed");
+        assertThat(former.request("POST","/api/ai/media/tasks",initial).status()).isEqualTo(500);
+        String status = "/api/ai/media/requests/removed?projectId="+project;
+        assertThat(former.request("GET",status,null).dataText("state")).isEqualTo("retryable");
+        var marked = json.readTree(read(user,project).dataText("text"));
+        long id = userId(former);
+        assertThat(user.request("DELETE",members+"/"+id,null).status()).isEqualTo(200);
+        assertThat(former.request("GET",status,null).status()).isEqualTo(403);
+        bean(org.springframework.jdbc.core.JdbcTemplate.class).update(
+                "UPDATE generation_request SET inspect_at=now() WHERE owner_id=? AND request_key='removed'",id);
+        bean(com.toonflow.server.media.service.GenerationRequests.class).reconcile();
+        var saved = read(user,project);
+        ((ObjectNode) marked.at("/nodes/1/data")).remove("generation");
+        assertThat(json.readTree(saved.dataText("text"))).isEqualTo(marked);
+        submit.withObjectProperty("canvasInput").put("revision",saved.dataText("revision"));
+    }
+
     private void verifyCleanup(TestHttp user, long project, ObjectNode submit, boolean expired) throws Exception {
         var db = bean(org.springframework.jdbc.core.JdbcTemplate.class);
         String key = expired ? "expired" : "changed";
@@ -152,7 +180,7 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
 
     // 在本测试的独立 Schema 内令第一次受理事务回滚，登记与对象写入仍走真实路径。
     private TestHttp.Response interruptAndRecover(TestHttp user, TestHttp peer, long project,
-            String fileId, ObjectNode doc, ObjectNode submit) throws Exception {
+            String fileId, ObjectNode doc, ObjectNode submit, String catalog) throws Exception {
         var db = bean(org.springframework.jdbc.core.JdbcTemplate.class);
         String endpoint = "/api/ai/media/requests/make-1";
         String lookup = endpoint + "?projectId=" + project;
@@ -160,6 +188,7 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
         db.execute("ALTER TABLE generation_request ADD CONSTRAINT interrupt_first_accept "
                 + "CHECK (project_id <> " + project + " OR state <> 'accepted' OR attempt > 1)");
         try {
+            verifyRemovedMember(user,project,catalog,submit);
             verifyCleanup(user,project,submit,false);
             verifyCleanup(user,project,submit,true);
             assertThat(user.request("POST", tasks, submit).status()).isEqualTo(500);
@@ -170,6 +199,10 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(registered.dataText("state")).as(registered.raw()).isEqualTo("retryable");
         assertThat(user.request("POST", tasks, submit).dataText("state")).isEqualTo("retryable");
         assertThat(user.request("GET", tasks + "?projectId=" + project, null).data()).isEmpty();
+        var otherPayload = Map.of("projectId", project, "mediaType", "video", "providerId", "studio",
+                "modelId", "textOnly", "prompt", "另一份内容", "idempotencyKey", "make-1");
+        var duplicate = user.request("POST", tasks, otherPayload);
+        assertThat(duplicate.dataText("code")).as(duplicate.raw()).isEqualTo("IDEMPOTENCY_CONFLICT");
         var marked = json.readTree(read(user, project).dataText("text"));
         doc.setAll((ObjectNode) marked);
         ((ObjectNode) doc.at("/nodes/1/position")).put("x", 410);
@@ -180,6 +213,19 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
         var retry = Map.of("projectId", project, "path", "book.json", "fileId", fileId,
                 "revision", moved.dataText("revision"), "nodeId", "v1", "attempt", 1);
         assertThat(peer.request("POST", endpoint + "/retry", retry).status()).isEqualTo(404);
+        // 只改隔离样本的记录长度，模拟引用对象暂时无法通过完整性核验。
+        int references = db.update("UPDATE canvas_media SET size_bytes=size_bytes+1 WHERE file_id=?",fileId);
+        assertThat(references).isEqualTo(1);
+        try {
+            var unavailable = user.request("POST",endpoint+"/retry",retry);
+            assertThat(unavailable.dataText("state")).as(unavailable.raw()).isEqualTo("checking");
+            assertThat(unavailable.data().get("attempt").asInt()).isOne();
+        } finally {
+            db.update("UPDATE canvas_media SET size_bytes=size_bytes-1 WHERE file_id=?",fileId);
+        }
+        db.update("UPDATE generation_request SET inspect_at=now() WHERE project_id=? AND request_key='make-1'",project);
+        bean(com.toonflow.server.media.service.GenerationRequests.class).reconcile();
+        assertThat(user.request("GET",lookup,null).dataText("state")).isEqualTo("retryable");
         try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             var other = pool.submit(() -> user.request("POST", endpoint + "/retry", retry));
             var here = user.request("POST", endpoint + "/retry", retry);
@@ -190,6 +236,9 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
             }
         }
         var accepted = user.request("GET", lookup, null);
+        var malformed = new java.util.HashMap<String,Object>(retry);
+        malformed.put("revision", 11);
+        assertThat(user.request("POST",endpoint+"/retry",malformed).status()).isEqualTo(400);
         assertThat(user.request("POST", endpoint + "/retry", retry).dataText("taskId"))
                 .isNotBlank().isEqualTo(accepted.dataText("taskId"));
         return accepted;
@@ -279,7 +328,7 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
             String tasks = samples.at("/submit/request/url").asText();
             var submit = bind(samples.get("submit"), project, fileId, saved.dataText("revision"));
             submit.setAll((ObjectNode) preview.data().path("fields"));
-            var pending = interrupted ? interruptAndRecover(user, peer, project, fileId, doc, submit)
+            var pending = interrupted ? interruptAndRecover(user, peer, project, fileId, doc, submit, catalog)
                     : user.request("POST", tasks, submit);
             target = (ObjectNode) doc.at("/nodes/1/data");
             assertThat(pending.status()).as(pending.raw()).isEqualTo(200);

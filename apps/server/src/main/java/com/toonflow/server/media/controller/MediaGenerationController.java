@@ -10,6 +10,7 @@ import com.toonflow.server.media.service.CanvasPreview;
 import com.toonflow.server.media.service.ComfyUiWorkflowExecutionService;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
+import com.toonflow.server.media.service.GenerationRequests;
 import com.toonflow.server.proxy.ProxyRequests;
 import com.toonflow.server.proxy.UserStreamRegistry;
 import com.toonflow.server.proxy.WorkspaceGuard;
@@ -51,6 +52,7 @@ public class MediaGenerationController {
 
     private final DeclarativeMediaProviderEngine providerEngine;
     private final MediaTaskService taskService;
+    private final GenerationRequests generation;
     private final WorkspaceGuard workspaceGuard;
     private final ProxyRequests requests;
     private final ObjectMapper objectMapper;
@@ -59,6 +61,7 @@ public class MediaGenerationController {
     public MediaGenerationController(
             DeclarativeMediaProviderEngine providerEngine,
             MediaTaskService taskService,
+            GenerationRequests generation,
             WorkspaceGuard workspaceGuard,
             ProxyRequests requests,
             ObjectMapper objectMapper,
@@ -66,6 +69,7 @@ public class MediaGenerationController {
         this.streams = streams;
         this.providerEngine = providerEngine;
         this.taskService = taskService;
+        this.generation = generation;
         this.workspaceGuard = workspaceGuard;
         this.requests = requests;
         this.objectMapper = objectMapper;
@@ -197,21 +201,21 @@ public class MediaGenerationController {
         String mediaType = body.path("mediaType").asText("");
         String idempotencyKey = body.path("idempotencyKey").isTextual()
                 ? body.path("idempotencyKey").textValue() : request.getHeader("Idempotency-Key");
-        if (body.has("canvasInput")) return ApiResponse.success(taskService.requests().submit(access, body));
+        if (body.has("canvasInput")) return ApiResponse.success(generation.submit(access, body));
         return ApiResponse.success(taskService.submitAsync(
                 access.userId(), access.projectId(), mediaType, body, idempotencyKey));
     }
 
     @GetMapping("/api/ai/media/requests/{id}")
     public ApiResponse<?> generationRequest(@PathVariable String id, @RequestParam long projectId, HttpServletRequest request) {
-        return ApiResponse.success(taskService.requests().status(workspaceGuard.requireCanvas(projectId, request), id));
+        return ApiResponse.success(generation.status(workspaceGuard.requireCanvas(projectId, request), id));
     }
 
     @PostMapping("/api/ai/media/requests/{id}/retry")
     public ApiResponse<?> retryRequest(@PathVariable String id, HttpServletRequest request) throws IOException {
         var body = requests.object(requests.body(request, MAX_BODY_BYTES));
         var access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
-        return ApiResponse.success(taskService.requests().retry(access, id, body));
+        return ApiResponse.success(generation.retry(access, id, body));
     }
 
     /** 页面重载可能丢失提交响应。只查询同一项目内本人已提交的任务，绝不触发入队。 */

@@ -6,6 +6,7 @@ CREATE TABLE generation_request (
     node_id text NOT NULL,
     media_type text NOT NULL CHECK (media_type IN ('image','video','audio')),
     batch_id uuid,
+    discarded boolean NOT NULL DEFAULT false,
     marker_id varchar(36) NOT NULL,
     attempt integer NOT NULL DEFAULT 1 CHECK (attempt > 0),
     initial_digest char(64),

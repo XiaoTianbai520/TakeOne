@@ -63,7 +63,7 @@ export function useGenerationRecovery(node:CanvasNode, owner:number) {
     queryFn:async ({signal}):Promise<View | {state:"absent"|"changed"}> => {
       let view:View;
       try {
-        view = await request<View>({url,signal,params:{projectId}});
+        view = await request<View>({url,signal,timeout:10000,params:{projectId}});
       } catch (reason) {
         if (!missing(reason)) throw reason;
         // 查不到请求时先核对真实文件。保留标记的 404 不能开放重试。
@@ -80,11 +80,21 @@ export function useGenerationRecovery(node:CanvasNode, owner:number) {
       }
       if (packet || view.state==="invalidated" || view.state==="expired" ||
           (view.state==="retryable" && view.canvasRevision!==revision)) {
-        await editor.refreshIfSaved(() => {
-          signal.throwIfAborted();
-          if (!current()) throw new Error("画布已更改");
-        });
-        if (packet && current() && view.canvasRevision===editor.revision()) return {state:"changed"};
+        // 本地未保存或重读失败不能阻止跟踪已受理的任务。
+        if (view.state==="accepted" && !revision) return view;
+        try {
+          await editor.refreshIfSaved(() => {
+            signal.throwIfAborted();
+            if (!current()) throw new Error("画布已更改");
+          });
+        } catch (error) {
+          if (view.state==="accepted" && current() && !signal.aborted) return view;
+          throw error;
+        }
+        if (packet && current() && view.canvasRevision===editor.revision()) {
+          if (view.state==="accepted") void queryClient.invalidateQueries({queryKey:["generationHistory",owner]});
+          return {state:"changed"};
+        }
       }
       return view;
     },
@@ -102,7 +112,7 @@ export function useGenerationRecovery(node:CanvasNode, owner:number) {
     setMessage("");
     if (first) setLocal(first);
     try {
-      await request({method:"POST",url:first ? "/api/ai/media/tasks" : url+"/retry",
+      await request({method:"POST",timeout:30000,url:first ? "/api/ai/media/tasks" : url+"/retry",
         data:first?.data ?? {...editor.identity(),nodeId:id,attempt}});
     } catch (error) {
       const status = axios.isAxiosError(error) && error.response?.status;
