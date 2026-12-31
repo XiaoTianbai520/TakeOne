@@ -121,6 +121,17 @@
             <id>takeone-dev</id>
             <build>
                 <directory>${project.basedir}/../../.tmp/dev-stack/target</directory>
+                <plugins>
+                    <plugin>
+                        <groupId>org.springframework.boot</groupId>
+                        <artifactId>spring-boot-maven-plugin</artifactId>
+                        <configuration>
+                            <systemPropertyVariables>
+                                <takeone.local>true</takeone.local>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                </plugins>
             </build>
         </profile>
     </profiles>

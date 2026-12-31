@@ -105,11 +105,7 @@ public class SettingsService {
     public JsonNode save(long userId, JsonNode body) {
         require(body != null && body.isObject() && body.path("settings").isObject());
         ObjectNode settings = ((ObjectNode) body.get("settings")).deepCopy();
-        validateSettings(settings);
-        if (settings.path("general").has("nodeMenu")) {
-            validateNodeMenu(settings.get("general").get("nodeMenu"), "settings.general.nodeMenu", 1, new HashSet<>());
-        }
-        List<AiLanguageProvider> languages = parseLanguages(settings.path("providers"));
+        List<AiLanguageProvider> languages = validatePersisted(settings);
         saveLock.lock();
         try {
             return Objects.requireNonNull(
@@ -117,6 +113,15 @@ public class SettingsService {
         } finally {
             saveLock.unlock();
         }
+    }
+
+    /** 只验证结构，不执行模型调用或写入用户配置。 */
+    public static List<AiLanguageProvider> validatePersisted(ObjectNode settings) {
+        validateSettings(settings);
+        if (settings.path("general").has("nodeMenu")) {
+            validateNodeMenu(settings.get("general").get("nodeMenu"), "settings.general.nodeMenu", 1, new HashSet<>());
+        }
+        return parseLanguages(settings.path("providers"));
     }
 
     private ObjectNode saveSettings(long userId, ObjectNode settings, List<AiLanguageProvider> languages) {
@@ -203,7 +208,7 @@ public class SettingsService {
             "helloCompleted", "agentSystemPrompt", "general", "personalization", "mediaProviders",
             "providers", "ui", "privacy", "stores", "documentExtensions", "documentExtensionConfigs");
 
-    private void validateSettings(ObjectNode settings) {
+    private static void validateSettings(ObjectNode settings) {
         settings.fieldNames().forEachRemaining(key -> {
             if (!SETTINGS_KEYS.contains(key)) {
                 throw new BusinessException(400, "不支持的设置字段：" + key, null);
@@ -236,7 +241,7 @@ public class SettingsService {
         });
     }
 
-    private List<AiLanguageProvider> parseLanguages(JsonNode value) {
+    private static List<AiLanguageProvider> parseLanguages(JsonNode value) {
         List<AiLanguageProvider> providers = new ArrayList<>();
         if (value.isMissingNode()) {
             return providers;
@@ -303,7 +308,7 @@ public class SettingsService {
         return models;
     }
 
-    private void validateNodeMenu(JsonNode items, String path, int depth, Set<String> ids) {
+    private static void validateNodeMenu(JsonNode items, String path, int depth, Set<String> ids) {
         require(items.isArray() && depth <= 3);
         int index = 0;
         for (JsonNode item : items) {
@@ -325,14 +330,14 @@ public class SettingsService {
         }
     }
 
-    private String requiredText(JsonNode value, String key, int maxLength) {
+    private static String requiredText(JsonNode value, String key, int maxLength) {
         require(value.path(key).isTextual());
         String text = value.get(key).textValue();
         require(!text.isBlank() && text.length() <= maxLength);
         return text;
     }
 
-    private String optionalText(JsonNode value, String key, String fallback, int maxLength) {
+    private static String optionalText(JsonNode value, String key, String fallback, int maxLength) {
         if (!value.has(key)) {
             return fallback;
         }
@@ -340,7 +345,7 @@ public class SettingsService {
         return value.get(key).textValue();
     }
 
-    private void require(boolean valid) {
+    private static void require(boolean valid) {
         if (!valid) {
             throw new BusinessException(400, "参数错误", null);
         }

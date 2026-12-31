@@ -110,6 +110,9 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
                 """;
         String before = db.queryForObject(records, String.class, user);
         assertThat(before).contains("inputPricePer1M", "unitPrice");
+        var audit = new com.toonflow.server.service.workspacefile.CompatibilityAudit(
+                bean(javax.sql.DataSource.class), bean(ObjectStorage.class));
+        audit.inspect().requirePass();
         var settings = (com.fasterxml.jackson.databind.node.ObjectNode) userA.request("GET", "/api/settings/get", null).data();
         assertThat(settings.toString()).doesNotContain("pricing", "unitPrice").contains("alice-key", "aliceMedia");
         settings.putObject("ui").put("theme", "dark");

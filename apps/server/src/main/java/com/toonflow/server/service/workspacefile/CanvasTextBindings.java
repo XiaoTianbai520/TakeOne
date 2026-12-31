@@ -10,10 +10,19 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 /** 一份正文或导入原件只能属于一张画布的一个节点。路径定位，文件 ID 决定身份。 */
 final class CanvasTextBindings {
     private record Slot(String node, String role) {}
+    private enum Mode { AUDIT, VERIFY, BIND }
 
     private CanvasTextBindings() {}
 
     static void verify(NamedParameterJdbcTemplate jdbc, String canvas, JsonNode document, boolean bind) {
+        check(jdbc, canvas, document, bind ? Mode.BIND : Mode.VERIFY);
+    }
+
+    static void audit(NamedParameterJdbcTemplate jdbc, String canvas, JsonNode document) {
+        check(jdbc, canvas, document, Mode.AUDIT);
+    }
+
+    private static void check(NamedParameterJdbcTemplate jdbc, String canvas, JsonNode document, Mode mode) {
         var paths = new TreeMap<String, Slot>();
         for (var node : document.path("nodes")) {
             var data = node.path("data");
@@ -30,12 +39,12 @@ final class CanvasTextBindings {
         jdbc.query("""
                 SELECT w.id, w.logical_path FROM workspace_file c JOIN workspace_file w ON w.project_id=c.project_id
                 WHERE c.id=:canvas AND c.deleted_at IS NULL AND w.deleted_at IS NULL AND w.kind='document'
-                  AND w.logical_path IN (:paths) ORDER BY w.id FOR SHARE OF w
-                """, Map.of("canvas", canvas, "paths", paths.keySet()), row -> {
+                  AND w.logical_path IN (:paths) ORDER BY w.id
+                """ + (mode == Mode.AUDIT ? "" : " FOR SHARE OF w"), Map.of("canvas", canvas, "paths", paths.keySet()), row -> {
             expected.put(paths.get(row.getString(2)), row.getString(1));
         });
         if (expected.size() != paths.size()) throw TextSource.conflict();
-        if (bind) {
+        if (mode == Mode.BIND) {
             var entries = paths.values().stream().map(slot -> new MapSqlParameterSource()
                     .addValue("canvas", canvas).addValue("node", slot.node()).addValue("role", slot.role())
                     .addValue("document", expected.get(slot))).toArray(MapSqlParameterSource[]::new);

@@ -106,6 +106,11 @@ public class DeclarativeMediaProviderEngine {
 
     /** 校验声明式供应商 JSON 模板并返回标准化元数据（含 SHA-256 revision）。 */
     public ValidatedProvider validateTemplate(String source) {
+        return validateTemplate(objectMapper, source, this::validateExternalUrl);
+    }
+
+    private static ValidatedProvider validateTemplate(ObjectMapper objectMapper, String source,
+                                                      java.util.function.Consumer<String> checkUrl) {
         if (source == null || source.isBlank()) {
             throw new BusinessException(400, "供应商模板不能为空", null);
         }
@@ -139,7 +144,7 @@ public class DeclarativeMediaProviderEngine {
         if (baseUrl.isEmpty()) {
             throw new BusinessException(400, "供应商模板缺少 baseUrl", null);
         }
-        validateExternalUrl(baseUrl);
+        checkUrl.accept(baseUrl);
 
         requireHttpTemplate(root);
         MediaInputs.rejectClaims(root);
@@ -148,9 +153,9 @@ public class DeclarativeMediaProviderEngine {
             throw new BusinessException(400, "供应商模板至少需要配置一个 endpoints（image/video/audio）", null);
         }
 
-        ArrayNode normalizedModels = normalizeModels(root.get("models"));
-        if (root.has("overseasBaseUrl")) validateExternalUrl(root.path("overseasBaseUrl").asText());
-        root.path("endpoints").forEach(this::validateInputFormat);
+        ArrayNode normalizedModels = normalizeModels(objectMapper, root.get("models"));
+        if (root.has("overseasBaseUrl")) checkUrl.accept(root.path("overseasBaseUrl").asText());
+        endpoints.forEach(DeclarativeMediaProviderEngine::validateInputFormat);
         if (root.has("modelEndpoints")) {
             if (!root.get("modelEndpoints").isObject()) {
                 throw new BusinessException(400, "modelEndpoints 必须为对象", null);
@@ -161,7 +166,7 @@ public class DeclarativeMediaProviderEngine {
                         || endpoint.path("path").asText().isBlank()) {
                     throw new BusinessException(400, "modelEndpoints 中存在无效模型端点：" + entry.getKey(), null);
                 }
-                if (endpoint.has("baseUrl")) validateExternalUrl(endpoint.path("baseUrl").asText());
+                if (endpoint.has("baseUrl")) checkUrl.accept(endpoint.path("baseUrl").asText());
                 validateInputFormat(endpoint);
             });
         }
@@ -170,7 +175,7 @@ public class DeclarativeMediaProviderEngine {
         return new ValidatedProvider(id, fileName, label, baseUrl, revision, normalizedModels, root);
     }
 
-    private void validateInputFormat(JsonNode endpoint) {
+    private static void validateInputFormat(JsonNode endpoint) {
         if (endpoint.has("inputFormat") && !Set.of("apiMart", "mediaContent", "modelVerseImage")
                 .contains(endpoint.path("inputFormat").asText())) {
             throw new BusinessException(400, "不支持的 inputFormat", null);
@@ -949,8 +954,20 @@ public class DeclarativeMediaProviderEngine {
     }
 
     private JsonNode parseStoredTemplate(AiMediaProvider provider) {
+        return parseStoredTemplate(objectMapper, provider.getSourceCode());
+    }
+
+    /** 仅复用声明式模板和可见模型的结构约束，不访问供应商。 */
+    public static String validateStored(ObjectMapper mapper, String source, JsonNode models) {
+        var guard = new MediaNetworkGuard(false);
+        var template = validateTemplate(mapper, source, url -> guard.validateGenericHttpUrl(url, false));
+        normalizeModels(mapper, models);
+        return template.id();
+    }
+
+    private static JsonNode parseStoredTemplate(ObjectMapper objectMapper, String source) {
         try {
-            JsonNode node = provider.getSourceCode() == null ? null : objectMapper.readTree(provider.getSourceCode());
+            JsonNode node = source == null ? null : objectMapper.readTree(source);
             if (node == null || !node.isObject()) {
                 throw new BusinessException(400, "媒体供应商模板必须为声明式 JSON 对象", null);
             }
@@ -969,7 +986,7 @@ public class DeclarativeMediaProviderEngine {
         }
     }
 
-    private ArrayNode normalizeModels(JsonNode rawModels) {
+    private static ArrayNode normalizeModels(ObjectMapper objectMapper, JsonNode rawModels) {
         ArrayNode array = objectMapper.createArrayNode();
         if (rawModels == null || rawModels.isNull()) {
             return array;
@@ -1148,7 +1165,7 @@ public class DeclarativeMediaProviderEngine {
     /** 安装时校验过的模板及已保存的个人模型是能力边界，编辑列表只能改名或选取子集。 */
     public void validateModelSelection(AiMediaProvider existing, JsonNode models) {
         JsonNode declared = parseStoredTemplate(existing).path("models");
-        for (JsonNode model : normalizeModels(models)) {
+        for (JsonNode model : normalizeModels(objectMapper, models)) {
             String id = model.path("id").asText();
             JsonNode original = findModel(existing.getModels(), id);
             if (original == null) original = findModel(declared, id);

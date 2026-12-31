@@ -14,15 +14,20 @@ final class CanvasSources {
     private CanvasSources() {}
 
     private record Key(String node, String media) {}
+    private enum Mode { AUDIT, VERIFY, SAVE }
     private record Binding(long version, String mime, Long duration, boolean composed, String job, boolean active) {}
 
     static void verify(NamedParameterJdbcTemplate jdbc, String file, Iterable<JsonNode> nodes) {
-        check(jdbc, file, nodes, false);
+        check(jdbc, file, nodes, Mode.VERIFY);
+    }
+
+    static void audit(NamedParameterJdbcTemplate jdbc, String file, Iterable<JsonNode> nodes) {
+        if (!check(jdbc, file, nodes, Mode.AUDIT).isEmpty()) throw invalid();
     }
 
     static void reconcile(NamedParameterJdbcTemplate jdbc, String file, Iterable<JsonNode> nodes, JsonNode before) {
         if (before != null) bindCopies(jdbc, file, nodes, before);
-        var kept = check(jdbc, file, nodes, true);
+        var kept = check(jdbc, file, nodes, Mode.SAVE);
         var changes = new ArrayList<Object[]>();
         kept.forEach((key, current) -> changes.add(new Object[]{current, file, key.node(), key.media()}));
         if (!changes.isEmpty()) {
@@ -75,7 +80,7 @@ final class CanvasSources {
     }
 
     private static Map<Key, Boolean> check(NamedParameterJdbcTemplate jdbc, String file, Iterable<JsonNode> nodes,
-                                             boolean saving) {
+                                           Mode mode) {
         var held = new HashMap<Key, Binding>();
         jdbc.query("""
                 SELECT b.node_id,m.media_id,m.result_version,m.mime_type,m.duration_ms,m.composed,
@@ -83,8 +88,8 @@ final class CanvasSources {
                 FROM canvas_result_binding b JOIN canvas_media m USING (file_id,media_id)
                 WHERE b.file_id=:file AND (b.undo_until IS NULL OR b.undo_until>now())
                   AND (m.undo_until IS NULL OR m.undo_until>now())
-                ORDER BY b.node_id,m.media_id FOR SHARE OF b,m
-                """, Map.of("file", file), row -> {
+                ORDER BY b.node_id,m.media_id
+                """ + (mode == Mode.AUDIT ? "" : " FOR SHARE OF b,m"), Map.of("file", file), row -> {
             held.put(new Key(row.getString(1), row.getString(2)), new Binding(row.getLong(3), row.getString(4),
                     row.getObject(5, Long.class), row.getBoolean(6), row.getString(7), row.getBoolean(8)));
         });
@@ -101,7 +106,7 @@ final class CanvasSources {
             if (id == null || !value.path("url").asText("").equals(CanvasMedia.PREFIX + id)) throw invalid();
             var key = new Key(node.get("id").textValue(), id);
             var binding = held.get(key);
-            if (binding == null || !binding.active() && !saving || !value.path("version").isIntegralNumber()
+            if (binding == null || !binding.active() && mode != Mode.SAVE || !value.path("version").isIntegralNumber()
                     || !value.path("version").canConvertToLong() || value.path("version").longValue() != binding.version()) {
                 throw CanvasMedia.changed();
             }
