@@ -1,0 +1,300 @@
+package com.toonflow.server.media.service;
+
+import static com.toonflow.server.media.service.GenerationRequestStore.conflict;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.toonflow.server.common.BusinessException;
+import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.media.service.GenerationRequestStore.Row;
+import com.toonflow.server.media.service.MediaTaskService.AgentRequest;
+import com.toonflow.server.media.service.MediaTaskService.CanvasTarget;
+import com.toonflow.server.service.workspace.ProjectAccess;
+import com.toonflow.server.service.workspacefile.CanvasInput;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
+import com.toonflow.server.service.workspacefile.CanvasMentions;
+import com.toonflow.server.service.workspacefile.TextSource.Canvas;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService;
+import com.toonflow.server.service.workspacefile.WorkspaceFileService.LockedCanvas;
+import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** 画布请求先持久登记，再在独立事务中受理。轮询和超时核对绝不提交任务。 */
+@Service
+public class GenerationRequests {
+    public record View(String requestId, long projectId, String fileId, String nodeId, String canvasRevision,
+                       int attempt, String state, @com.fasterxml.jackson.annotation.JsonInclude(
+                       com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String taskId) {}
+    private record Work(Row row, ObjectNode payload) {}
+    private final GenerationRequestStore store;
+    private final WorkspaceFileService files;
+    private final CanvasMedia media;
+    private final MediaTaskService tasks;
+    private final ObjectMapper json;
+    private final TransactionTemplate tx;
+    private final java.util.concurrent.ScheduledExecutorService heartbeat =
+            Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
+
+    GenerationRequests(GenerationRequestStore store, WorkspaceFileService files, CanvasMedia media,
+                       MediaTaskService tasks, ObjectMapper json, org.springframework.transaction.PlatformTransactionManager manager) {
+        this.store = store;
+        this.files = files;
+        this.media = media;
+        this.tasks = tasks;
+        this.json = json;
+        this.tx = new TransactionTemplate(manager);
+    }
+
+    @PreDestroy
+    void close() { heartbeat.shutdownNow(); }
+
+    private static String key(String key) {
+        if (key == null || !key.matches("[A-Za-z0-9_.:-]{1,128}")) throw CanvasInput.invalid();
+        return key;
+    }
+
+    private static String version(JsonNode ref) {
+        String value = ref.path("revision").textValue();
+        if (value == null || !value.matches("[1-9][0-9]{0,17}")) throw CanvasInput.invalid();
+        return value;
+    }
+
+    private Row owned(ProjectAccess access, String id) {
+        Row row = store.find(access.userId(),key(id),false);
+        if (row == null || row.project() != access.projectId())
+            throw new BusinessException(404,"未找到生成请求",Map.of("code","NOT_FOUND"));
+        return row;
+    }
+
+    public View status(ProjectAccess access, String id) {
+        Row r = owned(access,id);
+        var state = (r.state().equals("submitting") && !r.active() || r.state().equals("retryable") && r.expired())
+                ? "checking" : r.state();
+        return new View(r.key(),r.project(),r.file(),r.node(),r.revision(),r.attempt(),state,r.task());
+    }
+
+    public View submit(ProjectAccess access, JsonNode body) {
+        String id = key(body.path("idempotencyKey").textValue());
+        String type = body.path("mediaType").asText();
+        MediaTaskService.validateTypeAndModel(type,body);
+        String initial = GenerationContent.digest(body);
+        var ref = body.path("canvasInput");
+        String node = ref.path("nodeId").textValue();
+        if (node == null || node.isBlank()) throw CanvasInput.invalid();
+        var target = new Canvas(access.projectId(),ref.path("path").textValue(),ref.path("fileId").textValue(),version(ref));
+        long owner = access.userId();
+        var previous = store.find(owner,id,false);
+        if (previous != null) return replay(access,id,initial,previous);
+        List<Work> work;
+        try {
+            work = register(owner,target,List.of(new AgentRequest(type,body,id,
+                    new CanvasTarget(target.path(),target.fileId(),Long.parseLong(target.revision()),node))),false);
+        } catch (BusinessException failure) {
+            var concurrent = store.find(owner,id,false);
+            if (concurrent != null) return replay(access,id,initial,concurrent);
+            throw failure;
+        }
+        execute(work,false,() -> {},() -> {},null);
+        return status(access,id);
+    }
+
+    private View replay(ProjectAccess access,String id,String digest,Row row) {
+        if (row.project()!=access.projectId() || !digest.equals(row.initial()))
+            throw new BusinessException(409,"该请求已用于其他生成内容",Map.of("code","IDEMPOTENCY_CONFLICT"));
+        return status(access,id);
+    }
+
+    List<MediaGenerationTask> agent(long user,long project,List<AgentRequest> batch,Runnable verify,Runnable registered,Runnable dispatch) {
+        verify.run();
+        var ref = batch.getFirst().target();
+        var target = new Canvas(project,ref.path(),ref.fileId(),Long.toString(ref.revision()));
+        return execute(register(user,target,batch,true),true,verify,registered,dispatch);
+    }
+
+    private List<Work> register(long owner,Canvas target,List<AgentRequest> batch,boolean agent) {
+        return tx.execute(ignored -> {
+            var locked = files.lockGeneration(target,owner);
+            var nodes = CanvasMentions.validate(locked.document());
+            var inputs = new ArrayList<String>();
+            for (var request : batch) {
+                var ref = request.target();
+                if (!target.fileId().equals(ref.fileId()) || !target.path().equals(ref.path())
+                        || ref.revision()!=Long.parseLong(target.revision())) throw conflict();
+                if (store.hasTask(owner,request.key())) throw conflict();
+                var node = nodes.get(ref.nodeId());
+                if (node == null) throw conflict();
+                var input = CanvasInput.resolve(files,json,owner,target.projectId(),request.type(),request.payload());
+                var preview = tasks.preview(owner,target.projectId(),request.type(),request.payload());
+                preview.verify(request.payload());
+                inputs.add(GenerationContent.fingerprint(input,preview));
+                var data = (ObjectNode)node.get("data");
+                if (data.has("generation")) {
+                    try {
+                        if (!tasks.canRetry(owner,target.projectId(),target.path(),target.fileId(),ref.nodeId())) throw conflict();
+                    } catch (IOException e) { throw conflict(); }
+                }
+                data.putObject("generation").put("owner",owner).put("key",key(request.key()));
+            }
+            var revision = files.saveGeneration(locked,owner);
+            var group = agent ? UUID.randomUUID() : null;
+            var work = new ArrayList<Work>();
+            for (var request : batch) {
+                var node = request.target().nodeId();
+                var row = store.insert(owner,request.key(),target,node,request.type(),media.markerId(target.fileId(),node),
+                        group,GenerationContent.digest(request.payload()),inputs.get(work.size()),
+                        GenerationContent.settings(nodes.get(node)));
+                ObjectNode payload = request.payload().deepCopy();
+                payload.withObjectProperty("canvasInput").put("revision",revision);
+                work.add(new Work(row,payload));
+            }
+            return work;
+        });
+    }
+
+    private List<MediaGenerationTask> execute(List<Work> work,boolean agent,Runnable verify,Runnable registered,Runnable dispatch) {
+        var first = work.getFirst().row();
+        var heartbeatTask = heartbeat.scheduleAtFixedRate(() -> {
+            try { store.renew(first); }
+            catch (RuntimeException failure) {
+                LoggerFactory.getLogger(getClass()).warn("生成请求暂时无法续期，将重新核对有效期");
+            }
+        },20,20,TimeUnit.SECONDS);
+        try {
+            registered.run();
+            return tx.execute(ignored -> {
+                verify.run();
+                var locked = files.lockGeneration(first.canvas(first.revision()),first.owner());
+                var requests = new ArrayList<AgentRequest>();
+                for (var item : work) {
+                    var r = item.row();
+                    if (!bound(locked,r) || !settingsMatch(locked,r)) throw conflict();
+                    var input = CanvasInput.resolve(files,json,r.owner(),r.project(),r.type(),item.payload());
+                    var preview = tasks.preview(r.owner(),r.project(),r.type(),item.payload());
+                    if (!r.input().equals(GenerationContent.fingerprint(input,preview))) throw conflict();
+                    requests.add(new AgentRequest(r.type(),item.payload(),r.key(),
+                            new CanvasTarget(r.path(),r.file(),Long.parseLong(r.revision()),r.node())));
+                }
+                var result = tasks.submitRegistered(first.owner(),first.project(),requests,agent,verify,dispatch);
+                for (int i=0;i<work.size();i++) store.accept(work.get(i).row(),result.get(i).getId());
+                return result;
+            });
+        } catch (RuntimeException failure) {
+            boolean interrupted = Thread.interrupted();
+            for (var item : work) {
+                try { inspect(item.row(),true,agent); }
+                catch (RuntimeException error) { failure.addSuppressed(error); }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            throw failure;
+        } finally { heartbeatTask.cancel(false); }
+    }
+
+    private boolean bound(LockedCanvas locked, Row row) {
+        var node = CanvasMentions.validate(locked.document()).get(row.node());
+        return node != null && row.type().equals(CanvasMentions.outputOf(node))
+                && row.owner()==node.at("/data/generation/owner").asLong()
+                && row.key().equals(node.at("/data/generation/key").textValue())
+                && row.marker().equals(media.markerId(row.file(),row.node()));
+    }
+
+    private boolean settingsMatch(LockedCanvas locked, Row row) {
+        var node = CanvasMentions.validate(locked.document()).get(row.node());
+        return row.settings().equals(GenerationContent.settings(node));
+    }
+
+    private ObjectNode rebuild(Row row, LockedCanvas locked) {
+        if (!settingsMatch(locked,row)) return null;
+        var target = locked.identity();
+        var node = CanvasMentions.validate(locked.document()).get(row.node());
+        var data = node.get("data");
+        ObjectNode body = json.createObjectNode().put("projectId",row.project()).put("mediaType",row.type())
+                .put("idempotencyKey",row.key());
+        body.set("providerId",data.path("providerId"));
+        body.set("modelId",data.path("modelId"));
+        if (data.path("parameters").isObject()) body.setAll((ObjectNode)data.get("parameters"));
+        body.putObject("canvasInput").put("path",target.path()).put("fileId",row.file())
+                .put("revision",target.revision()).put("nodeId",row.node());
+        if (!data.has("providerId") || data.path("prompt").asText().isBlank()) return null;
+        var input = CanvasInput.expand(files,row.owner(),row.project(),row.file(),target.revision(),
+                locked.document(),row.node(),row.type());
+        var preview = tasks.preview(row.owner(),row.project(),row.type(),body);
+        if (!row.input().equals(GenerationContent.fingerprint(input,preview))) return null;
+        return body.setAll(preview.fields());
+    }
+
+    public View retry(ProjectAccess access,String id,JsonNode body) {
+        if (!Set.of("projectId","path","fileId","revision","nodeId","attempt").equals(
+                body.properties().stream().map(Map.Entry::getKey).collect(java.util.stream.Collectors.toSet()))
+                || !body.path("attempt").isIntegralNumber() || !body.get("attempt").canConvertToInt()
+                || body.get("attempt").intValue()<1) throw CanvasInput.invalid();
+        Row seen = owned(access,id);
+        if (!seen.node().equals(body.path("nodeId").textValue()) || !seen.path().equals(body.path("path").textValue())
+                || !seen.file().equals(body.path("fileId").textValue())) throw conflict();
+        if (seen.finished()) return status(access,id);
+        var revision = version(body);
+        Work work = tx.execute(ignored -> {
+            var locked = files.lockGeneration(seen.canvas(null),seen.owner());
+            var row = store.find(seen.owner(),id,true);
+            if (!"retryable".equals(row.state()) || row.attempt()!=body.get("attempt").intValue()) return null;
+            if (!revision.equals(locked.identity().revision()) || store.hasTask(seen.owner(),id)) throw conflict();
+            if (!bound(locked,row) || row.expired()) {
+                clear(locked,row);
+                return null;
+            }
+            var payload = rebuild(row,locked);
+            if (payload == null) {
+                clear(locked,row);
+                return null;
+            }
+            return new Work(store.rotate(row),payload);
+        });
+        if (work!=null) execute(List.of(work),false,() -> {},() -> {},null);
+        return status(access,id);
+    }
+
+    private void clear(LockedCanvas locked,Row row) {
+        if (bound(locked,row)) {
+            var node = CanvasMentions.validate(locked.document()).get(row.node());
+            ((ObjectNode) node.get("data")).remove("generation");
+            files.saveGeneration(locked,row.owner());
+        }
+        store.finishInspection(row,row.expired() ? "expired" : "invalidated");
+    }
+
+    private void inspect(Row seen,boolean stopped,boolean discard) {
+        tx.executeWithoutResult(ignored -> {
+            var locked = files.lockGeneration(seen.canvas(null),seen.owner());
+            var row = store.find(seen.owner(),seen.key(),true);
+            if (row.finished() || row.attempt()!=seen.attempt() || !row.marker().equals(seen.marker())
+                    || row.active() && !stopped) return;
+            // 已受理关联和任务原子提交。出现孤立任务时停止清理，避免重复派发。
+            if (store.hasTask(row.owner(),row.key())) throw conflict();
+            if (discard || row.batch()!=null || row.expired() || !bound(locked,row) || rebuild(row,locked)==null) {
+                clear(locked,row);
+            } else store.finishInspection(row,"retryable");
+        });
+    }
+
+    @Scheduled(fixedDelay=5000,initialDelay=5000)
+    public void reconcile() {
+        for (var row : store.due()) {
+            try { inspect(row,false,false); }
+            catch (RuntimeException unavailable) {
+                store.postpone(row);
+                LoggerFactory.getLogger(getClass()).debug("生成请求暂时无法核对，稍后重查");
+            }
+        }
+    }
+}

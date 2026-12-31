@@ -159,15 +159,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                     case "generationBatchSettled" -> saved.revision();
                     case "checkGeneration" -> {
                         assertThat(event.args()).containsEntry("fileId", saved.fileId()).containsEntry("revision", saved.revision());
-                        var doc = mapper.readTree(saved.text());
-                        for (JsonNode job : mapper.valueToTree(event.args().get("jobs"))) {
-                            var data = (ObjectNode) node(doc, job.get("nodeId").asText()).get("data");
-                            data.putObject("generation").put("owner", owner).set("key", job.get("key"));
-                        }
-                        byte[] bytes = mapper.writeValueAsBytes(doc);
-                        var changed = files.write(project, path, owner, new ByteArrayInputStream(bytes), bytes.length,
-                                false, saved.revision(), null, saved.fileId(), saved.sha256());
-                        yield Map.of("fileId", saved.fileId(), "revision", changed.revision());
+                        yield Map.of("fileId", saved.fileId(), "revision", saved.revision());
                     }
                     default -> throw new AssertionError(event.name());
                 };
@@ -475,6 +467,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                     ((ObjectNode) blank).withArray("nodes").removeAll();
                     ((ObjectNode) blank).withArray("edges").removeAll();
                     assertThat(save(path, blank).status()).isEqualTo(200);
+                    assertThat(save(path, armed).status()).isEqualTo(400);
+                    for (var item : armed.get("nodes")) ((ObjectNode) item.get("data")).remove("generation");
                     var restored = save(path, armed);
                     assertThat(restored.status()).as(restored.raw()).isEqualTo(200);
                     restoredRevision.set(restored.dataText("revision"));

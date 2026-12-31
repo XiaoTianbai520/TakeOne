@@ -61,23 +61,4 @@ final class CanvasWorkflowFixture {
                 "revision", stat.dataText("revision"), "nodeId", "out"));
         return request;
     }
-
-    static void arm(TestHttp actor, long owner, Map<String, Object> request, String key) throws Exception {
-        var mapper = new ObjectMapper();
-        var ref = (ObjectNode) mapper.valueToTree(request.get("canvasInput"));
-        long project = ((Number) request.get("projectId")).longValue();
-        String path = ref.get("path").asText();
-        var file = actor.request("GET", "/api/workspaces/files/read?projectId=" + project + "&path=" + path
-                + "&snapshot=true", null);
-        var doc = mapper.readTree(file.dataText("text"));
-        for (var node : doc.get("nodes")) {
-            if (node.get("id").equals(ref.get("nodeId"))) {
-                ((ObjectNode) node.get("data")).putObject("generation").put("owner", owner).put("key", key);
-            }
-        }
-        var saved = actor.putBytes(CanvasFiles.writeUrl(actor, project, path), mapper.writeValueAsBytes(doc));
-        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-        request.put("canvasInput", ref.put("revision", saved.dataText("revision")));
-        request.put("idempotencyKey", key);
-    }
 }

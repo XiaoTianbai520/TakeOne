@@ -345,6 +345,11 @@ public class CanvasMedia {
         verifyText(fileId, document);
         CanvasSources.reconcile(jdbc, fileId, document.path("nodes"), before);
         reconcileShots(fileId, document, before);
+        // 保存只唤醒核对。提交保护期内的尝试由提交者和到期扫描处理。
+        jdbc.getJdbcTemplate().update("""
+                UPDATE generation_request SET inspect_at=clock_timestamp()
+                WHERE file_id=? AND state IN ('checking','retryable')
+                """, fileId);
     }
 
     private void reconcileShots(String fileId, JsonNode document, JsonNode before) {

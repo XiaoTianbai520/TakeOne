@@ -1,4 +1,5 @@
 // 统一原型的离线创作交互，复用工作台的选区、画布、文档与引用。
+import { scene } from "./navigation";
 import { useRef, useState, useEffect } from "react";
 import { Handle, Position, useReactFlow, useStore, type NodeProps } from "@xyflow/react";
 import {
@@ -276,6 +277,17 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
   const sources = doc.nodes.filter((a) => doc.edges.some((edge) => edge.source === a.id && edge.target === n.id)),
     waiting = sources.some((a) => !ready(a));
   const cuts = data.cuts as Cut[] | undefined;
+  // 离线场景只模拟状态变化，不保存请求或访问供应商。
+  const input = JSON.stringify([data.prompt, data.mentions, data.options, path, sources.map(a => [a.id, pathOf(a)])]);
+  const [original, reset] = useState(scene === "generation-retry" && n.id === "v" ? input : undefined);
+  const retry = original !== undefined && input === original;
+  const attempt = useRef(0);
+  useEffect(() => { if (original && !retry) reset(undefined); }, [original, retry]);
+  function cancel() {
+    attempt.current++;
+    setBusy(false);
+    notice("生成已取消");
+  }
   function patch(changes: Record<string, unknown>) {
     editor.edit((d) => ({ ...d, nodes: d.nodes.map((a) => (a.id === n.id ? { ...a, data: { ...a.data, ...changes } } : a)) }));
   }
@@ -314,11 +326,14 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
   }
   async function generate() {
     if (waiting || busy) return;
+    const submitted = ++attempt.current;
+    reset(undefined);
     setBusy(true);
     notice("");
     const [start, end] = range.current;
     range.current = [0, 0];
-    await new Promise((r) => setTimeout(r, 800));
+    await new Promise((r) => setTimeout(r, retry ? 3000 : 800));
+    if (attempt.current !== submitted) return;
     setBusy(false);
     const current = editor.store.getState().document.nodes.find((a) => a.id === n.id);
     if (!current || pathOf(current) !== path || current.data?.cuts !== cuts) return;
@@ -431,9 +446,9 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
           e.target.value = "";
         }}
       />
-      {(note || busy || waiting) && (
+      {(note || busy || waiting || retry) && (
         <span className="nc-status" role="status">
-          {busy ? "生成中…" : note || "等待输入"}
+          {busy ? "生成中…" : note || (retry ? "请求未受理，可重试" : "等待输入")}
         </span>
       )}
       <Handle type="target" position={Position.Left} id="in" aria-label={title + "输入"} />
@@ -517,7 +532,7 @@ export function CandidateCard({ data: { node: n }, selected }: NodeProps<FlowNod
               )}
             </div>
           }>
-            <Composer node={n} sources={sources} patch={patch} disabled={busy || waiting || !!proposal} generate={generate} />
+            <Composer node={n} sources={sources} patch={patch} retry={retry} cancel={busy && k !== "text" ? cancel : undefined} disabled={busy || waiting || !!proposal} generate={generate} />
           </PromptToolbar>
         </>
       )}
@@ -583,12 +598,16 @@ function Composer({
   sources,
   patch,
   disabled,
+  retry,
+  cancel,
   generate,
 }: {
   node: CanvasNode;
   sources: CanvasNode[];
   patch: (data: Record<string, unknown>) => void;
   disabled: boolean;
+  retry: boolean;
+  cancel?: () => void;
   generate: () => void;
 }) {
   const editor = useEditor(),
@@ -624,7 +643,7 @@ function Composer({
   const incompatible = simple ? sources.filter((a) => media(a) !== "text" && !(k === "video" && media(a) === "image")) : [];
   const locked = disabled || incompatible.length > 0;
   const advanced = k === "audio" ? "语速" : k === "video" ? "分辨率" : k === "text" ? "创意程度" : "随机种子";
-  const button = k === "text" ? "写作" : ready(node) ? "重新生成" : "生成";
+  const button = retry ? "重试" : k === "text" ? "写作" : ready(node) ? "重新生成" : "生成";
   return (
     <section
       className="ws-prompt nc nc-composer nodrag nopan nowheel"
@@ -721,6 +740,7 @@ function Composer({
         <button aria-label="更多设置" aria-expanded={more} onClick={() => toggle(!more)}>
           <SlidersHorizontal size={16} />
         </button>
+        {cancel && <button onClick={cancel}>取消任务</button>}
         <button className="nc-primary" disabled={locked || !prompt.trim()} onClick={generate}>
           {button}
           <ArrowUp size={16} />

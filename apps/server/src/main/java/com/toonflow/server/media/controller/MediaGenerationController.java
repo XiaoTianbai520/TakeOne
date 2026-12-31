@@ -189,23 +189,29 @@ public class MediaGenerationController {
         return ApiResponse.success(taskService.preview(access.userId(), access.projectId(), body.path("mediaType").asText(), body));
     }
 
-    /** 新增：POST /api/ai/media/tasks — 幂等提交异步媒体生成任务，立即返回 taskId。 */
+    /** 画布请求由服务端登记，其他媒体任务沿用原执行入口。 */
     @PostMapping("/api/ai/media/tasks")
-    public ApiResponse<MediaGenerationTask> submitTask(HttpServletRequest request) throws IOException {
+    public ApiResponse<?> submitTask(HttpServletRequest request) throws IOException {
         JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
         ProjectAccess access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
         String mediaType = body.path("mediaType").asText("");
         String idempotencyKey = body.path("idempotencyKey").isTextual()
                 ? body.path("idempotencyKey").textValue() : request.getHeader("Idempotency-Key");
+        if (body.has("canvasInput")) return ApiResponse.success(taskService.requests().submit(access, body));
         return ApiResponse.success(taskService.submitAsync(
                 access.userId(), access.projectId(), mediaType, body, idempotencyKey));
     }
 
-    @PostMapping("/api/ai/media/tasks/withdraw-draft")
-    public ApiResponse<MediaTaskService.Withdrawal> withdrawDraft(HttpServletRequest request) throws IOException {
-        JsonNode body = requests.object(requests.body(request, MAX_BODY_BYTES));
-        ProjectAccess access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
-        return ApiResponse.success(taskService.withdrawDraft(access, body));
+    @GetMapping("/api/ai/media/requests/{id}")
+    public ApiResponse<?> generationRequest(@PathVariable String id, @RequestParam long projectId, HttpServletRequest request) {
+        return ApiResponse.success(taskService.requests().status(workspaceGuard.requireCanvas(projectId, request), id));
+    }
+
+    @PostMapping("/api/ai/media/requests/{id}/retry")
+    public ApiResponse<?> retryRequest(@PathVariable String id, HttpServletRequest request) throws IOException {
+        var body = requests.object(requests.body(request, MAX_BODY_BYTES));
+        var access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body), request);
+        return ApiResponse.success(taskService.requests().retry(access, id, body));
     }
 
     /** 页面重载可能丢失提交响应。只查询同一项目内本人已提交的任务，绝不触发入队。 */

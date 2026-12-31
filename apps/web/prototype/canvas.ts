@@ -91,7 +91,7 @@ const doc = {
         ].map(([source, target], i) => ({ source, target, id: "edge" + i })),
   viewport: focusKind
     ? { x: innerWidth / 2 - 974 * 0.73, y: 129, zoom: 0.73 }
-    : scene === "video-inline"
+    : scene === "video-inline" || scene === "generation-retry"
       ? { x: innerWidth / 2 - 1010 * 0.73, y: 125, zoom: 0.73 }
       : { x: (innerWidth - 1202 * z) / 2 + 22, y: (innerHeight - 770 * z) / 2 + 44, zoom: z },
 };

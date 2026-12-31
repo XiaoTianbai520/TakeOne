@@ -718,7 +718,7 @@ class ComfyUiMiniMaxH3IntegrationTest extends AbstractServerIntegrationTest {
             if (fields.has("firstFrame")) assertThat(fields.at("/firstFrame/path").asText()).isEqualTo(preview.data().at("/images/0/file/url").asText());
             if (fields.has("lastFrame")) assertThat(fields.at("/lastFrame/path").asText()).isEqualTo(preview.data().path("images").path(paths.size() - 1).at("/file/url").asText());
             fields.properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
-            CanvasWorkflowFixture.arm(creator, creatorId, request, "frames-" + model);
+            request.put("idempotencyKey", "frames-" + model);
             request.put("firstFrame", Map.of("path", "assets/char1.png"));
             assertThat(creator.request("POST", "/api/ai/media/tasks", request).status())
                     .isEqualTo(fields.has("firstFrame") ? 409 : 400);

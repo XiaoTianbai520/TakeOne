@@ -422,7 +422,7 @@ async function demoJump() {
   }
   if (scene === "splice") await click("拼接视频");
   if (scene === "text-toc") await click("编辑正文");
-  if (scene === "video-inline" || scene === "text-inline" || focusKind) {
+  if (scene === "video-inline" || scene === "generation-retry" || scene === "text-inline" || focusKind) {
     const el = await wait(() => document.querySelector(scene === "text-inline" ? '[data-id="t"] h3' : '[data-id="v"] h3'));
     for (const type of ["mousedown", "mouseup", "click"])
       el.dispatchEvent(new MouseEvent(type, { view: window, bubbles: true, cancelable: true, buttons: type === "mousedown" ? 1 : 0 }));

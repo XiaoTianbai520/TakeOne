@@ -68,18 +68,13 @@ async function run(editor: CanvasEditor, owner: number, { name, args }: Call, si
       keys.has(node.id) && !!node.type && ["imageNode","videoNode","audioNode"].includes(node.type));
     if (!jobs.length || targets.length !== jobs.length || new Set(keys.values()).size !== jobs.length ||
         jobs.some(job => !job.key)) throw new Error("生成目标已更改，请重新确认");
-    // 服务端预检已核对上一份任务终态。重试必须在同一画布版本一起替换各节点的旧标记。
-    editor.edit(doc => ({ ...doc, nodes: doc.nodes.map(node => {
-      const key = keys.get(node.id);
-      return key ? { ...node, data: { ...node.data, generation: { owner, key } } } : node;
-    }) }));
   } else return scriptCall(editor, { name, args }, signal);
   if (!await editor.flush()) throw new Error("画布未保存，请先处理冲突");
   const {fileId,revision} = editor.identity();
   return {fileId,revision};
 }
 
-// 固定发送时的编辑器。只有 Java 端能发起助手生成，浏览器在确认后、入队前持久化恢复标记。
+// 固定发送时的编辑器。只有 Java 端能发起助手生成，浏览器仅核对目标，服务端登记恢复标记。
 export async function canvasCall(editor: CanvasEditor, owner: number, event: Call, signal: AbortSignal) {
   const reply = await run(editor, owner, event, signal).then(result => ({ result }), reason => ({ error: errorText(reason) }));
   await request({ method: "POST", url: "/api/agent/canvasResult", signal,

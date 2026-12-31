@@ -141,8 +141,8 @@ export interface ApiResponse<T = unknown> {
 1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
 2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
 3. `POST /api/agent/answer` 的生成确认仅接收 `{projectId,sessionFile,callId,decision}`。主助手和子助手都使用主对话的 `sessionFile`。只有 `decision="approve"` 同意整批，涉及关键帧时卡片明确显示「确认使用关键帧并生成」。拒绝、取消、跳过或重放不发起新调用。版本、原文、模型、参数或参考输入变化时须重新确认。
-4. 整批确认后逐镜执行。每次服务端发起 `checkGeneration({fileId,revision,jobs:[{nodeId,key}]})` 只带当前一镜。客户端核对版本，只写入该镜的 `generation:{owner,key}`，保存后返回文件身份和新版本。服务端复核画布，并在入队事务内绑定文件和节点。
-5. 当前一镜到达终态后，`generationBatchSettled({nodeIds})` 刷新结果并返回保存版本。服务端按真实任务产物核对候选、输出和自动加入剪辑器的片段，再用新版本登记下一镜。人工改稿会中断后续派发。停止时撤回尚未入队的恢复键，后续镜头保留草稿。重开画布只按已提交的键查询状态。
+4. 批准后，服务端发起 checkGeneration({fileId,revision,jobs:[{nodeId,key}]})。客户端核对保存版本与目标，不写标记。服务端统一登记整批就绪节点，经 canvasCommitted 通知页面，复核授权和输入后原子受理并派发。
+5. generationBatchSettled({nodeIds}) 刷新服务端交付的结果。停止后系统清理未受理绑定，重开不补交。
 
 
 ---
@@ -152,7 +152,7 @@ export interface ApiResponse<T = unknown> {
 对话将画布操作绑定到发送时的编辑器。通过 `getCanvas`、`findCanvasNodes`、`getCanvasNodes`、`getCanvasEdges` 和 `getNodeTools` 查询。用 `addNode` 建立文本节点，`nodeTools` 调用 `node:setText`。整理操作包括 `moveNodes`、`renameNodes`、`selectNodes`、`fitCanvas` 和 `arrangeCanvas`。移动、改名、布局共用编辑器的冲突检查与撤销历史。读取、写入剧本、准备生成、组装主体和合成按以下回路同步。改稿使用 `readCanvasText` 返回的完整 `source` 调用 `writeCanvasText`。
 
 1. 服务端 `AgentExecutionService` 在 `POST /api/agent` 的 NDJSON 流中下发扁平事件 `{"type":"canvasCall","callId":"...","name":"...","args":{...}}`，并通过 `CanvasCallBridge` 在内存中挂起 `callId` 对应的 `CompletableFuture`（超时时间：**`300,000ms` / 5 分钟**）。
-2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration` 和 `checkGeneration` 负责准备、复核与关联任务，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
+2. 前端按 `name` 处理当前操作。需要写入时先保存并检查冲突。`prepareGeneration` 和 `checkGeneration` 负责准备与复核目标，只有服务端能提交助手生成。`prepareSubject` 与 `prepareComposition` 返回文件身份和版本，服务端复核后执行。
 3. 前端调用 `POST /api/agent/canvasResult` 提交 `{ projectId, callId, result }`（若失败则提交 `error`），唤醒 `CanvasCallBridge` 继续后续推理。
 
 ---
@@ -1339,6 +1339,10 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.6.15 `POST /api/ai/media/tasks`
 
+带 canvasInput 的画布请求遵循[生成请求恢复契约](api/generation-recovery.md)。请求体须带 idempotencyKey，使用写标记前的已保存版本。返回请求视图，GET /api/ai/media/requests/{id}?projectId=… 查本人登记，POST /api/ai/media/requests/{id}/retry 以当前文件版本和尝试序号重试。已受理时 taskId 指向原任务。系统自动清除失效标记。
+
+以下为不带 canvasInput 的普通任务接口。
+
 - **权限与入参**：已登录且为目标项目成员。JSON 请求体沿用 3.6.3 的生成参数。可选 `Idempotency-Key` 请求头或请求体 `idempotencyKey`，正文字符串优先。去除两端空白后非空键最长 128 个字符。
 - **响应**：`ApiResponse<MediaGenerationTask>`。返回任务记录，无需等待生成结束。同一用户以相同幂等键重放原请求时返回原任务，不重复生成。更换项目、类型、来源或正文后沿用旧键将返回 `409`。在失败终态后主动重试须使用新键。
 - 图片模型的 `batch` 为 `true` 时可传整数 `n`（1–100），其余模型一次只支持一份。分辨率 `size`、比例 `ratio` 须符合模型声明的可选值。
@@ -1346,7 +1350,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 - **状态**：`pending`、`running`、`completed`、`failed`、`cancelled`。进度为 0–100 的整数。生成成功后 `resultFiles` 包含项目内相对路径。
 - **错误处理**：参数无效返回 `400`，未登录返回 `401`，无项目权限返回 `403`。异步执行失败后通过任务状态和错误信息反馈。
 
-##### 按幂等键恢复画布任务
+##### 画布生成请求与任务恢复
 
 `GET /api/ai/media/tasks/by-key?projectId=…&idempotencyKey=…` 只查询当前成员本人在指定项目发起的画布或助手生成任务。未找到匹配记录时返回 `404`。成功时返回任务 ID、类型、状态与进度、结果路径及素材引用、排队与取消状态、工作流版本及错误信息。查询不会新建或重新提交任务，不返回请求载荷和工作流定义。
 

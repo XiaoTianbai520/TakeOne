@@ -717,7 +717,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(fields.at("/audios/0/transcript").asText()).isEqualTo(transcript);
         fields.properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
         int before = submittedPrompts.size();
-        CanvasWorkflowFixture.arm(creator, creatorId, request, "clone-transcript");
+        request.put("idempotencyKey", "clone-transcript");
         for (var forged : List.of(Map.of("language", "en"), Map.of("format", "ogg_opus"),
                 Map.of("audios", List.of(Map.of("path", "assets/speaker-ref.wav", "transcript", "篡改"))))) {
             var bad = new java.util.LinkedHashMap<>(request);
@@ -727,7 +727,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(submittedPrompts).hasSize(before);
         var task = creator.request("POST", "/api/ai/media/tasks", request);
         assertThat(task.status()).as(task.raw()).isEqualTo(200);
-        assertThat(waitForTaskTerminal(creator, task.dataText("id")).path("status").asText()).isEqualTo("completed");
+        assertThat(waitForTaskTerminal(creator, task.dataText("taskId")).path("status").asText()).isEqualTo("completed");
         assertThat(submittedPrompts.getLast().at("/prompt/4/inputs/reference_text").asText()).isEqualTo(transcript);
         String history = "/api/asset-library/generation-history";
         String id = creator.request("GET", history + "?projectId=" + projectId, null).data().at("/items/0/id").asText();

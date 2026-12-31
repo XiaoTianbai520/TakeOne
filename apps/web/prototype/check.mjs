@@ -30,8 +30,8 @@ try {
   const links = nav.getByRole("link");
   await links.first().waitFor();
   const entries = await links.evaluateAll((anchors) => anchors.map((a) => [a.innerText, a.href]));
-  assert.equal(new Set(entries.map(([label]) => label)).size, 20);
-  assert.equal(entries.length, 20);
+  assert.equal(new Set(entries.map(([label]) => label)).size, 21);
+  assert.equal(entries.length, 21);
   assert.equal(new Set(entries.map(([, href]) => new URL(href).searchParams.get("scene"))).size, entries.length);
   for (const [, href] of entries) assert.equal(new URL(href).pathname, url.pathname);
   await nav.getByRole("link", { name: "设置", exact: true }).click();
@@ -317,6 +317,7 @@ try {
     文本写作: page.getByRole("region", { name: /文本提示词面板/ }),
     图片提示词: page.getByRole("region", { name: /图片提示词面板/ }),
     音频提示词: page.getByRole("region", { name: /音频提示词面板/ }),
+    生成重试: button("重试"),
     视频提示词: page.getByRole("region", { name: /视频提示词面板/ }),
     拼接视频: dialog("拼接视频"),
     成片详情: dialog("生成详情"),
@@ -378,6 +379,16 @@ try {
     async function scene(name) {
       await page.goto(url.href + "?scene=" + name + "&theme=" + theme);
     }
+    await scene("generation-retry");
+    assert.equal(await button("撤回未受理请求").count(), 0);
+    await button("重试").press("Enter");
+    await button("取消任务").click();
+    await page.getByText("生成已取消", { exact:true }).waitFor();
+    await scene("generation-retry");
+    await button("重试").waitFor();
+    await page.locator(".nc-composer textarea").fill("新的创作内容");
+    await button("重新生成").waitFor();
+    assert.equal(await button("重试").count(), 0);
     await scene("flow");
     await page.locator('[data-id="shot4"] h3').click();
     await page.locator(".nc-tools").getByRole("link", { name: "下载" }).click({ trial: true });

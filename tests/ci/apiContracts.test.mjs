@@ -23,17 +23,11 @@ test("#115/#116 契约：media preview 与 media tasks 的 canvasInput 均携带
   const refInput = read("apps/web/src/canvas/referenceInput.ts");
   assert.match(refInput, /canvasInput\s*:\s*\{[^}]*\bfileId\b/s, "referenceInput.ts 必须在 canvasInput 中传入 fileId");
 
-  const genTask = read("apps/web/src/canvas/generationTask.ts");
   const recovery = read("apps/web/src/canvas/generationRecovery.ts");
-  const builder = recovery.match(/export function submission\([^)]*\)\s*\{([\s\S]*?)\n\}/)?.[1];
-  assert.ok(builder, "正常提交和刷新重放须共用 submission 组包");
-  assert.match(builder, /\{[^}]*\bfileId\b[^}]*\}\s*=\s*editor\.identity\(\)/, "fileId 必须来自当前编辑器身份");
-  assert.match(builder, /canvasInput\s*:\s*\{[^}]*\bfileId\b/, "submission 必须在 canvasInput 中传入 fileId");
-  assert.match(genTask, /const data\s*=\s*submission\(editor,\s*node\.id,\s*idempotencyKey,\s*input\)/);
-  assert.match(genTask, /await send\(idempotencyKey,\s*data\)/);
-  assert.match(recovery, /submission\(editor,\s*nodeId,\s*recovery\.key,\s*input\)/, "刷新后须按原键重建相同请求");
-  assert.match(recovery, /send\(candidate,\s*revision\)/);
-  assert.match(genTask, /await send\(key,\s*data\)/, "重试须按原键发送已核对的请求");
+  assert.match(recovery, /canvasInput\s*:\s*\{[^}]*\bfileId\b/);
+  assert.match(recovery, /editor\.identity\(\),nodeId:id,attempt/);
+  assert.doesNotMatch(recovery, /sessionStorage|withdraw-draft/);
+  assert.doesNotMatch(read("apps/web/src/canvas/generationTask.ts"), /withdraw-draft/);
 });
 
 test("#111/#119 契约：assistant/delivery.tsx 支持 writeCanvasText 与 canvasVideo 交付定位", () => {
@@ -280,18 +274,19 @@ test("#122 预连等待，正式提交冻结原文和参考，恢复与重放只
   assert.deepEqual(m.batch.request.body, { ...m.submit.request.body, n: 2 });
   const pending = exchange(m.submit, "POST", tasks);
   assert.deepEqual(m.submit.request.body, { ...m.preview.request.body, ...ready.fields,
-    canvasInput: { ...bound, revision: "10" }, idempotencyKey: "make-1" });
-  assert.equal(pending.status, "pending");
+    canvasInput: bound, idempotencyKey: "make-1" });
+  assert.deepEqual(pending, {requestId:"make-1",projectId:8,fileId:"canvas-id",nodeId:"v1",
+    canvasRevision:"10",attempt:1,state:"accepted",taskId:"t1"});
   const recovered = exchange(m.recover, "GET", tasks + "/by-key?projectId=8&idempotencyKey=make-1");
   assert.equal(recovered.status, "running");
   const done = exchange(m.complete, "GET", tasks + "/t1");
   assert.equal(done.status, "completed");
-  assert.deepEqual([pending.id, recovered.id, done.id], ["t1", "t1", "t1"]);
-  for (const task of [pending, recovered, done, dataOf(m.cancel), dataOf(m.fail)]) {
+  assert.deepEqual([pending.taskId, recovered.id, done.id], ["t1", "t1", "t1"]);
+  for (const task of [recovered, done, dataOf(m.cancel), dataOf(m.fail)]) {
     assert.deepEqual([task.id, task.projectId, task.mediaType, task.idempotencyKey], ["t1", 8, "video", "make-1"]);
   }
   assert.deepEqual(m.replay.request, m.submit.request);
-  assert.deepEqual(exchange(m.replay, "POST", tasks), done);
+  assert.deepEqual(exchange(m.replay, "POST", tasks), {...pending,canvasRevision:"11"});
   assert.equal(done.resultAssets.length, 1);
   assert.deepEqual(done.resultFiles, [done.resultAssets[0].url]);
   const history = exchange(m.history, "GET", "/api/asset-library/generation-history/art-1");
@@ -312,16 +307,14 @@ test("#122 预连等待，正式提交冻结原文和参考，恢复与重放只
   }
 });
 
-test("#122 只撤回本人未受理的恢复标记，已入队和撤权不返回任务内容", () => {
-  const { submit, withdraw, withdrawConflict, withdrawDenied } = samples("media");
-  const url = "/api/ai/media/tasks/withdraw-draft";
-  const { projectId, canvasInput, idempotencyKey } = submit.request.body;
-  assert.deepEqual(withdraw.request.body, { projectId, ...canvasInput, idempotencyKey });
-  assert.deepEqual(exchange(withdraw, "POST", url), { withdrawn: true, revision: "11" });
-  for (const [sample, status, code] of [[withdrawConflict, 409, "FILE_VERSION_CONFLICT"], [withdrawDenied, 403, "ACCESS_DENIED"]]) {
-    assert.deepEqual(sample.request, withdraw.request);
-    assert.deepEqual(exchange(sample, "POST", url, status, code), { code });
-  }
+test("未受理生成请求按本人键查询，按尝试序号重试", () => {
+  const {requestStatus,retry,submit} = samples("media");
+  const url = "/api/ai/media/requests/make-1";
+  const view = exchange(requestStatus,"GET",url+"?projectId=8");
+  assert.deepEqual(view,{requestId:"make-1",projectId:8,fileId:"canvas-id",nodeId:"v1",
+    canvasRevision:"11",attempt:1,state:"retryable"});
+  assert.deepEqual(retry.request.body,{projectId:8,...submit.request.body.canvasInput,revision:"11",attempt:1});
+  assert.deepEqual(exchange(retry,"POST",url+"/retry"),{...view,state:"accepted",attempt:2,taskId:"t1"});
 });
 
 test("#122 只编排无审批事件，授权按会话和原卡片一次确认独立节点", () => {

@@ -60,43 +60,15 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void withdrawOnlyMyUnsubmittedDraftOnTheSameCanvasRevision() throws Exception {
+    void serverOwnsRequestMarkersAndWithdrawal() throws Exception {
         var user = register("withdraw", "Passw0rd!123");
-        var stranger = register("stranger", "Passw0rd!123");
         long project = user.request("POST", "/api/workspaces/projects", Map.of("name", "归来")).data().path("id").asLong();
-        var samples = cases();
-        var sample = samples.get("withdraw");
-        var request = (ObjectNode) sample.at("/request/body").deepCopy();
-        String url = sample.at("/request/url").asText();
         var doc = board();
-        String nodeId = "v".repeat(256);
-        ((ObjectNode) doc.at("/nodes/1")).put("id", nodeId);
-        ((ObjectNode) doc.at("/edges/0")).put("target", nodeId);
-        request.put("nodeId", nodeId);
-        var data = (ObjectNode) doc.at("/nodes/1/data");
-        data.putObject("generation").put("owner", userId(user)).set("key", request.get("idempotencyKey"));
+        ((ObjectNode) doc.at("/nodes/1/data")).putObject("generation").put("owner", userId(user)).put("key", "fake");
         var saved = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc));
-        assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-        request.put("projectId", project).put("fileId", saved.dataText("id")).put("revision", saved.dataText("revision"));
-        var denied = stranger.request("POST", url, request);
-        assertThat(denied.status()).isEqualTo(samples.at("/withdrawDenied/response/status").intValue());
-        assertThat(denied.data()).isEqualTo(samples.at("/withdrawDenied/response/body/data"));
-        for (String field : List.of("fileId", "nodeId", "idempotencyKey", "revision")) {
-            var conflict = user.request("POST", url, request.deepCopy().put(field, "123456"));
-            assertThat(conflict.status()).as(field).isEqualTo(samples.at("/withdrawConflict/response/status").intValue());
-            assertThat(conflict.data()).isEqualTo(samples.at("/withdrawConflict/response/body/data"));
-        }
-        assertThat(user.request("POST", url, request.deepCopy().put("revision", 1)).status()).isEqualTo(400);
-        assertThat(user.request("POST", url, request.deepCopy().put("owner", 123)).status()).isEqualTo(400);
-        var withdrawn = user.request("POST", url, request);
-        assertThat(withdrawn.status()).as(withdrawn.raw()).isEqualTo(sample.at("/response/status").intValue());
-        var latest = read(user, project);
-        assertThat(withdrawn.data()).isEqualTo(((ObjectNode) sample.at("/response/body/data").deepCopy())
-                .put("revision", latest.dataText("revision")));
-        assertThat(latest.dataText("revision")).isNotEqualTo(saved.dataText("revision"));
-        data.remove("generation");
-        assertThat(json.readTree(latest.dataText("text"))).isEqualTo(doc);
-        assertThat(user.request("GET", "/api/ai/media/tasks?projectId=" + project, null).data()).isEmpty();
+        assertThat(saved.status()).as(saved.raw()).isIn(400,409);
+        assertThat(user.request("POST", "/api/ai/media/tasks/withdraw-draft", Map.of("projectId",project)).status()).isIn(404,405);
+        assertThat(user.request("GET","/api/ai/media/requests/fake?projectId=" + project,null).status()).isEqualTo(404);
     }
 
     @Test
@@ -108,11 +80,6 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
         var samples = cases();
         for (String name : List.of("waiting", "blocked", "batch")) {
-            if ("blocked".equals(name)) {
-                ((ObjectNode) doc.at("/nodes/1/data")).putObject("generation").put("owner", userId(user)).put("key", "make-1");
-                saved = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc));
-                assertThat(saved.status()).as(saved.raw()).isEqualTo(200);
-            }
             var sample = samples.get(name);
             var request = bind(sample, project, saved.dataText("id"), saved.dataText("revision"));
             var response = user.request("POST", sample.at("/request/url").asText(), request);
@@ -143,8 +110,94 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
         throw new AssertionError("任务未结束");
     }
 
-    @Test
-    void frozenInputSurvivesAChangedCanvasAndOnlyTheCurrentTargetSharesTheReceipt(
+    private void verifyCleanup(TestHttp user, long project, ObjectNode submit, boolean expired) throws Exception {
+        var db = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        String key = expired ? "expired" : "changed";
+        var initial = submit.deepCopy().put("idempotencyKey", key);
+        String tasks = "/api/ai/media/tasks";
+        assertThat(user.request("POST", tasks, initial).status()).isEqualTo(500);
+        var doc = (ObjectNode) json.readTree(read(user,project).dataText("text"));
+        var target = (ObjectNode) doc.at("/nodes/1/data");
+        assertThat(target.at("/generation/key").asText()).isEqualTo(key);
+        if (!expired) {
+            target.put("prompt", "  @海 回望\n@海 新提示");
+            var changed = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc));
+            assertThat(changed.status()).as(changed.raw()).isEqualTo(200);
+        } else {
+            // 模拟进程退出。窗口已过但仍有有效执行者时，扫描不能解除保护。
+            db.update("""
+                    UPDATE generation_request SET state='submitting',expires_at=now()-interval '1 second',
+                      protected_until=now()+interval '60 seconds',inspect_at=now()
+                    WHERE project_id=? AND request_key=?
+                    """, project,key);
+            var manager = bean(com.toonflow.server.media.service.GenerationRequests.class);
+            manager.reconcile();
+            assertThat(json.readTree(read(user,project).dataText("text")).at("/nodes/1/data/generation/key").asText()).isEqualTo(key);
+            db.update("UPDATE generation_request SET protected_until=now()-interval '1 second' WHERE project_id=? AND request_key=?",
+                    project,key);
+        }
+        bean(com.toonflow.server.media.service.GenerationRequests.class).reconcile();
+        var clean = read(user,project);
+        target.remove("generation");
+        assertThat(json.readTree(clean.dataText("text"))).isEqualTo(doc);
+        assertThat(user.request("POST",tasks,initial).dataText("state")).isEqualTo(expired ? "expired" : "invalidated");
+        assertThat(user.request("GET",tasks+"?projectId="+project,null).data()).isEmpty();
+        String next = clean.dataText("revision");
+        if (!expired) {
+            target.put("prompt", "  @海 回望\n@海 ");
+            next = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc)).dataText("revision");
+        }
+        submit.withObjectProperty("canvasInput").put("revision",next);
+    }
+
+    // 在本测试的独立 Schema 内令第一次受理事务回滚，登记与对象写入仍走真实路径。
+    private TestHttp.Response interruptAndRecover(TestHttp user, TestHttp peer, long project,
+            String fileId, ObjectNode doc, ObjectNode submit) throws Exception {
+        var db = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        String endpoint = "/api/ai/media/requests/make-1";
+        String lookup = endpoint + "?projectId=" + project;
+        String tasks = "/api/ai/media/tasks";
+        db.execute("ALTER TABLE generation_request ADD CONSTRAINT interrupt_first_accept "
+                + "CHECK (project_id <> " + project + " OR state <> 'accepted' OR attempt > 1)");
+        try {
+            verifyCleanup(user,project,submit,false);
+            verifyCleanup(user,project,submit,true);
+            assertThat(user.request("POST", tasks, submit).status()).isEqualTo(500);
+        } finally {
+            db.execute("ALTER TABLE generation_request DROP CONSTRAINT interrupt_first_accept");
+        }
+        var registered = user.request("GET", lookup, null);
+        assertThat(registered.dataText("state")).as(registered.raw()).isEqualTo("retryable");
+        assertThat(user.request("POST", tasks, submit).dataText("state")).isEqualTo("retryable");
+        assertThat(user.request("GET", tasks + "?projectId=" + project, null).data()).isEmpty();
+        var marked = json.readTree(read(user, project).dataText("text"));
+        doc.setAll((ObjectNode) marked);
+        ((ObjectNode) doc.at("/nodes/1/position")).put("x", 410);
+        ((ObjectNode) doc.get("viewport")).put("zoom", 1.1);
+        ((ObjectNode) doc.at("/nodes/0/data")).put("label", "海岸");
+        var moved = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc));
+        assertThat(moved.status()).as(moved.raw()).isEqualTo(200);
+        var retry = Map.of("projectId", project, "path", "book.json", "fileId", fileId,
+                "revision", moved.dataText("revision"), "nodeId", "v1", "attempt", 1);
+        assertThat(peer.request("POST", endpoint + "/retry", retry).status()).isEqualTo(404);
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var other = pool.submit(() -> user.request("POST", endpoint + "/retry", retry));
+            var here = user.request("POST", endpoint + "/retry", retry);
+            for (var result : List.of(here, other.get(15, TimeUnit.SECONDS))) {
+                assertThat(result.status()).as(result.raw()).isEqualTo(200);
+                assertThat(result.dataText("state")).isIn("submitting", "accepted");
+                assertThat(result.data().path("attempt").asInt()).isEqualTo(2);
+            }
+        }
+        var accepted = user.request("GET", lookup, null);
+        assertThat(user.request("POST", endpoint + "/retry", retry).dataText("taskId"))
+                .isNotBlank().isEqualTo(accepted.dataText("taskId"));
+        return accepted;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void frozenInputSurvivesAChangedCanvasAndOnlyTheCurrentTargetSharesTheReceipt(boolean interrupted,
             @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
         MediaTestTools.install(bean(FfmpegCatalog.class));
         var tools = new TimelineMedia(bean(FfmpegExecuteService.class).requireTools().ffmpeg(), directory);
@@ -226,22 +279,19 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
             String tasks = samples.at("/submit/request/url").asText();
             var submit = bind(samples.get("submit"), project, fileId, saved.dataText("revision"));
             submit.setAll((ObjectNode) preview.data().path("fields"));
-            assertThat(user.request("POST", tasks, submit).status()).isEqualTo(409);
-            target.putObject("generation").put("owner", userId(user)).put("key", "make-1");
-            saved = user.putBytes(CanvasFiles.writeUrl(user, project, "book.json"), json.writeValueAsBytes(doc));
-            submit.withObjectProperty("canvasInput").set("revision", saved.data().get("revision"));
-            var pending = user.request("POST", tasks, submit);
+            var pending = interrupted ? interruptAndRecover(user, peer, project, fileId, doc, submit)
+                    : user.request("POST", tasks, submit);
+            target = (ObjectNode) doc.at("/nodes/1/data");
             assertThat(pending.status()).as(pending.raw()).isEqualTo(200);
-            assertThat(pending.data().get("resultAssets")).isEmpty();
+            assertThat(pending.dataText("state")).isEqualTo("accepted");
+            String id = pending.dataText("taskId");
             assertThat(received.await(10, TimeUnit.SECONDS)).as(pending.raw()).isTrue();
-            var withdraw = ((ObjectNode) samples.at("/withdraw/request/body").deepCopy())
-                    .put("projectId", project).put("fileId", fileId).put("revision", saved.dataText("revision"));
-            for (TestHttp caller : List.of(user, peer)) {
-                var blockedWithdraw = caller.request("POST", samples.at("/withdraw/request/url").asText(), withdraw);
-                assertThat(blockedWithdraw.status()).isEqualTo(409);
-                assertThat(blockedWithdraw.data()).isEqualTo(samples.at("/withdrawConflict/response/body/data"));
-            }
-            String id = pending.dataText("id");
+            String lookup = "/api/ai/media/requests/make-1?projectId=" + project;
+            assertThat(user.request("GET", lookup, null).dataText("taskId")).isEqualTo(id);
+            assertThat(peer.request("GET", lookup, null).status()).isEqualTo(404);
+            var marked = json.readTree(read(user, project).dataText("text")).at("/nodes/1/data/generation");
+            assertThat(marked.path("key").asText()).isEqualTo("make-1");
+            target.set("generation", marked);
             String recover = samples.at("/recover/request/url").asText().replace("projectId=8", "projectId=" + project);
             String shared = samples.at("/shared/request/url").asText().replace("projectId=8", "projectId=" + project)
                     .replace("canvas-id", fileId);
@@ -270,8 +320,7 @@ class MediaCapabilitiesIntegrationTest extends AbstractServerIntegrationTest {
                     "status", "mediaType", "resultFiles", "resultAssets");
             assertThat(sharedResponse.data().get("resultAssets")).isEqualTo(done.get("resultAssets"));
             var replay = user.request("POST", tasks, submit);
-            assertThat(replay.dataText("id")).isEqualTo(id);
-            assertThat(replay.data().get("resultAssets")).isEqualTo(done.get("resultAssets"));
+            assertThat(replay.dataText("taskId")).isEqualTo(id);
             assertThat(calls).hasSize(1);
             assertThat(calls.getFirst().toString()).contains("图1 回望", "data:image/png");
             var history = peer.request("GET", samples.at("/history/request/url").asText()

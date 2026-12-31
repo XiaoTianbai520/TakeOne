@@ -204,7 +204,7 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     await page.getByText("模型输入预览").click();
     await expect(button("生成")).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: ".tmp/react/image-generation-light.png", animations: "disabled" });
-    // 第一次未送达，刷新后核对原请求并显式重试。第二次已受理但响应丢失，只能查原任务。
+    // 第一次未送达，当前页面核对原请求并显式重试。第二次已受理但响应丢失，只能查原任务。
     const attempts: object[] = [];
     await page.route("**/api/ai/media/tasks", async route => {
       attempts.push(route.request().postDataJSON());
@@ -214,13 +214,10 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     const submitted = page.waitForRequest(req => req.url().endsWith(url));
     await button("生成").click();
     const data = (await submitted).postDataJSON();
-    await expect(button("按原请求重试")).toBeEnabled();
-    await page.reload();
-    await page.getByRole("heading",{name:"图片",exact:true}).click();
-    await expect(button("按原请求重试")).toBeEnabled();
+    await expect(button("重试")).toBeEnabled();
     expect(attempts).toEqual([data]);
     expect(calls).toHaveLength(0);
-    await button("按原请求重试").click();
+    await button("重试").click();
     const result = page.getByRole("img", {name:"图片",exact:true});
     await expect(result).toBeVisible();
     const lookup = (id: number) => page.request.get(url + "/by-key", {
@@ -236,7 +233,7 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     expect((await lookup(other)).status()).toBe(404);
     expect((await page.request.post(url, { data: { ...data, projectId: other } })).status()).toBe(409);
     expect(calls.map(raw => JSON.parse(raw))).toEqual([{ text: "光", size: "1K" }]);
-    // 再生成首包未送达。更改提示词后，原包被真实服务拒绝，只允许明确撤回未入队标记。
+    // 再生成首包未送达。更改提示词后，直接恢复重新生成，不再发送旧包。
     await page.unroute("**/api/ai/media/tasks");
     const read = async () => {
       const response = await page.request.get("/api/workspaces/files/read", {
@@ -249,23 +246,18 @@ test("画布文生图菜单创建、浅色预览、丢失响应后按项目恢�
     const regenerate = button("重新生成");
     const lost = page.waitForRequest(req => req.url().endsWith(url));
     await page.route("**/api/ai/media/tasks", route => route.abort("connectionreset"), {times:1});
+    const posted:unknown[] = [];
+    page.on("request", req => { if (req.method()==="POST" && req.url().endsWith(url)) posted.push(req.postDataJSON()); });
     await regenerate.click();
     const original = (await lost).postDataJSON();
     expect(original.idempotencyKey).not.toBe(data.idempotencyKey);
-    await expect(button("按原请求重试")).toBeEnabled();
+    await expect(button("重试")).toBeEnabled();
     await page.getByLabel("创作提示词").fill("保留新提示");
     await expect.poll(async () => (await read()).prompt).toBe("保留新提示");
-    const replay = page.waitForResponse(response => response.url().endsWith(url));
-    await button("按原请求重试").click();
-    const rejected = await replay;
-    expect(rejected.request().postDataJSON()).toEqual(original);
-    expect(rejected.status()).toBe(409);
-    expect((await rejected.json()).data.code).toBe("FILE_VERSION_CONFLICT");
-    await expect(regenerate).toBeDisabled();
-    const withdrawal = page.waitForResponse(response => response.url().endsWith(url + "/withdraw-draft"));
-    await button("撤回未受理请求").click();
-    expect((await withdrawal).status()).toBe(200);
     await expect(regenerate).toBeEnabled();
+    await expect(button("重试")).toHaveCount(0);
+    await expect(button("撤回未受理请求")).toHaveCount(0);
+    expect(posted).toEqual([original]);
     const latest = await read();
     expect(latest).toMatchObject({prompt:"保留新提示",outputs:previous});
     expect(latest).not.toHaveProperty("generation");

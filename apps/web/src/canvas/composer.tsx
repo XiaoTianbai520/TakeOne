@@ -8,7 +8,6 @@ import type { CanvasNode } from "./files";
 import { available, disconnect, promptOf, setPrompt, splicePrompt } from "./mentions";
 import { kind, label, nodeLabels } from "./nodeTypes";
 import { getNodeOutputMedia, hasNodeOutput } from "./connections";
-import { useGenerationRecovery } from "./generationRecovery";
 import type { useGenerationTask } from "./generationTask";
 import { modelParameters } from "./modelParameters";
 import { ModelInputPreview } from "./modelInputPreview";
@@ -119,7 +118,7 @@ export function Composer({ node: rendered, task, writing, children }: {
     mediaType: selected.type, providerId: selected.providerId, modelId: selected.modelId, ...parameters, ...refs.fields,
   } : undefined;
   const submit = inputFields && task ? () => void task.submit(inputFields) : checked.submit;
-  const {retry,withdraw,warning} = useGenerationRecovery(node.id,task?.recovery,problem || refs.pending ? undefined : inputFields);
+  const retry = !problem && !refs.pending && inputFields && task?.retry ? () => task.retry?.(inputFields) : undefined;
   const locked = !submit || !!problem || !model || sources.some(n => !hasNodeOutput(n)) || !!task?.busy;
   const button = k === "text" ? "写作" : hasNodeOutput(node) ? "重新生成" : "生成";
   return (
@@ -213,14 +212,13 @@ export function Composer({ node: rendered, task, writing, children }: {
           <SlidersHorizontal size={16} />
         </Button>
         {task?.cancel && <Button variant="ghost" isDisabled={task.cancelling} onClick={task.cancel}>取消任务</Button>}
-        {retry && <Button variant="ghost" onClick={retry}>按原请求重试</Button>}
-        {withdraw && !refs.pending && <Button variant="ghost" onClick={withdraw}>撤回未受理请求</Button>}
-        <Button variant="ghost" className="nc-primary" isDisabled={locked || !prompt.trim()} onClick={submit}>
-          {button}<ArrowUp size={16} />
+        {task?.recheck && <Button variant="ghost" onClick={task.recheck}>重新核对</Button>}
+        <Button variant="ghost" className="nc-primary" isDisabled={!retry && (locked || !prompt.trim())} onClick={retry ?? submit}>
+          {retry ? "重试" : button}<ArrowUp size={16} />
         </Button>
       </div>
       {form?.required}
-      {(problem || task?.message || warning) && <p role="alert">{problem || task?.message || warning}</p>}
+      {(problem || task?.message) && <p role="alert">{problem || task?.message}</p>}
       {checked.retry && <Button size="sm" className="justify-self-start" variant="ghost"
         onClick={recheck(checked.retry)}>重新核对输入</Button>}
       {more && <div className="nc-more">

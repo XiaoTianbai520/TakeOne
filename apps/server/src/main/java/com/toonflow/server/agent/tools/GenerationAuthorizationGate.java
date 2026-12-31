@@ -188,46 +188,29 @@ public final class GenerationAuthorizationGate {
             if (!manual && !context.policy().autonomousGeneration()) throw changed();
             context.policy().checkConnection();
         };
-        List<MediaGenerationTask> submitted;
-        try {
-            check.run();
-            JsonNode saved = mapper.valueToTree(context.canvasSession().call("checkGeneration",
-                    Map.of("fileId", fileId, "revision", revision, "jobs", jobs)));
-            if (!fileId.equals(saved.path("fileId").textValue())) throw changed();
-            String armed = saved.path("revision").textValue();
-            // 整批恢复键必须是获准版本的紧邻一次写入。即使节点按原 ID 和内容重建也不能继承审批。
-            if (!Long.toString(Math.incrementExact(Long.parseLong(revision))).equals(armed)) throw changed();
-            verify(shots, fileId, armed, confirmed, tasks);
-            var batch = new ArrayList<MediaTaskService.AgentRequest>();
-            for (var shot : submissions) {
-                ObjectNode payload = mapper.valueToTree(shot.payload());
-                payload.withObjectProperty("canvasInput").put("revision", armed);
-                var target = new MediaTaskService.CanvasTarget(path, fileId, Long.parseLong(armed), shot.nodeId());
-                batch.add(new MediaTaskService.AgentRequest(shot.type(), payload, shot.key(), target));
-            }
-            submitted = tasks.submitAgentBatch(context.userId(), context.projectId(), batch, check, () -> {
-                try {
-                    if (!fileId.equals(files.stat(context.projectId(), path, context.userId()).id())) throw changed();
-                    check.run();
-                } catch (IllegalStateException | IOException ex) {
-                    throw new BusinessException(499, "对话已停止或本次授权已失效，未提交生成", null);
-                }
-            });
-        } catch (RuntimeException failure) {
-            boolean interrupted = Thread.interrupted();
-            try {
-                for (var shot : shots) {
-                    try {
-                        tasks.withdrawDraftKey(context.userId(), context.projectId(), path, fileId, shot.nodeId(), shot.key());
-                    } catch (RuntimeException cleanup) {
-                        failure.addSuppressed(cleanup);
-                    }
-                }
-            } finally {
-                if (interrupted) Thread.currentThread().interrupt();
-            }
-            throw failure;
+        check.run();
+        JsonNode saved = mapper.valueToTree(context.canvasSession().call("checkGeneration",
+                Map.of("fileId", fileId, "revision", revision, "jobs", jobs)));
+        if (!fileId.equals(saved.path("fileId").textValue())) throw changed();
+        if (!revision.equals(saved.path("revision").textValue())) throw changed();
+        verify(shots, fileId, revision, confirmed, tasks);
+        var batch = new ArrayList<MediaTaskService.AgentRequest>();
+        for (var shot : submissions) {
+            ObjectNode payload = mapper.valueToTree(shot.payload());
+            payload.withObjectProperty("canvasInput").put("revision", revision);
+            var target = new MediaTaskService.CanvasTarget(path, fileId, Long.parseLong(revision), shot.nodeId());
+            batch.add(new MediaTaskService.AgentRequest(shot.type(), payload, shot.key(), target));
         }
+        var submitted = tasks.submitAgentBatch(context.userId(), context.projectId(), batch, check,
+                () -> context.canvasSession().call("canvasCommitted", Map.of("expected", revision,
+                        "committed", Long.toString(Math.incrementExact(Long.parseLong(revision))))), () -> {
+            try {
+                if (!fileId.equals(files.stat(context.projectId(), path, context.userId()).id())) throw changed();
+                check.run();
+            } catch (IllegalStateException | IOException ex) {
+                throw new BusinessException(499, "对话已停止或本次授权已失效，未提交生成", null);
+            }
+        });
         for (var task : submitted) {
             if (task.getServiceKey() != null) context.policy().onStop(() -> tasks.cancelQueuedAgent(context.userId(), task));
         }
@@ -259,11 +242,7 @@ public final class GenerationAuthorizationGate {
                 var node = nodes.get(shot.nodeId());
                 if (node == null || !(shot.type() + "Node").equals(node.path("type").textValue())) throw changed();
                 var data = (ObjectNode) node.get("data");
-                if (original != null) {
-                    if (data.at("/generation/owner").asLong() != context.userId()
-                            || !shot.key().equals(data.at("/generation/key").textValue())) throw changed();
-                    data.remove("generation");
-                } else if (data.has("generation") && tasks.canRetry(context.userId(), context.projectId(),
+                if (data.has("generation") && tasks.canRetry(context.userId(), context.projectId(),
                         context.initialCanvasId(), fileId, shot.nodeId())) {
                     data.remove("generation");
                 }

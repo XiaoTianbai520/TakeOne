@@ -15,6 +15,7 @@ import {
   Library,
   LogIn,
   PanelsTopLeft,
+  RotateCw,
   Search,
   Settings,
   SlidersHorizontal,
@@ -57,6 +58,7 @@ const groups = [
       ["image-inline", "图片提示词", Image],
       ["audio-inline", "音频提示词", AudioLines],
       ["video-inline", "视频提示词", Video],
+      ["generation-retry", "生成重试", RotateCw],
     ],
   ],
   [

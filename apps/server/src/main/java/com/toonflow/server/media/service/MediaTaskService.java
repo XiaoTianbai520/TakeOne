@@ -22,7 +22,6 @@ import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CaptureReq
 import com.toonflow.server.service.asset.GeneratedAssetCaptureService.CapturedAsset;
 import com.toonflow.server.service.workspace.ProjectAccess;
 import com.toonflow.server.service.workspacefile.CanvasInput;
-import com.toonflow.server.service.workspacefile.TextSource;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayInputStream;
@@ -74,6 +73,11 @@ public class MediaTaskService {
     public static final String SOURCE_CANVAS = "canvas";
     public static final String SOURCE_AGENT = "agent";
     public static final String SOURCE_DRY_RUN = "dry_run";
+
+    @Autowired
+    private org.springframework.beans.factory.ObjectProvider<GenerationRequests> recovery;
+
+    public GenerationRequests requests() { return recovery.getObject(); }
 
     private final MediaGenerationTaskMapper taskMapper;
     private final DeclarativeMediaProviderEngine providerEngine;
@@ -138,15 +142,20 @@ public class MediaTaskService {
 
     public record AgentRequest(String type, JsonNode payload, String key, CanvasTarget target) {}
 
+    public List<MediaGenerationTask> submitAgentBatch(long user, long project, List<AgentRequest> batch,
+                                                     Runnable verify, Runnable registered, Runnable beforeDispatch) {
+        return requests().agent(user, project, batch, verify, registered, beforeDispatch);
+    }
+
     /** 一次批准的各镜先在同一版本锁内冻结。提交事务成功后才并行派发，首个回执不能使同批其他镜头过期。 */
     @org.springframework.transaction.annotation.Transactional
-    public List<MediaGenerationTask> submitAgentBatch(long userId, long projectId, List<AgentRequest> requests,
+    public List<MediaGenerationTask> submitRegistered(long userId, long projectId, List<AgentRequest> requests, boolean agent,
                                                      Runnable verify, Runnable beforeDispatch) {
         List<CreatedTask> created = new ArrayList<>();
         for (var request : requests) {
             validateTypeAndModel(request.type(), request.payload());
             created.add(createTaskRow(userId, projectId, request.type(), request.payload(), request.key(),
-                    SOURCE_AGENT, request.target(), verify));
+                    agent ? SOURCE_AGENT : SOURCE_CANVAS, request.target(), verify));
         }
         verify.run();
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
@@ -351,39 +360,6 @@ public class MediaTaskService {
                 && queueManager.tryCancelQueued(task.getServiceKey(), task.getId())) {
             casCancelPendingTask(task.getId(), userId, task.getProgress(), "对话已停止，未提交至 ComfyUI");
         }
-    }
-
-    public void withdrawDraftKey(long userId, long projectId, String path, String fileId, String nodeId, String key) {
-        workspaceFileService.withdrawDraftKey(new TextSource.Canvas(projectId, path, fileId, null), userId, nodeId, key,
-                () -> findByIdempotencyKey(userId, key) != null);
-    }
-
-    public record Withdrawal(boolean withdrawn, String revision) {}
-
-    public Withdrawal withdrawDraft(ProjectAccess access, JsonNode body) {
-        var fields = Set.of("projectId", "path", "fileId", "revision", "nodeId", "idempotencyKey");
-        for (var item : body.properties()) {
-            if (!fields.contains(item.getKey())) throw new BusinessException(400, "不支持该字段，请移除后重新提交",
-                    Map.of("code", "UNSUPPORTED_FIELD", "field", item.getKey()));
-        }
-        String key = body.path("idempotencyKey").textValue();
-        String revision = body.path("revision").textValue();
-        String nodeId = body.path("nodeId").textValue();
-        if (revision == null || key == null || !key.equals(normalizeIdempotencyKey(key))
-                || nodeId == null || nodeId.isBlank()) throw CanvasInput.invalid();
-        var canvas = new TextSource.Canvas(access.projectId(), body.path("path").textValue(),
-                body.path("fileId").textValue(), revision);
-        String next;
-        try {
-            next = workspaceFileService.withdrawDraftKey(canvas, access.userId(), nodeId, key,
-                    () -> findByIdempotencyKey(access.userId(), key) != null);
-        } catch (BusinessException error) {
-            // 入口鉴权后、取得写锁前发生撤权时，与入口拒绝保持同一权限响应。
-            if (error.getStatus() == 403) throw new BusinessException(403, "无项目访问权限", Map.of("code", "ACCESS_DENIED"));
-            throw error;
-        }
-        if (next == null) throw new BusinessException(409, "画布或任务已变化，请重新核对", Map.of("code", "FILE_VERSION_CONFLICT"));
-        return new Withdrawal(true, next);
     }
 
     /** 助手只等待已经幂等入队的任务。对话中断后仍可用原键恢复，不重发生成请求。 */
@@ -1699,7 +1675,7 @@ public class MediaTaskService {
         return clean;
     }
 
-    private static void validateTypeAndModel(String mediaType, JsonNode requestPayload) {
+    static void validateTypeAndModel(String mediaType, JsonNode requestPayload) {
         if (mediaType == null || !VALID_TYPES.contains(mediaType)) {
             throw new BusinessException(400, "不支持的媒体类型", null);
         }

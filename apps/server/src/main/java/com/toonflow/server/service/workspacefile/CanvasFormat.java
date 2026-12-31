@@ -52,6 +52,25 @@ final class CanvasFormat {
         }
     }
 
+    // 普通保存只能原样携带已有标记。删节点、替换结果仍解除绑定。
+    static void verifyClientMarkers(JsonNode document, JsonNode before, long user) {
+        verifyOwners(document, before, user);
+        Map<String, JsonNode> prior = new java.util.HashMap<>();
+        if (before != null) before.path("nodes").forEach(n -> prior.put(n.path("id").asText(), n));
+        for (var node : document.path("nodes")) {
+            var marker = node.at("/data/generation");
+            var old = prior.get(node.path("id").asText());
+            if (old == null) {
+                if (!marker.isMissingNode()) throw invalid("generation");
+                continue;
+            }
+            if (marker.isMissingNode() && !old.at("/data/outputs").equals(node.at("/data/outputs"))) continue;
+            if (!marker.equals(old.at("/data/generation")) || marker.isObject() &&
+                    (!old.path("type").equals(node.path("type")) ||
+                     !old.at("/data/outputs").equals(node.at("/data/outputs")))) throw TextSource.conflict();
+        }
+    }
+
     private static boolean positive(JsonNode node) {
         return node.isNumber() && node.asDouble() > 0 && Double.isFinite(node.asDouble());
     }

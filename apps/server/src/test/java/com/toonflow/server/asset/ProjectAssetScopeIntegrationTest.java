@@ -513,7 +513,6 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(api(alice, "GET", read, null, null).json()).isEqualTo(placed);
 
         // 同一素材主动再次放入也要使旧任务失效。旧令牌不能把删除的目标变成新节点。
-        ((ObjectNode) placed.at("/nodes/1/data")).putObject("generation").put("owner", aliceId).put("key", "prior");
         var marked = alice.putBytes(write, MAPPER.writeValueAsBytes(placed));
         assertThat(marked.status()).as(marked.raw()).isEqualTo(200);
         var again = CanvasFiles.place(alice, project, "book.json", "img", upload);

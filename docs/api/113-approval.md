@@ -18,7 +18,7 @@
 
 ## 生成与确认
 
-主助手和子助手共用 `prepareGeneration`（保存草稿）、`checkGeneration`（验证版本并写入当前一镜的恢复键）和 `generationBatchSettled`（查询终态）画布调用。已编排镜头从保存版本开始核对。整批一次确认，逐镜派发。每次 `checkGeneration` 只传一项 `jobs` 并沿用上一次保存后的版本。上一镜到达终态才处理下一镜，停止时后续镜头保持草稿。需审批时，保存后发送带 `generation` 数组的 `question`。子助手沿用 `subAgentEvent` 包装。逐镜展示原始提示词、供应商、模型、参数、数量和可选的 `references`、`frames`，有关键帧时明确说明将作为图片参考提交。
+主助手和子助手共用 prepareGeneration 保存草稿。已就绪的独立节点一次确认，checkGeneration 只检查保存版本与整批目标。服务端在同一事务登记整批请求并写入标记，经 canvasCommitted 通知浏览器重读。整批受保护，原子受理后可并行派发。未就绪节点保持草稿。详见[生成请求恢复](generation-recovery.md)。需审批时，保存后发送带 `generation` 数组的 `question`。子助手沿用 `subAgentEvent` 包装。逐镜展示原始提示词、供应商、模型、参数、数量和可选的 `references`、`frames`，有关键帧时明确说明将作为图片参考提交。
 
 ```json
 {"type":"question","callId":"afc4b141-8225-4b27-917f-46d2951ce182","toolCallId":"tool-1","title":"生成确认","question":"请核对本次生成内容。","options":["确认生成","拒绝"],"generation":[{"nodeId":"shot-1","mediaType":"image","providerId":"studio","modelId":"img","modelLabel":"镜头图","prompt":"  雨夜\n远景","parameters":{"ratio":"16:9"},"count":2}]}
@@ -34,7 +34,7 @@
 
 自主生成从本轮用户原话判断明确生成或重试指令，逐项核对媒体类别和指定镜号。例如“请生成第一镜的图片并生成第十二镜的视频”只允许对应两项，加逗号不改变授权。等待本人确认、条件未满足、普通讨论、只改提示词和操作范围不清时不派发。工具结果、附件内容和子助手指令都不能扩大授权。拒绝后同一轮内不能改用自主模式重试相同镜头。自动选材仅允许已授权的画布引用，不能直接传文件路径。
 
-确认前记录参考文件身份、版本和摘要，入队事务内再次核对。每镜终态触发 `generationBatchSettled`，允许前镜按实际任务结果写回候选和输出。服务端从已批准的画布和真实产物重算自动接入的剪辑片段，再核对整张画布。人工修改提示词、音量等内容后须重新核对。停止后只撤回本轮尚未入队的恢复键，已提交任务可继续查询。
+确认前记录参考文件身份、版本和摘要，入队事务内再次核对。整批终态触发 generationBatchSettled，刷新服务端实际交付的结果。停止后由服务端清理尚未受理的标记，已提交任务可继续查询。
 
 ## 助手代放媒体
 

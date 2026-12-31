@@ -345,37 +345,32 @@ public class WorkspaceFileService {
             }
             var current = repo.findFile(pid, p);
             if (current.isPresent() && !current.get().kind().equals(kind)) throw notFound(p);
+            if ("canvas".equals(kind)) {
+                var next = CanvasMedia.requireDocument(media.parse(bytes));
+                JsonNode before = current.isPresent() ? parseCanvas(current.get()) : null;
+                CanvasFormat.verifyClientMarkers(next, before, userId);
+            }
             if (expectedId == null && expected == null) exclusive = true;
             else if (expected == null || expectedId == null) throw TextSource.conflict();
         }
         return writeBytes(pid, p, userId, bytes, exclusive, expected, expectedId, expectedSha, encoding);
     }
 
-    /** 仅撤回指定画布、节点和本人未入队的恢复键。在与任务提交相同的画布锁内重读最新人工改动。 */
-    public String withdrawDraftKey(TextSource.Canvas canvas, long userId, String nodeId, String key,
-                                   java.util.function.BooleanSupplier submitted) {
-        return tx.execute(status -> {
-            long project = projects.authorizeCanvas(canvas.projectId(), userId).projectId();
-            lockWriter(project, userId);
-            // 版本不符只返回冲突码，不附带当前文件摘要、修改人等详情。
-            media.lockFile(canvas.fileId(), project, canvas.path(),
-                    canvas.revision() == null ? null : Long.valueOf(canvas.revision()));
-            if (submitted.getAsBoolean()) return null;
-            var source = requireReadVersion(project, canvas.path(), canvas.fileId(), canvas.revision());
-            var doc = canvasDocument(source);
-            for (var node : doc.path("nodes")) {
-                if (!nodeId.equals(node.path("id").textValue())
-                        || !(node.get("data") instanceof com.fasterxml.jackson.databind.node.ObjectNode data)
-                        || !key.equals(data.at("/generation/key").textValue())
-                        || !data.at("/generation/owner").isIntegralNumber()
-                        || userId != data.at("/generation/owner").longValue()) continue;
-                data.remove("generation");
-                byte[] bytes = doc.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                return writeBytes(canvas.projectId(), canvas.path(), userId, bytes, false,
-                        Long.toString(source.revision()), canvas.fileId(), source.sha256(), "utf-8").revision();
-            }
-            return null;
-        });
+    public record LockedCanvas(TextSource.Canvas identity, com.fasterxml.jackson.databind.node.ObjectNode document) {}
+
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public LockedCanvas lockGeneration(TextSource.Canvas target, long user) {
+        var file = lockCanvas(target, user);
+        return new LockedCanvas(target.at(Long.toString(file.revision())), canvasDocument(file));
+    }
+
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public String saveGeneration(LockedCanvas canvas, long user) {
+        var target = canvas.identity();
+        byte[] bytes = canvas.document().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (bytes.length > MAX_WRITE_BYTES) throw tooLarge();
+        return writeBytes(target.projectId(), target.path(), user, bytes, false, target.revision(),
+                target.fileId(), null, "utf-8").revision();
     }
 
     public record Script(long projectId, String path, String fileId, String revision, String nodeId, String text) {}

@@ -102,7 +102,7 @@
         "canvasInput": {
           "path": "book.json",
           "fileId": "canvas-id",
-          "revision": "10",
+          "revision": "9",
           "nodeId": "v1"
         },
         "prompt": "  图1 回望\n图1 ",
@@ -185,7 +185,7 @@
         "canvasInput": {
           "path": "book.json",
           "fileId": "canvas-id",
-          "revision": "10",
+          "revision": "9",
           "nodeId": "v1"
         },
         "prompt": "  图1 回望\n图1 ",
@@ -226,7 +226,7 @@
         "canvasInput": {
           "path": "book.json",
           "fileId": "canvas-id",
-          "revision": "10",
+          "revision": "9",
           "nodeId": "v1"
         },
         "prompt": "  图1 回望\n图1 ",
@@ -245,16 +245,14 @@
       "body": {
         "code": 200,
         "data": {
-          "id": "t1",
+          "requestId": "make-1",
           "projectId": 8,
-          "mediaType": "video",
-          "providerId": "studio",
-          "modelId": "clip",
-          "idempotencyKey": "make-1",
-          "status": "pending",
-          "progress": 0,
-          "resultFiles": [],
-          "resultAssets": []
+          "fileId": "canvas-id",
+          "nodeId": "v1",
+          "canvasRevision": "10",
+          "attempt": 1,
+          "state": "accepted",
+          "taskId": "t1"
         },
         "message": "成功"
       }
@@ -335,7 +333,7 @@
         "canvasInput": {
           "path": "book.json",
           "fileId": "canvas-id",
-          "revision": "10",
+          "revision": "9",
           "nodeId": "v1"
         },
         "prompt": "  图1 回望\n图1 ",
@@ -354,27 +352,14 @@
       "body": {
         "code": 200,
         "data": {
-          "id": "t1",
+          "requestId": "make-1",
           "projectId": 8,
-          "mediaType": "video",
-          "providerId": "studio",
-          "modelId": "clip",
-          "idempotencyKey": "make-1",
-          "status": "completed",
-          "progress": 100,
-          "resultFiles": [
-            "assets/canvas-media/new-film"
-          ],
-          "resultAssets": [
-            {
-              "resultId": "new-film",
-              "version": 1,
-              "url": "assets/canvas-media/new-film",
-              "mimeType": "video/mp4",
-              "durationMs": 6000,
-              "assetId": "art-1"
-            }
-          ]
+          "fileId": "canvas-id",
+          "nodeId": "v1",
+          "canvasRevision": "11",
+          "attempt": 1,
+          "state": "accepted",
+          "taskId": "t1"
         },
         "message": "成功"
       }
@@ -440,7 +425,7 @@
         "canvasInput": {
           "path": "book.json",
           "fileId": "canvas-id",
-          "revision": "10",
+          "revision": "9",
           "nodeId": "v1"
         },
         "prompt": "  图1 回望\n图1 ",
@@ -586,17 +571,39 @@
       }
     }
   },
-  "withdraw": {
+  "requestStatus": {
+    "request": {
+      "method": "GET",
+      "url": "/api/ai/media/requests/make-1?projectId=8"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "code": 200,
+        "data": {
+          "requestId": "make-1",
+          "projectId": 8,
+          "fileId": "canvas-id",
+          "nodeId": "v1",
+          "canvasRevision": "11",
+          "attempt": 1,
+          "state": "retryable"
+        },
+        "message": "成功"
+      }
+    }
+  },
+  "retry": {
     "request": {
       "method": "POST",
-      "url": "/api/ai/media/tasks/withdraw-draft",
+      "url": "/api/ai/media/requests/make-1/retry",
       "body": {
         "projectId": 8,
         "path": "book.json",
         "fileId": "canvas-id",
-        "revision": "10",
+        "revision": "11",
         "nodeId": "v1",
-        "idempotencyKey": "make-1"
+        "attempt": 1
       }
     },
     "response": {
@@ -604,58 +611,16 @@
       "body": {
         "code": 200,
         "data": {
-          "withdrawn": true,
-          "revision": "11"
+          "requestId": "make-1",
+          "projectId": 8,
+          "fileId": "canvas-id",
+          "nodeId": "v1",
+          "canvasRevision": "11",
+          "attempt": 2,
+          "state": "accepted",
+          "taskId": "t1"
         },
         "message": "成功"
-      }
-    }
-  },
-  "withdrawConflict": {
-    "request": {
-      "method": "POST",
-      "url": "/api/ai/media/tasks/withdraw-draft",
-      "body": {
-        "projectId": 8,
-        "path": "book.json",
-        "fileId": "canvas-id",
-        "revision": "10",
-        "nodeId": "v1",
-        "idempotencyKey": "make-1"
-      }
-    },
-    "response": {
-      "status": 409,
-      "body": {
-        "code": 409,
-        "data": {
-          "code": "FILE_VERSION_CONFLICT"
-        },
-        "message": "内容已变化，请保留草稿并重读"
-      }
-    }
-  },
-  "withdrawDenied": {
-    "request": {
-      "method": "POST",
-      "url": "/api/ai/media/tasks/withdraw-draft",
-      "body": {
-        "projectId": 8,
-        "path": "book.json",
-        "fileId": "canvas-id",
-        "revision": "10",
-        "nodeId": "v1",
-        "idempotencyKey": "make-1"
-      }
-    },
-    "response": {
-      "status": 403,
-      "body": {
-        "code": 403,
-        "data": {
-          "code": "ACCESS_DENIED"
-        },
-        "message": "无项目访问权限"
       }
     }
   }

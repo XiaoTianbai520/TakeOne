@@ -120,7 +120,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     }
   });
 
-  it("按已批准的版本一次保存所有恢复键，失败节点重试保留作品，缺少目标时整批拒绝", async () => {
+  it("审批后只确认已保存的目标，不由前端写恢复键，缺少目标时整批拒绝", async () => {
     const saved = canvas.reload.response.body.data;
     const files = projectFiles(8,user.id);
     const document = JSON.parse(saved.text);
@@ -144,13 +144,10 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     expect(writes).toHaveLength(0);
     expect(replies[0]).toMatchObject({error:expect.any(String)});
     await check("img");
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toMatchObject({path:"book.json",fileId:saved.fileId,revision:saved.revision});
-    const nodes = editor.store.getState().document.nodes;
-    for (const [index,key] of [[1,"photo"],[3,"movie"]] as const) {
-      expect(nodes[index].data).toEqual({...document.nodes[index].data,generation:{owner:user.id,key}});
-    }
-    expect(replies[1]).toMatchObject({result:{fileId:saved.fileId,revision:"10"}});
+    expect(writes).toHaveLength(0);
+    expect(editor.store.getState().document).toEqual(document);
+    expect(replies[1]).toMatchObject({result:{fileId:saved.fileId,revision:saved.revision}});
+    editor.edit(doc=>({...doc,viewport:{x:1,y:2,zoom:1}}));
     await check("img");
     expect(replies[2]).toMatchObject({error:expect.any(String)});
     expect(writes).toHaveLength(1);

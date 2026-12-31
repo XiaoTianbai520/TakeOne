@@ -244,6 +244,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             assertThat(stop(main, previous)).isFalse();
             run.reply(run.next("canvasCall"));
             run.reply(run.next("canvasCall"));
+            run.reply(run.next("canvasCall"));
             key = run.canvas.at("/nodes/0/data/generation/key").asText();
             assertThat(received.await(10, TimeUnit.SECONDS)).isTrue();
             assertThat(stop(main, run.runId)).isTrue();
@@ -595,6 +596,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             var call = run.next("canvasCall");
             assertThat(call.at("/args/jobs")).hasSize(3);
             run.reply(call);
+            run.reply(run.next("canvasCall"));
             assertThat(received.await(10, TimeUnit.SECONDS)).isTrue();
             ((ObjectNode) run.canvas.at("/nodes/1/data")).put("prompt", "人工修改");
             run.save();
@@ -623,6 +625,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             var original = nodes.remove(0);
             run.save();
             nodes.add(original);
+            run.save();
             // 即使客户端在确认后复用了节点 ID、所有内容和新分配的键，服务端也要识别中途删除。
             run.reply(call);
             run.next("done");
@@ -639,9 +642,12 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             var question = run.next("question");
             assertThat(decide(run.session, question.get("callId").textValue(), "approve")).isEqualTo(200);
             var call = run.next("canvasCall");
+            run.reply(call);
+            assertThat(run.next("canvasCall").path("name").asText()).isEqualTo("canvasCommitted");
+            run.reload();
             var data = (ObjectNode) run.canvas.at("/nodes/0/data");
             var key = call.at("/args/jobs/0/key").textValue();
-            data.putObject("generation").put("owner", userId).put("key", key);
+            assertThat(data.at("/generation/key").asText()).isEqualTo(key);
             data.put("prompt", "人工修改");
             run.save();
             assertThat(stop(run.session, run.runId)).isTrue();
@@ -947,14 +953,8 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
                     }
                     yield save();
                 }
-                case "checkGeneration" -> {
-                    for (JsonNode item : args.get("jobs")) {
-                        var data = (ObjectNode) canvas.path("nodes").valueStream()
-                                .filter(node -> node.get("id").equals(item.get("nodeId"))).findFirst().orElseThrow().get("data");
-                        data.putObject("generation").put("owner", userId).put("key", item.get("key").asText());
-                    }
-                    yield save();
-                }
+                case "checkGeneration" -> Map.of("fileId", bean(WorkspaceFileService.class).stat(project, path, userId).id(),
+                        "revision", revision);
                 case "canvasCommitted" -> {
                     assertThat(args.path("expected").asText()).isEqualTo(revision);
                     reload();

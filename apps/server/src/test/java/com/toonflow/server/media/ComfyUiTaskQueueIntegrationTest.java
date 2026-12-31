@@ -521,10 +521,10 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(preview.dataText("text")).isEqualTo("版本固定-排队中v1");
         assertThat(preview.data().at("/fields/revision").asText()).isEqualTo(publicWorkflowAV1Id);
         preview.data().path("fields").properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
-        CanvasWorkflowFixture.arm(creatorA, creatorAId, request, "canvas-v1-queued-86");
+        request.put("idempotencyKey", "canvas-v1-queued-86");
         var t2 = creatorA.request("POST", "/api/ai/media/tasks", request);
         assertThat(t2.status()).isEqualTo(200);
-        String t2Id = t2.dataText("id");
+        String t2Id = t2.dataText("taskId");
         assertThat(creatorA.request("GET", "/api/ai/media/tasks/" + t2Id, null).dataText("status")).isEqualTo("pending");
 
         String lookup = "/api/ai/media/tasks/by-key?projectId=" + projectA1Id + "&idempotencyKey=canvas-v1-queued-86";
@@ -546,7 +546,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(pubV2.data().path("version").path("versionNumber").asInt()).isEqualTo(2);
 
         var retry = creatorA.request("POST", "/api/ai/media/tasks", request);
-        assertThat(retry.dataText("id")).isEqualTo(t2Id);
+        assertThat(retry.dataText("taskId")).isEqualTo(t2Id);
         request.put("idempotencyKey", "canvas-expired-v1-86");
         assertThat(creatorA.request("POST", "/api/ai/media/tasks", request).status()).isEqualTo(409);
         // Task3 在 v2 发布后提交
@@ -804,9 +804,9 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(preview.data().toString()).doesNotContain("privatePrefix", "workflowJson", "KSampler");
         assertThat(submittedPayloadsA).hasSize(before);
         preview.data().path("fields").properties().forEach(entry -> request.put(entry.getKey(), entry.getValue()));
-        CanvasWorkflowFixture.arm(creatorA, creatorAId, request, "studio-snow-86");
+        request.put("idempotencyKey", "studio-snow-86");
         var task = creatorA.request("POST", "/api/ai/media/tasks", request);
-        assertThat(waitTerminal(creatorA, task.dataText("id")).path("status").asText()).isEqualTo("completed");
+        assertThat(waitTerminal(creatorA, task.dataText("taskId")).path("status").asText()).isEqualTo("completed");
         assertThat(submittedOrderA.get(before)).isEqualTo("近景 · 雪夜，胶片");
     }
 

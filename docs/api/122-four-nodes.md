@@ -77,11 +77,11 @@ bun run test:gate
 [媒体样例](122/media.json) 示例使用视频，图片、音频复用 mediaType=image/audio 和对应能力。沿用 [#115](115-storyboard.md) 的预览、恢复键与 canvasInput 身份。只允许一次一份作品，包括支持批量的模型。拒绝 n、batch 和候选下标，即使值为 1。模型 duration 单位为秒，媒体探测及裁剪统一使用毫秒。
 
 1. 在保存版本 "9" 预览。按模型声明验证参数、必填项、参考类型与数量，含 ComfyUI 自定义输入 other。按声明展开 prompt，返回 fields、参考分组和 problem。预览不计次。独立等待场景在 img 移除 outputs 后保留提及和边，waiting 和 blocked 分别验证预览、直接提交均返回 400 WAITING_FOR_INPUT。恢复上游后仅解除等待。模型不支持见 incompatible，指定 sourceId、field 和调整办法。任何阻塞错误都不派发。
-2. 明确提交前用条件写把目标 data.generation 设为 `{"owner":12,"key":"make-1"}`，以新版本 "10"、原预览 fields（revision 是模型或工作流版本）、原参数和同一键提交。服务端复核绑定与权限，重新解析比对，禁止信任客户端文件路径。冻结原 prompt、mentions、去重后的参考身份、版本与受保护副本、模型版本、参数和目标旧结果。模型或输入已变返回 409 FILE_VERSION_CONFLICT，重新预览。上游随后改动、改名或删除不改快照。history 在上游更新后仍返回 sea 版本 2 和未展开的原文。
-3. 本人按 id 或 by-key 恢复。pending → submitting（可跳过）→ running → completed / failed / cancelled。排队也可取消或失败。progress 为 0–100 整数，取消返回权威状态，终态不回退。completed 的 resultFiles 与 resultAssets 等长且仅一项，assetId 定位历史，去除 assetId 的媒体值可作为当前输出。同键同请求返回同一任务，改参 409 IDEMPOTENCY_CONFLICT。断线先查，404 仅允许原键原包重试。已知终态后主动再生成换键。
+2. 预览与提交均使用已保存的版本 "9"。本人明确提交后，服务端核对权限、绑定、参数、提及与参考，将请求登记和 data.generation 标记一起提交为版本 "10"。下一事务核对当前尝试、冻结原始输入、模型版本与目标旧结果，原子受理并在提交后派发。上游后续改动不改历史快照。
+3. 断线后按本人键查询请求。只有 accepted 才跟踪其 taskId，任务按 pending、submitting、running 进入 completed、failed 或 cancelled，终态不回退。本人可取消允许取消的任务。相同初始提交返回同一登记，改参返回 409 IDEMPOTENCY_CONFLICT。主动重新生成使用新键。
 4. 仅当项目、文件、节点、旧结果和恢复标记仍匹配时条件写回并清标记，合并最新设置，冲突先重读。迟到结果只留历史，不覆盖新内容，不复活删除节点。处理中、失败、取消不清旧输出。其他成员用 shared-result 按当前画布绑定核实，只返回样例白名单。成功写回清除标记后，仅当该项目、文件、节点仍持有这次交付的同一结果身份和版本时可以查询 completed，复制、改绑或移除后不可继承该回执。私人任务查询和取消对其他成员隐藏。历史按项目授权，不能公开私人任务请求或凭据。
 
-5. withdraw 是独立分支。画布版本 "10" 已保存恢复标记，提交未送达。断线或 HTTP 408 先按原键查询，404 时优先原键原包重试。原包无法核验或重试被明确拒绝时，由本人明确选择撤回。POST /api/ai/media/tasks/withdraw-draft 仅传 `{projectId,path,fileId,revision,nodeId,idempotencyKey}`，revision 为当前画布十进制版本字符串。服务端先验权，再在提交共用的画布锁内核对文件身份和版本、节点、本人标记和原键，确认该键尚未受理后只删除该标记，保留旧结果和现有设置。返回 `{withdrawn:true,revision:"11"}`。已入队或绑定不符见 withdrawConflict，409 FILE_VERSION_CONFLICT。撤权见 withdrawDenied，403 ACCESS_DENIED。两者不返回任务信息。冲突、超时或未确认时按原键复查。撤回成功后重读画布、重新预览，只有本人主动再次生成才换键，不自动重发。
+5. [生成请求恢复](generation-recovery.md)规定保护期、重试窗口和清理条件。requestStatus 与 retry 展示移动节点后按当前版本和尝试序号重试的分支。内容变化或到期由服务端核实并自动解除未受理绑定。页面不提供撤回入口，404 本身不授权重试。
 
 [助手样例](122/agent.json) 沿用 [#113](113-approval.md)。response.events 为按序解码的 NDJSON 关键帧，模拟时逐项 JSON 编码并追加换行。question 后等待 answer 或停止，再结束流。流内失败发 error 后 done。stop 是独立分支。
 
