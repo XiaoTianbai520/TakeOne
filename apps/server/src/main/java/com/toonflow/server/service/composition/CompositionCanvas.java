@@ -34,6 +34,15 @@ final class CompositionCanvas {
         this.mapper = mapper;
     }
 
+    boolean matchesCurrentFile(long user, CompositionModels.Target target) {
+        try {
+            var file = files.stat(target.projectId(), target.canvasPath(), user);
+            return target.canvasFileId().equals(file.id());
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
     List<CanvasMedia.Result> lockAndRead(long user, Spec spec) {
         var target = spec.target();
         String fileId = target.canvasFileId();

@@ -7,7 +7,7 @@ const suites = {
   permissions: {
     java: [
       "AdminGovernanceRegressionTest", "ProjectRbacRegressionTest", "ProjectAssetScopeIntegrationTest", "AssetDeleteConfirmationIntegrationTest",
-      "PersonalSpaceIsolationRegressionTest", "AgentLibraryReuseRuntimeIntegrationTest",
+      "PersonalSpaceIsolationRegressionTest", "AgentLibraryReuseRuntimeIntegrationTest", "AgentUploadTest",
       "AssetLibraryIntegrationTest", "AssetBrowserTransferIntegrationTest", "AgentAssetToolAuthorizationTest",
       "AssetDeleteAssistantIntegrationTest",
     ],
@@ -34,6 +34,7 @@ const suites = {
   },
   autonomy: {
     java: ["GeneratedTextCaptureIntegrationTest", "AgentNdjsonEmitterTest", "MultiAgentOrchestrationTest",
+      "AgentAssetToolAuthorizationTest", "AgentDefectRegressionTest", "AgentUploadTest",
       "CanvasCallBridgeTest", "StoryboardIntegrationTest", "ConversationApprovalIntegrationTest", "ConversationPolicyTest", "CompositionAssistantIntegrationTest"],
     browser: ["assistant", "autonomy", "autonomousQuota", "autonomousSelection", "assistantSubject",
       "assetSearch", "composition", "pairedWorkflow"],

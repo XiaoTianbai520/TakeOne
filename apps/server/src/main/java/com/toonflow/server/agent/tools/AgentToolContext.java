@@ -1,7 +1,5 @@
 package com.toonflow.server.agent.tools;
 
-import com.toonflow.server.service.asset.AssistantAssetSearch;
-import com.toonflow.server.service.settings.AssetSearchScope;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 
@@ -22,7 +20,6 @@ public record AgentToolContext(
         CanvasCallBridge.CanvasSession canvasSession,
         UserQuestionBridge.QuestionSession questionSession,
         Supplier<String> activeToolCallIdSupplier,
-        AssetSearchScope searchGrant,
         ConversationPolicy policy
 ) {
     public AgentToolContext(
@@ -36,7 +33,7 @@ public record AgentToolContext(
             UserQuestionBridge.QuestionSession questionSession
     ) {
         this(userId, projectId, workspaceDir, readOnly, memoryEnabled, initialCanvasId,
-                canvasSession, questionSession, null, AssetSearchScope.NONE, new ConversationPolicy(() -> "required"));
+                canvasSession, questionSession, null, new ConversationPolicy(() -> "required"));
     }
 
     public AgentToolContext {
@@ -46,10 +43,6 @@ public record AgentToolContext(
         if (workspaceDir == null || workspaceDir.isBlank()) {
             throw new IllegalArgumentException("workspaceDir 不能为空");
         }
-    }
-
-    public AssistantAssetSearch.Task searchTask() {
-        return new AssistantAssetSearch.Task(userId, projectId, initialCanvasId, null, searchGrant);
     }
 
     public String userIdString() {
@@ -67,7 +60,6 @@ public record AgentToolContext(
         private boolean readOnly;
         private boolean memoryEnabled = true;
         private String initialCanvasId;
-        private AssetSearchScope searchGrant = AssetSearchScope.NONE;
         private ConversationPolicy policy = new ConversationPolicy(() -> "required");
 
         public Builder policy(ConversationPolicy policy) {
@@ -75,10 +67,6 @@ public record AgentToolContext(
             return this;
         }
 
-        public Builder searchGrant(AssetSearchScope grant) {
-            this.searchGrant = Objects.requireNonNull(grant);
-            return this;
-        }
         private CanvasCallBridge.CanvasSession canvasSession;
         private UserQuestionBridge.QuestionSession questionSession;
         private Supplier<String> activeToolCallIdSupplier;
@@ -134,7 +122,6 @@ public record AgentToolContext(
                     canvasSession,
                     questionSession,
                     activeToolCallIdSupplier,
-                    searchGrant,
                     policy
             );
         }

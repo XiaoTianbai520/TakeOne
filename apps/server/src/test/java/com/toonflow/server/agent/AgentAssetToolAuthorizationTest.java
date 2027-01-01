@@ -4,16 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
-import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.composition.CompositionService;
-import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
-import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.tool.Toolkit;
@@ -40,35 +38,39 @@ class AgentAssetToolAuthorizationTest {
         var context = AgentToolContext.builder(1, "logical://project/2/workspace")
                 .projectId(2L).initialCanvasId("scene.json").build();
         assertThat(assembler.assemble(context).getToolNames())
-                .contains("readCanvasText", "writeCanvasText", "downloadImage", "composeVideo", "placeCanvasMedia")
+                .contains("readCanvasText", "writeCanvasText", "composeVideo")
                 .doesNotContain("read", "write", "edit", "ls");
         for (var role : SpecialistRole.values()) {
             var names = assembler.assembleForRole(context, List.of(), role, null).getToolNames();
             assertThat(names).as("角色 %s", role).doesNotContain("read", "write", "edit", "ls");
-            if (role.allows("workspace")) assertThat(names).contains("readCanvasText", "writeCanvasText", "downloadImage");
+            if (role.allows("workspace")) assertThat(names).contains("readCanvasText", "writeCanvasText");
         }
     }
 
     @Test
-    void mainAndSpecialistAssistantsOnlyExposeAuthorizedLibraryTools() throws Exception {
+    void mainAndSpecialistAssistantsCannotSelectOrManageOffCanvasAssets() {
         AgentToolkitAssembler assembler = newAssembler();
         assertThatThrownBy(() -> Class.forName("com.toonflow.server.agent.tools.AssetToolkit"))
                 .as("退休的旧个人目录素材工具类不得重新出现在运行时 classpath")
                 .isInstanceOf(ClassNotFoundException.class);
 
         AgentToolContext context = AgentToolContext.builder(1, "logical://project/2/workspace")
-                .projectId(2L).readOnly(false).build();
+                .projectId(2L).initialCanvasId("scene.json")
+                .canvasSession(dummy(CanvasCallBridge.CanvasSession.class)).readOnly(false).build();
+        String[] outsideCanvas = {"searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset",
+                "copyLibraryAssetToProject", "deleteLibraryAsset", "assetOperator", "placeCanvasMedia",
+                "downloadImage", "ffmpeg", "ffprobe"};
         assertThat(assembler.assemble(context).getToolNames())
-                .contains("searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset",
-                        "copyLibraryAssetToProject", "deleteLibraryAsset")
-                .doesNotContain("assetOperator");
+                .contains("generateImage", "composeVideo").doesNotContain(outsideCanvas);
         for (SpecialistRole role : SpecialistRole.values()) {
             Toolkit toolkit = assembler.assembleForRole(context, List.of(), role, null);
             assertThat(toolkit.getToolNames())
                     .as("角色 %s 的工具清单", role)
-                    .contains("searchLibraryAssets", "listLibraryFolders", "organizeLibraryAsset",
-                            "copyLibraryAssetToProject", "deleteLibraryAsset")
-                    .doesNotContain("assetOperator");
+                    .doesNotContain(outsideCanvas);
+            if (role == SpecialistRole.PROMPT_DESIGNER || role == SpecialistRole.SCRIPTWRITER) {
+                assertThat(toolkit.getToolNames()).contains("findCanvasNodes", "getCanvasNodes")
+                        .doesNotContain("addNode", "moveNodes", "renameNodes", "nodeTools", "generateImage");
+            }
         }
     }
 
@@ -87,7 +89,8 @@ class AgentAssetToolAuthorizationTest {
                         .forEach(path -> {
                             try {
                                 String content = Files.readString(path, StandardCharsets.UTF_8);
-                                if (content.contains("assetOperator") || content.contains("AssetToolkit")) {
+                                if (content.contains("assetOperator") || content.contains("AssetToolkit")
+                                        || content.contains("searchLibraryAssets") || content.contains("placeCanvasMedia")) {
                                     offenders.add(repoRoot.relativize(path).toString().replace('\\', '/'));
                                 }
                             } catch (IOException exception) {
@@ -110,6 +113,8 @@ class AgentAssetToolAuthorizationTest {
                     "文档工作台", "项目文件", "状态文件", "剩余次数", "追加次数", "自主任务",
                     "`read({path})`", "`write`", "`clipsJson`", "`audioJson`");
         }
+        assertThat(Files.readString(root.resolve("workflow/references/assets.md")))
+                .contains("手动添加到当前画布").doesNotContain("可访问的素材库", "引用素材库里的图片");
         assertThat(Files.readString(root.resolve("workflow/SKILL.md"))).contains(
                 "需审批", "自主模式", "arrangeStoryboard", "generateStoryboard", "readCanvasText", "writeCanvasText");
         assertThat(Files.readString(root.resolve("workflow/references/ffmpegAssembly.md"))).contains(
@@ -122,12 +127,8 @@ class AgentAssetToolAuthorizationTest {
         return new AgentToolkitAssembler(
                 dummy(WorkspaceFileService.class),
                 dummy(com.toonflow.server.service.workspacefile.CanvasTextService.class),
-                dummy(AssetLibraryService.class),
-                dummy(com.toonflow.server.service.asset.AssistantAssetSearch.class),
-                dummy(com.toonflow.server.service.asset.CanvasPlacementService.class),
+                dummy(com.toonflow.server.service.workspace.ProjectAccessService.class),
                 dummy(CompositionService.class),
-                dummy(FfmpegExecuteService.class),
-                dummy(FfmpegPathGuard.class),
                 dummy(SkillService.class),
                 memoryMapper(),
                 dummy(DeclarativeMediaProviderEngine.class),

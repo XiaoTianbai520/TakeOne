@@ -23,7 +23,7 @@ for (const [width, height] of [[1280, 720], [1600, 960], [2560, 1440]]) {
     await page.screenshot({ path: ".tmp/react/dark-" + width + ".png", animations: "disabled" });
     await expect(dialog.getByText("系统管理")).toHaveCount(0);
     const categories = dialog.getByRole("navigation", { name: "设置分类" }).getByRole("button");
-    await expect(categories).toHaveText(["外观", "界面偏好", "个性化", "个人账号", "文本模型", "媒体模型", "ComfyUI", "个人记忆", "技能", "使用帮助"]);
+    await expect(categories).toHaveText(["外观", "界面偏好", "个人账号", "文本模型", "媒体模型", "ComfyUI", "个人记忆", "技能", "使用帮助"]);
     await dialog.getByRole("button", { name: "使用帮助" }).click();
     await expect(dialog.getByRole("heading", { level: 1, name: "TakeOne 使用手册" })).toBeVisible();
     await expect(dialog.getByRole("heading", { name: /从首页完成第一件作品/ })).toBeVisible();

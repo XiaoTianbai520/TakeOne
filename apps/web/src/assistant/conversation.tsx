@@ -11,7 +11,6 @@ import type { AgentAttachment, AgentMessage, AgentToolCall } from "@/lib/agentTy
 import { readCanvasText, type PrivateMarkdownRef } from "@/lib/canvasText";
 import { TextTransferDialog } from "../markdown/transferDialog";
 import { errorText } from "../session";
-import { SearchButton } from "../settings/search";
 import { ApprovalModePicker } from "./approvalMode";
 import { ModelPicker, useTextModels } from "./modelPicker";
 import { Delivery } from "./delivery";
@@ -243,8 +242,6 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
         onChange={next => void assistant.setApprovalMode(thread.file, next)}
       />
       <ModelPicker model={model} models={models} disabled={thread.running} choose={choice => assistant.update(thread.file, choice)} />
-      {!thread.running && <SearchButton grant={thread.searchGrant}
-        apply={searchGrant => assistant.update(thread.file, { searchGrant })} />}
       {thread.running && <span role="status" className="ml-auto">{thread.recovering || "正在执行…"}</span>}
     </div>}
     {files.chips}

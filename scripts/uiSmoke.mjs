@@ -458,8 +458,8 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     await capture("settings", { 设置: preferences, 分类: categories, 外观: button("外观"), 主题: themeGroup, 关闭: button("关闭设置") });
     await button("界面偏好").click();
     await expect(preferences.getByRole("switch", { name: "高亮直接连线" })).toBeChecked();
-    await button("个性化").click();
-    await expect(preferences.getByRole("button", { name: /我保存的/ })).toContainText("仅在我要求时");
+    await expect(button("个性化")).toHaveCount(0);
+    await expect(preferences.getByLabel("助手主动搜索范围")).toHaveCount(0);
     await button("个人记忆").click();
     const memory = preferences.getByLabel("个人记忆内容");
     const instructions = preferences.getByLabel("AGENTS.md 行为准则内容");
@@ -526,6 +526,8 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     await button("打开助手").click();
     const manager = page.getByRole("complementary", {name: "画布管理"});
     const assistant = page.getByRole("complementary", {name: "AI 对话"});
+    await expect(assistant.getByRole("button", { name: "本次选材" })).toHaveCount(0);
+    await expect(button("切换审批模式")).toBeVisible();
     for (const panel of [manager, assistant]) await expect(panel).toBeInViewport({ratio: 1});
     await expect(button("发送消息")).toBeVisible();
     await expect(button("切换审批模式")).toContainText("需审批");

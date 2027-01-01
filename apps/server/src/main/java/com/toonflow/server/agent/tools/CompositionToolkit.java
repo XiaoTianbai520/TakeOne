@@ -77,9 +77,7 @@ public class CompositionToolkit {
     private String compose(ToolCallParam param) {
         try {
             requireExport();
-            if (context.projectId() == null || context.initialCanvasId() == null || context.canvasSession() == null) {
-                throw BusinessExceptionHolder.bad("请在当前画布中提交合成", "CANVAS_REQUIRED");
-            }
+            var canvas = currentCanvas();
             ObjectNode body = objectMapper.valueToTree(param.getInput() == null ? Map.of() : param.getInput());
             if (body.has("projectId") || body.has("canvasPath")) {
                 throw BusinessExceptionHolder.bad("只能使用本轮绑定的画布", "UNSUPPORTED_FIELD");
@@ -88,7 +86,7 @@ public class CompositionToolkit {
             var call = param.getToolUseBlock();
             var supplied = body.remove("idempotencyKey");
             String key = supplied == null ? callKey(call == null ? null : call.getId()) : supplied.textValue();
-            JobView view = compositionService.submitForAssistant(context.searchTask(), body,
+            JobView view = compositionService.submitForAssistant(canvas, body,
                     key, this::prepareCanvas, this::requireExport);
             return toJson(success(view));
         } catch (BusinessException exception) {
@@ -107,13 +105,13 @@ public class CompositionToolkit {
 
     @Tool(
             name = "getComposition",
-            description = "查询合成作业状态与结果（仅项目成员可见）。succeeded 时返回成片素材摘要（assetId/名称/时长/宽高/内容路径），failed/cancelled 时返回 errorCode 与 errorMessage。"
+            description = "查询当前画布的合成作业状态。成功时返回画布上的成片节点，失败或取消时返回原因。"
     )
     public String getComposition(
             @ToolParam(name = "jobId", description = "必填：提交合成时返回的作业 ID", required = true) String jobId
     ) {
         try {
-            return toJson(success(currentJob(jobId)));
+            return toJson(success(compositionService.getForAssistant(currentCanvas(), jobId)));
         } catch (BusinessException exception) {
             return toJson(failure(exception));
         }
@@ -121,7 +119,7 @@ public class CompositionToolkit {
 
     @Tool(
             name = "cancelComposition",
-            description = "取消当前项目中尚未结束的合成作业（幂等）。作业进入 cancelled 后不会登记成片，临时文件与未完成对象会被清理；已结束的作业保持原终态。"
+            description = "取消当前画布中尚未结束的合成作业（幂等）。作业进入 cancelled 后不会登记成片，临时文件与未完成对象会被清理；已结束的作业保持原终态。"
     )
     public String cancelComposition(
             @ToolParam(name = "jobId", description = "必填：要取消的合成作业 ID", required = true) String jobId
@@ -129,8 +127,7 @@ public class CompositionToolkit {
         try {
             context.policy().requireActive();
             if (context.readOnly()) throw new BusinessException(403, "当前会话只读", null);
-            currentJob(jobId);
-            return toJson(success(compositionService.cancel(context.userId(), jobId)));
+            return toJson(success(compositionService.cancelForAssistant(currentCanvas(), jobId)));
         } catch (BusinessException exception) {
             return toJson(failure(exception));
         }
@@ -148,12 +145,11 @@ public class CompositionToolkit {
         return new CanvasVersion(id, revision);
     }
 
-    private JobView currentJob(String id) {
-        var job = compositionService.getJob(context.userId(), id);
-        if (!Objects.equals(context.projectId(), job.projectId())) {
-            throw new BusinessException(404, "合成作业不存在", Map.of("code", "JOB_NOT_FOUND"));
+    private CompositionService.AssistantCanvas currentCanvas() {
+        if (context.projectId() == null || context.initialCanvasId() == null || context.canvasSession() == null) {
+            throw BusinessExceptionHolder.bad("请在当前画布中操作合成作业", "CANVAS_REQUIRED");
         }
-        return job;
+        return new CompositionService.AssistantCanvas(context.userId(), context.projectId(), context.initialCanvasId());
     }
 
     private static String callKey(String id) {
@@ -184,24 +180,6 @@ public class CompositionToolkit {
                     "revision", result.path("canvasRevision"), "nodeId", result.path("exportedNodeId"),
                     "exportedNodeId", result.path("exportedNodeId"), "assetId", result.path("assetId"),
                     "mimeType", "video/mp4", "durationMs", result.path("durationMs")));
-        }
-        if (view.outputAssetId() != null) {
-            payload.put("outputAssetId", view.outputAssetId());
-        }
-        if (view.outputAsset() != null) {
-            Map<String, Object> asset = new LinkedHashMap<>();
-            asset.put("assetId", view.outputAsset().id());
-            asset.put("name", view.outputAsset().name());
-            asset.put("mimeType", view.outputAsset().mimeType());
-            asset.put("width", view.outputAsset().width());
-            asset.put("height", view.outputAsset().height());
-            asset.put("durationMs", view.outputAsset().durationMs());
-            asset.put("hasThumbnail", view.outputAsset().hasThumbnail());
-            asset.put("hasPreview", view.outputAsset().hasPreview());
-            asset.put("contentPath", view.outputAsset().contentPath());
-            asset.put("thumbnailPath", view.outputAsset().thumbnailPath());
-            asset.put("previewPath", view.outputAsset().previewPath());
-            payload.put("outputAsset", asset);
         }
         return payload;
     }

@@ -33,6 +33,7 @@ class CompositionAssistantIntegrationTest extends AbstractServerIntegrationTest 
     private final ObjectMapper mapper = new ObjectMapper();
     private TestHttp creator;
     private TestHttp colleague;
+    private String colleagueName;
     private long project;
     private JsonNode red;
     private JsonNode blue;
@@ -48,6 +49,7 @@ class CompositionAssistantIntegrationTest extends AbstractServerIntegrationTest 
         creator = register("editor", "Editor-Test-117!");
         Object[] member = registerNamed("colleague", "Editor-Test-117!");
         colleague = (TestHttp) member[0];
+        colleagueName = (String) member[1];
         project = ok(creator.request("POST", "/api/workspaces/projects", Map.of("name", "共同剪辑"))).get("id").asLong();
         ok(creator.request("POST", "/api/workspaces/projects/" + project + "/members",
                 Map.of("username", member[1], "role", "editor")));
@@ -106,14 +108,10 @@ class CompositionAssistantIntegrationTest extends AbstractServerIntegrationTest 
                 "aspectRatio", "first", "keepOriginalAudio", true, "idempotencyKey", UUID.randomUUID().toString());
         Runnable revoke = () -> {
             try {
-                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("ask")));
+                ok(creator.request("DELETE", "/api/workspaces/projects/" + project + "/members/" + user, null));
             } catch (IOException failure) {
                 throw new UncheckedIOException(failure);
             }
-            var jdbc = bean(org.springframework.jdbc.core.JdbcTemplate.class);
-            assertThat(CompletableFuture.supplyAsync(() -> jdbc.queryForObject("""
-                    SELECT user_id FROM workspace_project_member WHERE project_id=? AND user_id=? FOR UPDATE NOWAIT
-                    """, Long.class, project, user)).join()).isEqualTo(user);
         };
         for (boolean specialist : List.of(true, false)) {
             try {
@@ -124,21 +122,21 @@ class CompositionAssistantIntegrationTest extends AbstractServerIntegrationTest 
                 assertThat(result.at("/videos/0/resultId")).isEqualTo(saved.request().at("/clips/0/resultId"));
                 assertThat(result.at("/videos/1/durationMs").asInt()).isEqualTo(8000);
                 assertThat(result.toString()).doesNotContain("url", "objectKey", "prompt", "对白.wav");
-                assertThat(tool(path, "composeVideo", args, specialist, "拼接视频", revoke)).contains("选材范围");
+                assertThat(tool(path, "composeVideo", args, specialist, "拼接视频", revoke)).contains("无项目访问权限");
                 assertThat(tool(path, "getCompositionInputs", Map.of(), specialist, "查看视频", () -> {}))
-                        .contains("选材范围").doesNotContain("resultId");
-                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("allow")));
+                        .contains("无项目访问权限").doesNotContain("resultId");
+                restoreMembership();
                 assertThat(tool(path, "getCompositionInputs", Map.of(), specialist, "查看视频", revoke))
-                        .contains("选材范围").doesNotContain("resultId");
+                        .contains("无项目访问权限").doesNotContain("resultId");
             } finally {
-                ok(colleague.request("PUT", "/api/settings/save", canvasPermission("allow")));
+                restoreMembership();
             }
         }
         assertThat(ExportCanvas.open(creator, project, path).revision()).isEqualTo(saved.revision());
     }
 
-    private Map<String, Object> canvasPermission(String canvas) {
-        var settings = Map.of("canvas", canvas, "history", "project", "uploads", "ask", "saved", "ask");
-        return Map.of("settings", Map.of("personalization", Map.of("assetSearch", settings)));
+    private void restoreMembership() throws IOException {
+        ok(creator.request("POST", "/api/workspaces/projects/" + project + "/members",
+                Map.of("username", colleagueName, "role", "editor")));
     }
 }

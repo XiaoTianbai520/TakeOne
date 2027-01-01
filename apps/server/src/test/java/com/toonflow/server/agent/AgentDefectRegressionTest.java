@@ -173,14 +173,26 @@ class AgentDefectRegressionTest {
         var parts = objectMapper.createArrayNode();
         parts.addObject().put("type", "tool").putObject("tool").put("id", "one")
                 .put("name", "searchLibraryAssets").put("result", "其他项目私人选材");
+        parts.addObject().put("type", "tool").putObject("tool").put("id", "two")
+                .put("name", "deleteLibraryAsset").put("result", "私人原件");
+        parts.addObject().put("type", "tool").putObject("tool").put("id", "three")
+                .put("name", "findCanvasNodes").put("result", "上次画布内容");
+        parts.addObject().put("type", "tool").putObject("tool").put("id", "four")
+                .put("name", "getComposition").put("result", "上次画布的成片素材");
         var message = new AgentMessage();
         message.setId("a1");
         message.setSeq(1L);
         message.setRole("assistant");
         message.setParts(parts);
         var messages = AgentSessionService.toAgentMsgs(List.of(message), Long.MAX_VALUE, objectMapper);
-        ToolResultBlock result = (ToolResultBlock) messages.get(1).getContent().get(0);
-        assertEquals("请按本次权限重新选材", ((TextBlock) result.getOutput().get(0)).getText());
+        assertEquals(3, messages.size());
+        assertEquals(2, messages.getFirst().getContent().size());
+        assertEquals(List.of("findCanvasNodes", "getComposition"),
+                messages.subList(1, 3).stream().map(Msg::getName).toList());
+        for (var tool : messages.subList(1, 3)) {
+            var result = (ToolResultBlock) tool.getContent().getFirst();
+            assertEquals("请重新核对当前画布节点", ((TextBlock) result.getOutput().getFirst()).getText());
+        }
     }
 
     @Test

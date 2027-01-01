@@ -4,14 +4,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
+import com.toonflow.server.service.workspacefile.CanvasMentions;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.service.AutonomousSelection;
-import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.workspace.ProjectAccessService;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,7 +24,7 @@ public final class GenerationAuthorizationGate {
     private final AgentToolContext context;
     private final WorkspaceFileService files;
     private final ObjectMapper mapper;
-    private final AssistantAssetSearch search;
+    private final ProjectAccessService projects;
     private final AutonomousSelection selection;
 
     public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper) {
@@ -30,16 +32,16 @@ public final class GenerationAuthorizationGate {
     }
 
     public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper,
-            AssistantAssetSearch search, AutonomousSelection selection) {
+            ProjectAccessService projects, AutonomousSelection selection) {
         this.context = context;
         this.files = files;
         this.mapper = mapper;
-        this.search = search;
+        this.projects = projects;
         this.selection = selection;
     }
 
     GenerationAuthorizationGate forCall(AgentToolContext bound) {
-        return new GenerationAuthorizationGate(bound, files, mapper, search, selection);
+        return new GenerationAuthorizationGate(bound, files, mapper, projects, selection);
     }
 
     public record Shot(String nodeId, String key, String type, String modelLabel, Map<String, Object> payload) {
@@ -58,12 +60,6 @@ public final class GenerationAuthorizationGate {
     }
 
     private boolean checkReferences(List<Shot> shots) {
-        boolean references = inspectReferences(shots);
-        if (references && search != null) search.requireCanvas(context.searchTask());
-        return references;
-    }
-
-    private boolean inspectReferences(List<Shot> shots) {
         boolean references = false;
         for (var shot : shots) {
             var payload = shot.payload();
@@ -73,7 +69,26 @@ public final class GenerationAuthorizationGate {
             if (paths) throw new IllegalStateException("请使用画布参考，不能直接提交文件路径");
             references |= populated(payload.get("mentions"));
         }
+        if (references && projects != null) projects.authorizeCanvas(context.projectId(), context.userId());
         return references;
+    }
+
+    // 需审批模式不经过自主选模，写入待确认节点前也要排除画布外引用。
+    private void requireCurrentSources(List<Shot> shots) {
+        var sources = new HashSet<String>();
+        for (var shot : shots) {
+            JsonNode mentions = mapper.valueToTree(shot.payload().get("mentions"));
+            for (var mention : mentions) sources.add(mention.path("sourceId").textValue());
+        }
+        try {
+            var file = files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId());
+            for (var node : mapper.readTree(file.text()).path("nodes")) {
+                if (CanvasMentions.outputOf(node) != null) sources.remove(node.path("id").textValue());
+            }
+        } catch (IOException ex) {
+            throw new BusinessException(409, "请重新打开并核对画布参考", null);
+        }
+        if (!sources.isEmpty()) throw new IllegalStateException("请先手动将素材添加到当前画布");
     }
 
     private static boolean populated(Object value) {
@@ -92,7 +107,7 @@ public final class GenerationAuthorizationGate {
     public List<Map<String, Object>> generate(List<Shot> shots, MediaTaskService tasks) {
         requireEditable(shots);
         boolean automatic = context.policy().autonomousGeneration();
-        boolean canReference = !automatic || !inspectReferences(shots) || search == null || search.allowsCanvas(context.searchTask());
+        if (checkReferences(shots) && !automatic) requireCurrentSources(shots);
         var accepted = new ArrayList<Shot>();
         var results = new LinkedHashMap<String, Map<String, Object>>();
         var ready = new ArrayList<Shot>();
@@ -101,9 +116,7 @@ public final class GenerationAuthorizationGate {
             if (automatic) {
                 context.policy().requireGeneration(shot.type(), "");
                 if (selection == null) throw new IllegalStateException("无法核对可用模型");
-                var chosen = !canReference && populated(shot.payload().get("mentions"))
-                        ? AutonomousSelection.Choice.rejected("该来源不在本次助手选材范围内，请在发送时选择本次选材范围")
-                        : selection.choose(context.userId(), context.projectId(), context.initialCanvasId(), shot.nodeId(),
+                var chosen = selection.choose(context.userId(), context.projectId(), context.initialCanvasId(), shot.nodeId(),
                                 shot.type(), mapper.valueToTree(shot.payload()));
                 if (chosen.request() == null) {
                     results.put(shot.key(), Map.of("status", "未提交", "reasons", List.of(chosen.problem())));
@@ -121,7 +134,6 @@ public final class GenerationAuthorizationGate {
         }
         if (accepted.isEmpty()) return List.copyOf(results.values());
         requireEditable(accepted);
-        checkReferences(accepted);
         var cards = accepted.stream().map(Shot::card).toList();
         JsonNode saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration", Map.of("shots", cards)));
         if (!ready.isEmpty()) {
@@ -184,7 +196,7 @@ public final class GenerationAuthorizationGate {
         Runnable check = () -> {
             context.policy().requireExecution();
             requireEditable(shots);
-            if (references && search != null) search.requireCanvas(context.searchTask());
+            if (references && projects != null) projects.authorizeCanvas(context.projectId(), context.userId());
             if (!manual && !context.policy().autonomousGeneration()) throw changed();
             context.policy().checkConnection();
         };

@@ -1,6 +1,5 @@
 package com.toonflow.server.agent.controller;
 
-import com.toonflow.server.service.settings.AssetSearchScope;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -47,7 +46,7 @@ public class AgentController {
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
     private static final Set<String> VALID_THINKING_LEVELS = Set.of("off", "low", "medium", "high");
     private static final Set<String> CHAT_FIELDS = Set.of("projectId", "prompt", "providerId", "modelId", "thinkingLevel",
-            "sessionFile", "resendFrom", "attachments", "mentions", "canvas", "searchGrant", "approvalMode", "operation");
+            "sessionFile", "resendFrom", "attachments", "mentions", "canvas", "approvalMode", "operation");
 
     private final WorkspaceGuard workspaceGuard;
     private final ProxyRequests requests;
@@ -87,8 +86,9 @@ public class AgentController {
         JsonNode body = requests.object(raw);
         ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
 
-        if (body.propertyStream().anyMatch(field -> !CHAT_FIELDS.contains(field.getKey()))) {
-            throw new BusinessException(400, "对话参数无效", null);
+        for (var field : body.properties()) {
+            String key = field.getKey();
+            if (!CHAT_FIELDS.contains(key)) throw new BusinessException(400, "不支持的对话字段：" + key, null);
         }
         String prompt = body.path("prompt").isTextual() ? body.path("prompt").textValue().trim() : "";
         String providerId = requireNonBlankText(body, "providerId");
@@ -114,6 +114,9 @@ public class AgentController {
             throw new BusinessException(400, "最多可附加 20 项内容", null);
         }
         JsonNode mentions = body.get("mentions");
+        if (mentions != null && !mentions.isNull() && !mentions.isArray()) {
+            throw new BusinessException(400, "对话引用格式无效", null);
+        }
         JsonNode canvas = body.get("canvas");
         String operation = body.has("operation") ? body.get("operation").textValue() : "execute";
         if (!"execute".equals(operation) && !"arrange".equals(operation)) {
@@ -136,7 +139,6 @@ public class AgentController {
                 hasAttachments ? attachments : null,
                 hasMentions ? mentions : null,
                 canvas != null && canvas.isObject() ? canvas : null,
-                AssetSearchScope.grant(body.get("searchGrant")),
                 body.has("approvalMode") ? approvalMode(body) : null,
                 operation);
 

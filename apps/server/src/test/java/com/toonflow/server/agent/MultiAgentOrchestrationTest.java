@@ -51,13 +51,13 @@ class MultiAgentOrchestrationTest {
 
         assertTrue(SpecialistRole.SCRIPTWRITER.allows("workspace"));
         assertFalse(SpecialistRole.SCRIPTWRITER.allows("canvas"));
-        assertFalse(SpecialistRole.SCRIPTWRITER.allows("ffmpeg"));
+        assertFalse(SpecialistRole.SCRIPTWRITER.allows("composition"));
 
         assertTrue(SpecialistRole.CANVAS_DIRECTOR.allows("canvas"));
         assertTrue(SpecialistRole.CANVAS_DIRECTOR.allows("media"));
-        assertFalse(SpecialistRole.CANVAS_DIRECTOR.allows("ffmpeg"));
+        assertFalse(SpecialistRole.CANVAS_DIRECTOR.allows("composition"));
 
-        assertTrue(SpecialistRole.POST_EDITOR.allows("ffmpeg"));
+        assertTrue(SpecialistRole.POST_EDITOR.allows("composition"));
         assertFalse(SpecialistRole.POST_EDITOR.allows("canvas"));
     }
 
@@ -192,7 +192,6 @@ class MultiAgentOrchestrationTest {
                 null, "openai", "gpt-4o", "openai", 128000, 4096);
         return new OrchestrationScope(
                 1L, 10L, "/ws/demo", "parent-1.jsonl", model, "medium", true, "画布1.json", List.of(),
-                com.toonflow.server.service.settings.AssetSearchScope.NONE,
                 new com.toonflow.server.agent.tools.ConversationPolicy(() -> "required"), emitter);
     }
 }

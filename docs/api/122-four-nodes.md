@@ -87,11 +87,11 @@ bun run test:gate
 
 - arrangeStoryboard 在已绑定画布上准备普通节点。shots 每项传 `{shotNumber,imageNodeId?,videoNodeId?,image?,video?}`，shotNumber 为字符串。image 和 video 可分别提供，结构均为 `{providerId,modelId,prompt,parameters?,mentions?}`。续编按节点 ID 校验，不按名称查找，不收 editorId。返回 `{shots,revision}`，每项含 shotNumber、实际的 imageNodeId 或 videoNodeId 及 status。
 - 服务端条件写入成功后通过 canvasCall 通知 canvasCommitted，取代 subjectCommitted。args 的 expected 与 committed 分别是写入前后的画布 revision 字符串。arrange 在独立分支从 "9" 写至 "10"，前端核对原画布后加载该版本，按同一 callId 经 POST /api/agent/canvasResult 回传版本或错误再继续流。只编排不发审批卡、媒体任务或合成。generationFailed 不写入画布。
-- execute 仍须明确授权。generateStoryboard 传 nodeIds，逐个预检。required 按主会话 callId 一次确认整批，每节点展示 count=1，只有 approve 有效。autonomous 仅跳过获准范围的生成卡。独立就绪节点可并行，每项单独恢复，替代逐镜等待。未就绪不补交。审批后内容改变需重新核对。停止按 sessionFile 和 runId 约束主子助手，未派发项停止，已派发项仍可查。[助手代放媒体](113-approval.md#助手代放媒体)单独核对分享授权。私人附件分享及永久删除另行确认。
+- execute 仍须明确授权。generateStoryboard 传 nodeIds，逐个预检。required 按主会话 callId 一次确认整批，每节点展示 count=1，只有 approve 有效。autonomous 仅跳过获准范围的生成卡。独立就绪节点可并行，每项单独恢复，替代逐镜等待。未就绪不补交。审批后内容改变需重新核对。停止按 sessionFile 和 runId 约束主子助手，未派发项停止，已派发项仍可查。[助手选材](113-approval.md#助手选材)仅限当前画布。私人附件分享及永久删除另行确认。
 
 ## 拼接 · #128 / #129
 
-[拼接样例](122/splice.json) 复用 [#119](119-export.md) 的作业、成员授权、原件访问和成片定位。替换 [#117](117-timeline.md) 的剪辑草稿和 #119 的提交体。唯一入口为 POST /api/compositions。显式开始前的排序、裁剪、预览只在本地进行。助手仅在明确获准拼接时以同一身份、输入和幂等规则调用 composeVideo，沿用 getComposition、cancelComposition 和 canvasVideo 交付，不调用草稿工具。
+[拼接样例](122/splice.json) 复用 [#119](119-export.md) 的作业、成员授权、原件访问和成片定位。替换 [#117](117-timeline.md) 的剪辑草稿和 #119 的提交体。唯一入口为 POST /api/compositions。显式开始前的排序、裁剪、预览只在本地进行。助手仅在明确获准拼接时以同一身份、输入和幂等规则调用 composeVideo，getComposition 和 cancelComposition 只接受当前画布文件的作业。保留 canvasVideo 交付，不向助手返回库内成片详情和访问路径。
 
 | 请求字段 | 规则 |
 | --- | --- |

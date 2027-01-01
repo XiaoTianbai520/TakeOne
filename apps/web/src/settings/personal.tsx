@@ -1,8 +1,7 @@
 import { Button, Label, Switch } from "@heroui/react";
-import { Bot, Brain, Pencil, Plus, Puzzle, Search, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
+import { Bot, Brain, Pencil, Plus, Puzzle, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { errorText } from "../session";
-import { SearchPreferences } from "./search";
 import { Memory } from "./memory";
 import { Profile, Preferences } from "./profile";
 import { ProviderForm } from "./providerForm";
@@ -80,7 +79,6 @@ function TextModels() {
 
 export const personalSections: SettingsSection[] = [
   { id: "preferences", label: "界面偏好", icon: SlidersHorizontal, component: Preferences },
-  { id: "personalization", label: "个性化", icon: Search, component: SearchPreferences },
   { id: "profile", label: "个人账号", icon: UserRound, component: Profile },
   { id: "textModels", label: "文本模型", icon: Bot, component: TextModels },
 ];

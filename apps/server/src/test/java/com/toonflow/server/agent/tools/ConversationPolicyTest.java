@@ -10,26 +10,6 @@ import org.junit.jupiter.api.Test;
 
 class ConversationPolicyTest {
     @Test
-    void placementRequiresAnActionAndAUniqueDestination() {
-        for (String text : List.of("看看当前画布", "找一下我保存的夏禾", "如何把夏禾放到当前画布？",
-                "等我同意后再把夏禾放入当前画布", "把夏禾放到画布「其他」", "把夏禾放到两张画布中任选一张")) {
-            assertThatThrownBy(() -> new PlacementIntent(text).resolve("book.json"))
-                    .as(text).isInstanceOf(IllegalStateException.class);
-        }
-        assertThatThrownBy(() -> new PlacementIntent("把我上传的春、夏.png放到当前画布").resolve("book.json"))
-                .hasMessageContaining("名称");
-        assertThat(new PlacementIntent("把我上传的「春、夏.png」放到当前画布").resolve("book.json").names())
-                .containsExactly("春、夏.png");
-        assertThat(new PlacementIntent("帮我挑张合适的女主图放进去").resolve("book.json").names()).isEmpty();
-        var chosen = new PlacementIntent("把我保存的「夏禾」、「林川」放入画布「book」").resolve("book.json");
-        assertThat(chosen.names()).containsExactly("夏禾", "林川");
-        assertThat(chosen.scope()).isEqualTo("saved");
-        var replace = new PlacementIntent("用我保存的夏禾替换当前画布的「女主」节点").resolve("book.json");
-        assertThat(replace.target()).isEqualTo("女主");
-        assertThat(replace.names()).containsExactly("夏禾");
-    }
-
-    @Test
     void theScriptIsContextAndTheRequestedMediaAreTheTargets() {
         var all = automatic("按夏日剧本生成夏禾的图片和音色，并生成挥手视频");
         all.requireGeneration("audio", "");

@@ -53,10 +53,9 @@ export type AgentMention = {
     | {
         kind: "asset";
         assetId: string;
-        scope?: "personal" | "project";
-        projectId?: number | null;
-        folderId?: string | null;
-        version?: number;
+        scope: "project";
+        projectId: number;
+        version: number;
       };
   dataType: string;
   value: unknown;

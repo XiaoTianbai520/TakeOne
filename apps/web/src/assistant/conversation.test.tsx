@@ -7,6 +7,7 @@ import { SettingsContext, type Settings } from "../settings/store";
 import { api, queryClient, setSession, type AuthUser } from "../session";
 import { createAssistant } from "./runtime";
 import { Conversation } from "./conversation";
+import { localFile } from "./attachments";
 
 const user: AuthUser = {
   id: 7,
@@ -27,6 +28,18 @@ const stubEditor = { path: "第一幕.json" } as unknown as CanvasEditor;
 const stubSettings: Settings = {
   providers: [{ id: "local", label: "本地", enabled: true, models: [{ id: "studio", label: "测试模型" }] }],
 };
+
+it("在发送前提示超限图片，视频附件不套用对话图片的限制", () => {
+  const file = new File(["x"], "参考.png", { type: "image/png" });
+  const limit = 10 * 1024 * 1024;
+  const size = vi.spyOn(file, "size", "get").mockReturnValue(limit);
+  expect(localFile(file).kind).toBe("media");
+  size.mockReturnValue(limit + 1);
+  expect(() => localFile(file)).toThrow("10 MiB");
+  const clip = new File(["x"], "视频.mp4", { type: "video/mp4" });
+  vi.spyOn(clip, "size", "get").mockReturnValue(limit + 1);
+  expect(localFile(clip).kind).toBe("media");
+});
 
 describe("Conversation 对话内审批切换、子助手确认与停止交互", () => {
   beforeEach(() => {
@@ -288,6 +301,7 @@ describe("Conversation 对话内审批切换、子助手确认与停止交互", 
       await waitFor(() => {
         expect(screen.getByRole("button", { name: "切换审批模式" }).textContent).toContain("需审批");
       });
+      expect(screen.queryByRole("button", { name: "本次选材" })).toBeNull();
     } finally {
       assistant.dispose();
     }

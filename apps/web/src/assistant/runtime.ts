@@ -13,7 +13,6 @@ import type {
 import { errorText, queryClient, request, setSession, type AuthUser } from "../session";
 import { events, receive } from "./stream";
 import type { CanvasEditor } from "../canvas/editor";
-import type { SearchGrant } from "../settings/search";
 import { canvasCall } from "./canvas";
 
 export type ModelChoice = { providerId: string; modelId: string; thinkingLevel?: string };
@@ -29,7 +28,6 @@ export type Thread = AgentConversation & {
   draft?: string;
   enclosures?: Enclosure[];
   preparing?: boolean;
-  searchGrant?: SearchGrant;
   problem?: string;
   recovering?: string;
   switchingMode?: boolean;
@@ -291,7 +289,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const { active, busy } = getState();
     if (busy || preparing || thread(active).running || thread(active).parentFile) return;
     const editor = current?.();
-    const searchGrant = thread(active).searchGrant;
     const requestedMode = input.approvalMode ?? normalizeApprovalMode(thread(active).approvalMode);
     const { prompt, providerId, modelId, thinkingLevel, enclosures } = input;
     // 和 ConversationPolicy.PLAN_ONLY 同步，只识别本次用户原文，服务端仍须独立核对授权。
@@ -326,7 +323,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const file = active || await select();
     if (!file) update(active, draft);
     if (!file || signal.aborted) return;
-    update(active, { searchGrant: undefined, draft: "", enclosures: undefined });
+    update(active, { draft: "", enclosures: undefined });
     const controller = new AbortController();
     const streamSignal = AbortSignal.any([signal, controller.signal]);
     const runEntry: ActiveRun = { controller, stopped: false };
@@ -350,7 +347,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
         body: JSON.stringify({
           ...choice,
           prompt,
-          searchGrant,
           attachments,
           mentions,
           sessionFile: file,

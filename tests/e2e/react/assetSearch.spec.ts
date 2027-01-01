@@ -4,9 +4,10 @@ import { configuredMember } from "./account";
 import { switchApprovalMode } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
-test("助手选材偏好由账号保存，需审批和自主模式的子助手只继承本次扩展", async ({ page }) => {
+test("两种审批模式下主助手和子助手只看当前画布，手动放入的节点可被引用", async ({ page }) => {
   test.setTimeout(90000);
   const results: string[] = [];
+  const catalogs: string[][] = [];
   let calls = 0;
   const model = createServer(async (req, res) => {
     let raw = "";
@@ -17,12 +18,11 @@ test("助手选材偏好由账号保存，需审批和自主模式的子助手�
     const content = JSON.stringify(last.content);
     const sub = content.includes("委派查找");
     const invoke = last.role === "user";
-    if (!invoke && !body.tools?.some((tool: { function: { name: string } }) => tool.function.name === "subAgent")) {
-      results.push(content);
-    }
-    const tool = { index: 0, id: "search_" + (++calls), type: "function", function: sub
-      ? { name: "subAgent", arguments: JSON.stringify({ tasks: [{ name: "搜索", task: "选材", role: "general" }] }) }
-      : { name: "searchLibraryAssets", arguments: JSON.stringify({ scope: "uploads" }) } };
+    if (invoke) catalogs.push(body.tools.map((tool: { function: { name: string } }) => tool.function.name));
+    if (last.tool_call_id?.startsWith("nodes_")) results.push(content);
+    const tool = { index: 0, id: (sub ? "delegate_" : "nodes_") + (++calls), type: "function", function: sub
+      ? { name: "subAgent", arguments: JSON.stringify({ tasks: [{ name: "核对画布", task: "查看当前节点", role: content.includes("列车") ? "scriptwriter" : "prompt_designer" }] }) }
+      : { name: "findCanvasNodes", arguments: "{}" } };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const choice of [
       { delta: { role: "assistant", ...(invoke ? { tool_calls: [tool] } : { content: "完成选材" }) }, finish_reason: null },
@@ -45,18 +45,8 @@ test("助手选材偏好由账号保存，需审批和自主模式的子助手�
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     await page.goto("/");
     await button("设置").click();
-    await button("个性化").click();
-    const field = (name: string) => page.getByRole("button", { name: new RegExp(name) });
-    for (const [name, value] of Object.entries({ 当前画布: "可主动搜索", 生成历史: "本项目", 我上传的: "仅在我要求时", 我保存的: "仅在我要求时" })) {
-      await expect(field(name)).toContainText(value);
-    }
-    await field("我上传的").click();
-    await page.getByRole("option", { name: "本项目" }).click();
-    await expect(field("我上传的")).toContainText("本项目");
-    await page.reload();
-    await button("设置").click();
-    await button("个性化").click();
-    await expect(field("我上传的")).toContainText("本项目");
+    await expect(button("外观")).toBeVisible();
+    await expect(button("个性化")).toHaveCount(0);
     await button("关闭设置").click();
     async function project(name: string) {
       const response = await page.request.post("/api/workspaces/projects", { data: { name } });
@@ -64,28 +54,47 @@ test("助手选材偏好由账号保存，需审批和自主模式的子助手�
     }
     const id = await project("主项目");
     const local = await uploadFixture(page, id, "月台.png");
-    await placeFixtures(page, id, "场景.json", [local], true);
+    const [currentId] = await placeFixtures(page, id, "场景.json", [local], true);
+    const pending = await uploadFixture(page, id, "列车.png");
     const extra = await uploadFixture(page, await project("外项目"), "列车.png");
     await page.goto("/#/workspace?projectId=" + id);
     await button("打开助手").click();
-    for (const [index, mode] of ["需审批", "下次", "自主"].entries()) {
-      await page.getByRole("textbox", { name: "消息", exact: true }).fill("委派查找" + mode);
-      if (mode !== "下次") {
-        await button("本次选材").click();
-        await field("本次我上传的").click();
-        await page.getByRole("option", { name: "全项目" }).click();
-        await button("完成选择").click();
+    await expect(button("切换审批模式")).toBeVisible();
+    await expect(button("本次选材")).toHaveCount(0);
+    const message = page.getByRole("textbox", { name: "消息", exact: true });
+    for (const [index, prompt] of ["查找列车", "委派查找列车", "查找画布", "委派查找画布"].entries()) {
+      if (index === 2) {
+        await button("素材库").click();
+        await button("我上传的").click();
+        await button("查看 列车.png").click();
+        await button("添加到画布").click();
+        await expect(page.getByRole("img", { name: "列车", exact: true })).toBeVisible();
+        await switchApprovalMode(page, "自主模式");
       }
-      if (mode === "自主") await switchApprovalMode(page, "自主模式");
+      await message.fill(prompt);
+      const sending = page.waitForRequest(req => req.url().endsWith("/api/agent") && req.method() === "POST");
       await button("发送消息").click();
-      await expect.poll(() => results.length).toBe(index + 1);
-      expect(results[index]).toContain(local.id);
-      if (mode === "下次") expect(results[index]).not.toContain(extra.id);
-      else expect(results[index]).toContain(extra.id);
+      expect((await sending).postDataJSON()).not.toHaveProperty("searchGrant");
+      await expect.poll(() => results.length, { timeout: 20000 }).toBe(index + 1);
+      expect(results[index]).toContain(currentId);
+      expect(results[index]).toContain("月台");
+      if (index < 2) expect(results[index]).not.toContain("列车");
+      else expect(results[index]).toContain("列车");
+      for (const item of [local, pending, extra]) expect(results[index]).not.toContain(item.id);
       await expect(button("停止执行")).toBeHidden();
     }
-    const settings = await page.request.get("/api/settings/get");
-    expect((await settings.json()).data.personalization.assetSearch.uploads).toBe("project");
+    expect(catalogs).toHaveLength(6);
+    for (const index of [2, 5]) {
+      expect(catalogs[index]).not.toContain("addNode");
+      expect(catalogs[index]).not.toContain("generateImage");
+    }
+    for (const names of catalogs) {
+      expect(names).toContain("findCanvasNodes");
+      for (const name of ["searchLibraryAssets", "placeCanvasMedia", "listLibraryFolders", "copyLibraryAssetToProject",
+        "organizeLibraryAsset", "deleteLibraryAsset", "downloadImage", "ffprobe", "ffmpeg"]) {
+        expect(names).not.toContain(name);
+      }
+    }
   } finally {
     model.close();
   }

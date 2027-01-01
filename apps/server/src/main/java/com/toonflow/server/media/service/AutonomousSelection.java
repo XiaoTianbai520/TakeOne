@@ -57,7 +57,7 @@ public final class AutonomousSelection {
                 doc.withArray("edges").addObject().put("id", UUID.randomUUID().toString())
                         .put("source", id).put("target", nodeId);
             }
-            if (!sources.isEmpty()) return Choice.rejected("请先确认分享并放入当前画布");
+            if (!sources.isEmpty()) return Choice.rejected("请先手动将素材添加到当前画布");
             var node = com.toonflow.server.service.workspacefile.CanvasMedia.addNode(doc, nodeId, type, nodeId, 0, 0);
             var target = node.withObjectProperty("data");
             for (String key : List.of("providerId", "modelId", "prompt", "mentions")) target.set(key, data.get(key));

@@ -107,7 +107,7 @@
   .settings-appearance { display: grid; gap: 22px; }
   .settings-theme-group { display: grid; gap: 10px; }
   .settings-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
-  .settings-theme, .settings-option, .settings-source {
+  .settings-theme, .settings-option {
     display: flex;
     align-items: center;
     width: 100%;
@@ -150,21 +150,6 @@
   }
   .settings-option[data-selected] .settings-check { background: var(--foreground); border-color: var(--foreground); }
   :is(.settings-option, .settings-theme):has(:focus-visible) { outline: 2px solid var(--foreground); outline-offset: 2px; }
-  .settings-ranges { display: grid; gap: 14px; font-size: 13px; }
-  .settings-source { padding: 12px 14px; justify-content: space-between; cursor: auto; }
-  .settings-range {
-    width: 168px;
-    height: 37px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--default);
-    box-shadow: none;
-    padding: 8px 12px;
-    color: var(--foreground);
-    font: inherit;
-    font-size: 13px;
-    font-weight: 400;
-  }
 
   .settings-models { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
   .settings-card {

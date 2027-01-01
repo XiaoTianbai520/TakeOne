@@ -8,7 +8,6 @@ import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.service.asset.AssetDtos.AssetView;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetMediaProbe;
-import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.toonflow.server.service.composition.CompositionMediaTools.CommandOutcome;
 import com.toonflow.server.service.composition.CompositionMediaTools.MediaInfo;
 import com.toonflow.server.service.composition.CompositionModels.CanvasVersion;
@@ -89,7 +88,6 @@ public class CompositionService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
     private final CompositionInputGuard inputGuard;
-    private final AssistantAssetSearch search;
     private final CompositionCanvas canvas;
     private final ExecutorService executor;
     private final Map<String, ActiveJob> activeJobs = new ConcurrentHashMap<>();
@@ -98,11 +96,10 @@ public class CompositionService {
             CompositionMediaTools mediaTools, FfmpegExecuteService ffmpegExecuteService,
             AssetLibraryService assetLibraryService,
             ProjectAccessService projectAccessService, ObjectStorage storage, ObjectMapper objectMapper,
-            PlatformTransactionManager transactionManager, CompositionInputGuard inputGuard, AssistantAssetSearch search,
+            PlatformTransactionManager transactionManager, CompositionInputGuard inputGuard,
             CompositionCanvas canvas, AssetMediaProbe probe) {
         this.probe = probe;
         this.canvas = canvas;
-        this.search = search;
         this.properties = properties;
         this.repository = repository;
         this.mediaTools = mediaTools;
@@ -129,12 +126,14 @@ public class CompositionService {
         return submit(userId, body, headerKey, null, null, null);
     }
 
-    public JobView submitForAssistant(AssistantAssetSearch.Task task, JsonNode body, String key,
+    public record AssistantCanvas(long user, long project, String path) {}
+
+    public JobView submitForAssistant(AssistantCanvas task, JsonNode body, String key,
             Function<List<String>, CanvasVersion> prepare, Runnable requireExport) {
         return submit(task.user(), body, key, task, prepare, requireExport);
     }
 
-    private JobView submit(long userId, JsonNode body, String headerKey, AssistantAssetSearch.Task task,
+    private JobView submit(long userId, JsonNode body, String headerKey, AssistantCanvas task,
             Function<List<String>, CanvasVersion> prepare, Runnable requireExport) {
         var parsed = CompositionRequestParser.parse(body, headerKey, properties, objectMapper);
         var target = parsed.spec().target();
@@ -142,13 +141,12 @@ public class CompositionService {
         authorizeProject(project, userId);
         CanvasVersion prepared;
         if (task != null) {
-            if (!Objects.equals(project, task.project()) || !target.canvasPath().equals(task.path())
-                    || task.fileId() != null && !target.canvasFileId().equals(task.fileId())) {
+            if (project != task.project() || !target.canvasPath().equals(task.path())) {
                 throw new BusinessException(403, "只能在当前画布中合成", Map.of("code", "CROSS_PROJECT_INPUT"));
             }
             // 命中原请求时不再等待浏览器或要求原画布版本仍是最新。等待期间不持有成员和幂等锁。
             var replay = transactionTemplate.execute(status -> lockAndFindRequest(userId, parsed, task, requireExport));
-            if (replay != null) return buildView(replay, userId, true);
+            if (replay != null) return buildView(replay, userId, true, task);
             prepared = prepare.apply(parsed.spec().clips().stream().map(CompositionModels.Clip::nodeId).toList());
         } else prepared = null;
         // 画幅由原始媒体的显示矩阵决定。预检期间释放事务锁，入队时重验授权、原键和全部结果版本。
@@ -175,10 +173,7 @@ public class CompositionService {
                 throw new BusinessException(409, "画布已变更，请重新读取画布", Map.of("code", "FILE_VERSION_CONFLICT"));
             }
             var snapshot = canvas.lockAndRead(userId, parsed.spec());
-            if (task != null) {
-                requireExport.run();
-                search.requireCanvas(task);
-            }
+            if (task != null) requireExport.run();
             var now = now();
             var created = new JobRow(jobId, project, userId, parsed.key(), parsed.hash(), "queued", null, null,
                     null, writeJson(new Snapshot(parsed.spec(), task != null)), null, now, null, null, now);
@@ -200,7 +195,7 @@ public class CompositionService {
             repository.insertInputs(rows);
             return created;
         });
-        if (!job.id().equals(jobId)) return buildView(job, userId, true);
+        if (!job.id().equals(jobId)) return buildView(job, userId, true, task);
         try {
             executor.submit(() -> execute(jobId));
         } catch (RejectedExecutionException exception) {
@@ -209,11 +204,11 @@ public class CompositionService {
                 inputGuard.cleanupEligibleObjects();
             }
         }
-        return buildView(job, userId, false);
+        return buildView(job, userId, false, task);
     }
 
     private JobRow lockAndFindRequest(long user, CompositionRequestParser.Parsed parsed,
-                                      AssistantAssetSearch.Task task, Runnable requireExport) {
+                                      AssistantCanvas task, Runnable requireExport) {
         long project = parsed.spec().target().projectId();
         projectAccessService.authorizeCanvas(project, user);
         if (!repository.lockProject(project)) {
@@ -221,10 +216,7 @@ public class CompositionService {
         }
         projectAccessService.lockMembership(project, user);
         repository.lockRequest(user, parsed.key());
-        if (task != null) {
-            requireExport.run();
-            search.requireCanvas(task);
-        }
+        if (task != null) requireExport.run();
         var existing = repository.findJobByUserAndKey(user, parsed.key());
         if (existing == null) return null;
         if (existing.projectId() == project && existing.requestHash().equals(parsed.hash())) return existing;
@@ -235,13 +227,38 @@ public class CompositionService {
     public JobView getJob(long viewerUserId, String rawJobId) {
         JobRow job = requireJob(rawJobId);
         authorizeProject(job.projectId(), viewerUserId);
-        return buildView(job, viewerUserId, false);
+        return buildView(job, viewerUserId, false, null);
+    }
+
+    public JobView getForAssistant(AssistantCanvas task, String id) {
+        var job = requireJob(id);
+        authorizeProject(job.projectId(), task.user());
+        return buildView(job, task.user(), false, task);
+    }
+
+    private void requireCurrentCanvas(JobRow job, AssistantCanvas task) {
+        var target = readSpec(job.requestJson()).spec().target();
+        if (job.projectId() != task.project() || !target.canvasPath().equals(task.path())
+                || !canvas.matchesCurrentFile(task.user(), target)) {
+            throw new BusinessException(404, "合成作业不存在", Map.of("code", "JOB_NOT_FOUND"));
+        }
+    }
+
+    public JobView cancelForAssistant(AssistantCanvas task, String id) {
+        var job = requireJob(id);
+        authorizeProject(job.projectId(), task.user());
+        requireCurrentCanvas(job, task);
+        return cancelJob(job, task.user(), task);
     }
 
     /** 取消作业（幂等）：queued/running → cancelled，立即销毁运行中的 FFmpeg 进程并清理临时与暂存对象。 */
     public JobView cancel(long viewerUserId, String rawJobId) {
         JobRow job = requireJob(rawJobId);
         authorizeProject(job.projectId(), viewerUserId);
+        return cancelJob(job, viewerUserId, null);
+    }
+
+    private JobView cancelJob(JobRow job, long viewerUserId, AssistantCanvas task) {
         if ("queued".equals(job.status()) || "running".equals(job.status())) {
             int updated = markCancelledAndRelease(job, viewerUserId);
             if (updated > 0) {
@@ -255,7 +272,7 @@ public class CompositionService {
             }
         }
         JobRow latest = repository.findJobById(job.id());
-        return buildView(latest == null ? job : latest, viewerUserId, false);
+        return buildView(latest == null ? job : latest, viewerUserId, false, task);
     }
 
     /** 启动恢复：上次进程退出时遗留的 queued/running 作业标记为 failed(INTERRUPTED)，并清理其临时目录与 staging 对象。 */
@@ -522,7 +539,8 @@ public class CompositionService {
         return job;
     }
 
-    private JobView buildView(JobRow job, long viewerUserId, boolean replayed) {
+    private JobView buildView(JobRow job, long viewerUserId, boolean replayed, AssistantCanvas task) {
+        if (task != null) requireCurrentCanvas(job, task);
         JsonNode resultNode = null;
         if (job.resultJson() != null) {
             try {
@@ -532,7 +550,7 @@ public class CompositionService {
             }
         }
         AssetView outputAsset = null;
-        if (job.outputAssetId() != null) {
+        if (task == null && job.outputAssetId() != null) {
             try {
                 outputAsset = assetLibraryService.getAsset(viewerUserId, job.outputAssetId());
             } catch (BusinessException exception) {

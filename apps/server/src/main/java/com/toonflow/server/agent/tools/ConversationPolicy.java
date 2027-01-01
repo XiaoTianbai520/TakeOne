@@ -12,9 +12,6 @@ public final class ConversationPolicy {
     private final boolean arrangeOnly;
     private final boolean exportRequested;
     private final GenerationIntent generation;
-    private final PlacementIntent placement;
-
-    PlacementIntent placement() { return placement; }
     private final CompletableFuture<Void> stopped;
     private final Runnable probe;
     private final Set<DeclinedShot> declined = ConcurrentHashMap.newKeySet();
@@ -25,16 +22,15 @@ public final class ConversationPolicy {
             "(?:暂不|不要|禁止|先不|别|不)(?:再|自动|继续|重新)?(?:生成|出图|生图|绘制|重试|试|配音)|"
                     + "(?i:(?:do not|don't|never) (?:generate|draw|render|retry))");
     public ConversationPolicy(Supplier<String> mode) {
-        this(mode, false, false, GenerationIntent.NONE, new PlacementIntent(""), new CompletableFuture<>(), () -> {});
+        this(mode, false, false, GenerationIntent.NONE, new CompletableFuture<>(), () -> {});
     }
 
     private ConversationPolicy(Supplier<String> mode, boolean arrangeOnly, boolean exportRequested,
-            GenerationIntent generation, PlacementIntent placement, CompletableFuture<Void> stopped, Runnable probe) {
+            GenerationIntent generation, CompletableFuture<Void> stopped, Runnable probe) {
         this.mode = mode;
         this.arrangeOnly = arrangeOnly;
         this.exportRequested = exportRequested;
         this.generation = generation;
-        this.placement = placement;
         this.stopped = stopped;
         this.probe = probe;
     }
@@ -51,7 +47,7 @@ public final class ConversationPolicy {
         boolean planOnly = "arrange".equals(operation) || PLAN_ONLY.matcher(text).find();
         return new ConversationPolicy(mode, planOnly || NO_GENERATION.matcher(text).find(),
                 !planOnly && ExportIntent.requested(text),
-                GenerationIntent.parse(text, previousTypes), new PlacementIntent(text), stopped, probe);
+                GenerationIntent.parse(text, previousTypes), stopped, probe);
     }
 
     void decline(String mediaType, String prompt) {

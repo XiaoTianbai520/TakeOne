@@ -22,6 +22,9 @@ export function localFile(file: File): Enclosure {
   const name = file.name;
   if (!file.size) throw new Error(name + " 为空");
   const mediaMime = inferMimeType(name, file.type);
+  if (mediaMime.startsWith("image/") && file.size > 10 * 1024 * 1024) {
+    throw new Error("对话图片不能超过 10 MiB，请压缩后重新添加 · " + name);
+  }
   if (/^(image|audio|video)\//.test(mediaMime)) {
     return { key, kind: "media", file, name };
   }

@@ -12,7 +12,7 @@ export async function recordingProvider(waitForOutput?: Promise<void>) {
   const shots: object[] = [];
   let sequence = 0;
   const searches: string[] = [];
-  type Item = {assetId:string;name:string};
+  type Item = {id:string;label:string};
   const tools: {args:object; select?:(items:Item[]) => object[]}[] = [];
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -26,11 +26,11 @@ export async function recordingProvider(waitForOutput?: Promise<void>) {
         const content = JSON.parse(typeof last.content === "string" ? last.content : last.content[0].text);
         searches.push(content);
         const select = tools.shift()?.select;
-        if (select) shots.push(...select(JSON.parse(content).items));
+        if (select) shots.push(...select(JSON.parse(content).nodes));
       }
       const invoke = last.role === "user" || selected;
       const tool = { index:0, id:(search ? "select_materials_" : "generation_call_") + ++sequence, type:"function",
-        function:search ? {name:"searchLibraryAssets",arguments:JSON.stringify(search.args)}
+        function:search ? {name:"findCanvasNodes",arguments:JSON.stringify(search.args)}
           : {name:"generateMediaBatch",arguments:JSON.stringify({shots})} };
       res.writeHead(200, {"Content-Type":"text/event-stream"});
       for (const choice of [
@@ -118,7 +118,6 @@ export async function autonomousScene(
   page: Page,
   _projectId: number,
   _path: string,
-  searchGrant?: { canvas?: string; uploads?: string; history?: string; saved?: string },
 ) {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const panel = page.getByRole("complementary", { name: "AI 对话" });
@@ -127,28 +126,6 @@ export async function autonomousScene(
     await expect(panel).toBeVisible();
   }
   await switchApprovalMode(page, "自主模式");
-  if (searchGrant) {
-    const scopeLabels: Record<string, string> = {
-      canvas: "本次当前画布",
-      history: "本次生成历史",
-      uploads: "本次我上传的",
-      saved: "本次我保存的",
-    };
-    const choiceLabels: Record<string, string> = {
-      allow: "本次允许",
-      project: "本项目",
-      all: "全项目",
-    };
-    await button("本次选材").click();
-    for (const [key, value] of Object.entries(searchGrant)) {
-      const fieldLabel = scopeLabels[key];
-      const optionLabel = value ? choiceLabels[value] : undefined;
-      if (!fieldLabel || !optionLabel) continue;
-      await page.getByRole("button", { name: new RegExp(fieldLabel) }).click();
-      await page.getByRole("option", { name: optionLabel }).click();
-    }
-    await button("完成选择").click();
-  }
   await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材，生成镜头");
   const stream = page.waitForResponse(r => r.url().endsWith("/api/agent") && r.request().method() === "POST");
   await button("发送消息").click();

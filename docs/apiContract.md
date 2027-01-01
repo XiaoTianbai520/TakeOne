@@ -232,7 +232,6 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `settings.providers[].models[].writingInputs` | `string[]` | 否 | 个人语言模型的写作媒体输入。省略或空数组仅支持文字。按协议选择 `image`、`video`，非数组、未知值、重复或不支持的组合返回 400。本人读取设置时保留声明，详见[协议矩阵及样例](api/122-four-nodes.md#写作模型与直接参考)。 |
   | `settings.helloCompleted` | `boolean` | 否 | 首次置为 `true` 时须有启用且含可用模型的文本供应商。已完成或保存前已有可用模型的账号会保留完成状态，包括移除模型、遗漏字段或传入 `false` 时。 |
   | `settings.agentSystemPrompt` | `string` | 否 | 最大长度 `50000` 字符（超出返回 400 `"系统提示词不能超过 50000 字"`） |
-  | `settings.personalization.assetSearch` | `object` | 否 | 四类搜索偏好，字段含义见 3.5.11 |
   > 仅接受当前设置字段。保存按账号整份写入。前端串行重读最新配置再合并，保留模型、快捷键、文档扩展和其他有效设置。`ui.theme`、`ui.reduceMotion` 与 `general.canvasEdgeColorMode` 分别控制主题、减少动态效果与直接连线高亮，后者为 `none` 时关闭。移除颜色编辑入口不清空已存值。模型对外仅返回当前支持的配置，拒绝新增生成价格字段。
 - **响应结构（`200 OK`）**：
   ```ts
@@ -924,8 +923,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `attachments` | `Array<object>` | 否 | 画布正文、私人 Markdown 与选段按[正文契约](api/111-text.md)提交引用，图片沿用媒体附件校验 |
   | `approvalMode` | `"required" \| "autonomous"` | 否 | 省略时沿用当前对话设置 |
   | `operation` | `"arrange" \| "execute"` | 否 | 只编排传 `"arrange"`，禁止生成和导出 |
-  | `mentions` | `AgentMention[]` | 否 | 最多 `20` 个 `@` 引用对象（联合类型：`canvas` \| `node` \| `output` \| `asset`） |
-  | `searchGrant` | `object` | 否 | 本次任务临时扩展的搜索来源，见 3.5.11 |
+  | `mentions` | `AgentMention[]` | 否 | 当前画布引用 `canvas`，或本人手动添加的本项目对话媒体附件 `asset` |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
   | `modelId` | `string` | 是 | 语言模型 ID |
   | `thinkingLevel` | `"off" \| "low" \| "medium" \| "high"` | 否 | 深度思考等级 |
@@ -1109,16 +1107,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.5.11 选材范围与审批模式
 
-两种审批模式下的主助手与子助手按 `settings.personalization.assetSearch` 限定搜索，再与当前用户的真实读权限取交集。
-
-| 字段 | 可选值 | 默认 |
-| --- | --- | --- |
-| `canvas` 当前画布 | `ask`、`allow` | `allow` |
-| `history` 生成历史 | `ask`、`project`、`all` | `project` |
-| `uploads` 我上传的 | `ask`、`project`、`all` | `ask` |
-| `saved` 我保存的 | `ask`、`allow` | `ask` |
-
-`ask` 表示仅在明确要求时，`allow` 允许主动检索，`project` 限本项目，`all` 限本人仍有权访问的项目。`searchGrant` 只带本次明确扩大的来源，不修改账号偏好。搜索授权不能代替放入、分享或删除确认。
+主助手与子助手仅能引用本轮绑定的画布节点。`POST /api/agent` 不接受 `searchGrant`，保存设置不接受 `personalization.assetSearch`，二者均返回 400。用户手动添加的聊天媒体附件按本项目、本人上传和版本校验，只供对话阅读，不开放素材库访问或生成引用。单张聊天图片超过 10 MiB 返回 413，读取失败则中止发送。
 
 `POST /api/agent` 可携带当前对话的审批模式，省略时沿用本对话选择。新建对话默认需审批，详见 [ADR 0013](adr/0013-assistant-approval-mode.md)。`PATCH /api/agent/approval-mode` 仅更新本人当前会话的审批模式。切换不提交生成或处理待确认卡。独立后台任务和次数追加入口已移除。请求字段、停止与恢复见[审批契约](api/113-approval.md)。
 
@@ -1735,7 +1724,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 1. `POST /api/asset-library/placements/prepare` 传 `{projectId,path,create,expectedFileId?,expectedRevision?,idempotencyKey,sources}`。目标为项目内 JSON 画布。新建时省略文件身份与版本，编辑已有画布时必须传选择时的文件身份和版本。幂等键由 1–128 个字母、数字、下划线、点、冒号或短横线组成。
 2. 普通添加传 1–100 项 `sources:[{id,version}]`。定向填入或替换时只传一项，同时传 `targetNodeId`，目标必须是已有画布中的同类节点。单独选用作品中的一份直接媒体参考时传 `sources:[]` 与 `reference:{id,version,ordinal}`。此接口不接受草稿恢复或主体编辑字段。
-3. 预检返回 `{token,projectName,path,memberCount,sharing,names,references,members}`，不写画布。[本人主动放入所选媒体](adr/0015-manual-media-sharing.md)即授权本次分享。目标明确后，客户端在同一次操作中预检并提交，无需因 `sharing:true` 再次弹窗。助手代放依据[本人的明确指令](api/113-approval.md#助手代放媒体)判断授权，搜索授权不能代替分享授权。
+3. 预检返回 `{token,projectName,path,memberCount,sharing,names,references,members}`，不写画布。[本人主动放入所选媒体](adr/0015-manual-media-sharing.md)即授权本次分享。目标明确后，客户端在同一次操作中预检并提交，无需因 `sharing:true` 再次弹窗。画布外素材由本人手动添加，助手不能代放。
    提交时 `POST /api/asset-library/placements` 传 `{token,confirm:true}`，服务端锁定并复核权限、来源版本、目标文件身份及成员范围。成功返回 `{projectId,path,revision,nodeIds}`。重放同一次操作使用同一令牌，重新主动添加使用新幂等键。
 4. 普通添加产生独立节点，名称冲突时使用可用数字后缀。[定向放入](api/122-four-nodes.md#上传选材和定向放入)保留节点身份，替换结果可撤销。两者均不恢复整套创作资料，不自动生成。复制原始提示词只复制纯文本。
 

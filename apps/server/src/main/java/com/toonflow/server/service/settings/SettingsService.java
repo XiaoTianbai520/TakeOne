@@ -214,7 +214,7 @@ public class SettingsService {
                 throw new BusinessException(400, "不支持的设置字段：" + key, null);
             }
         });
-        for (String key : List.of("memory", "agents")) {
+        for (String key : List.of("memory", "agents", "assetSearch")) {
             if (settings.path("personalization").has(key)) {
                 throw new BusinessException(400, "不支持的设置字段：personalization." + key, null);
             }
@@ -229,7 +229,6 @@ public class SettingsService {
         for (String key : List.of("general", "personalization", "mediaProviders")) {
             require(!settings.has(key) || settings.get(key).isObject());
         }
-        AssetSearchScope.preferences(settings.at("/personalization/assetSearch"));
         settings.path("mediaProviders").properties().forEach(entry -> {
             require(!entry.getKey().isBlank() && entry.getKey().length() <= 64 && entry.getValue().isObject());
             JsonNode value = entry.getValue();

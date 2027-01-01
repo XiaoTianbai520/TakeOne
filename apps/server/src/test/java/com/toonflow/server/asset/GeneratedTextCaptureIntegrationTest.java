@@ -308,28 +308,19 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         assertThat(owner.putBytes("/api/workspaces/files/write?projectId=" + project + "&path=assets/notes/setup.md",
                 "拍摄准备".getBytes(StandardCharsets.UTF_8)).status()).isEqualTo(415);
         String node = source.path("nodeId").textValue();
-        var original = owner.request("GET", "/api/settings/get", null).data();
-        ObjectNode restricted = original.deepCopy();
-        restricted.putObject("personalization").putObject("assetSearch")
-                .put("canvas", "ask").put("history", "ask").put("uploads", "ask").put("saved", "ask");
-        assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", restricted)).status()).isEqualTo(200);
-        try {
-            var request = agentBody(project, "整理独立项目文档", null, null);
-            request.put("canvas", Map.of("id", "episode.json"));
-            stub.tool("ls", Map.of("path", "assets"));
-            stub.tool("ls", Map.of("path", "assets/" + node));
-            stub.tool("read", Map.of("path", "assets/" + node + "/content.md"));
-            stub.tool("read", Map.of("path", "assets/" + node + "/original.md"));
-            assertThat(owner.request("POST", "/api/agent", request).status()).isEqualTo(200);
-            assertThat(stub.bodies).hasSize(5);
-            assertThat(stub.bodies.getFirst()).doesNotContain("\"name\":\"ls\"", "\"name\":\"read\"",
-                    "\"name\":\"write\"", "\"name\":\"edit\"");
-            assertThat(stub.bodies.get(1)).doesNotContain("assets/notes", node);
-            assertThat(stub.bodies.get(2)).doesNotContain("content.md", "original.md");
-            assertThat(stub.bodies.getLast()).doesNotContain("初章寻友");
-        } finally {
-            assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", original)).status()).isEqualTo(200);
-        }
+        var request = agentBody(project, "整理独立项目文档", null, null);
+        request.put("canvas", Map.of("id", "episode.json"));
+        stub.tool("ls", Map.of("path", "assets"));
+        stub.tool("ls", Map.of("path", "assets/" + node));
+        stub.tool("read", Map.of("path", "assets/" + node + "/content.md"));
+        stub.tool("read", Map.of("path", "assets/" + node + "/original.md"));
+        assertThat(owner.request("POST", "/api/agent", request).status()).isEqualTo(200);
+        assertThat(stub.bodies).hasSize(5);
+        assertThat(stub.bodies.getFirst()).doesNotContain("\"name\":\"ls\"", "\"name\":\"read\"",
+                "\"name\":\"write\"", "\"name\":\"edit\"");
+        assertThat(stub.bodies.get(1)).doesNotContain("assets/notes", node);
+        assertThat(stub.bodies.get(2)).doesNotContain("content.md", "original.md");
+        assertThat(stub.bodies.getLast()).doesNotContain("初章寻友");
     }
 
     @Test
@@ -338,28 +329,18 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         long project = createProject(owner, "一次阅读");
         var source = importChapter(project);
         String node = source.path("nodeId").textValue();
-        var original = owner.request("GET", "/api/settings/get", null).data();
-        ObjectNode restricted = original.deepCopy();
-        restricted.putObject("personalization").putObject("assetSearch")
-                .put("canvas", "ask").put("history", "ask").put("uploads", "ask").put("saved", "ask");
-        assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", restricted)).status()).isEqualTo(200);
-        try {
-            var reading = agentBody(project, "本次阅读画布", null, null);
-            reading.put("canvas", Map.of("id", "episode.json"));
-            reading.put("searchGrant", Map.of("canvas", "allow"));
-            stub.tool("readCanvasText", Map.of("path", "episode.json", "canvasFileId",
-                    source.at("/canvas/fileId").asText(), "nodeId", node));
-            var response = owner.request("POST", "/api/agent", reading);
-            assertThat(response.status()).isEqualTo(200);
-            assertThat(stub.bodies.getLast()).contains("初章寻友");
-            String session = parseNdjson(response.raw()).stream().filter(e -> "session".equals(e.path("type").asText()))
-                    .findFirst().orElseThrow().path("file").asText();
-            var follow = agentBody(project, "现在讨论其他创意", session, null);
-            assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
-            assertThat(stub.bodies.getLast()).doesNotContain("初章寻友");
-        } finally {
-            assertThat(owner.request("PUT", "/api/settings/save", Map.of("settings", original)).status()).isEqualTo(200);
-        }
+        var reading = agentBody(project, "本次阅读画布", null, null);
+        reading.put("canvas", Map.of("id", "episode.json"));
+        stub.tool("readCanvasText", Map.of("path", "episode.json", "canvasFileId",
+                source.at("/canvas/fileId").asText(), "nodeId", node));
+        var response = owner.request("POST", "/api/agent", reading);
+        assertThat(response.status()).isEqualTo(200);
+        assertThat(stub.bodies.getLast()).contains("初章寻友");
+        String session = parseNdjson(response.raw()).stream().filter(e -> "session".equals(e.path("type").asText()))
+                .findFirst().orElseThrow().path("file").asText();
+        var follow = agentBody(project, "现在讨论其他创意", session, null);
+        assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
+        assertThat(stub.bodies.getLast()).doesNotContain("初章寻友");
     }
 
     private ObjectNode importChapter(long project) throws IOException {

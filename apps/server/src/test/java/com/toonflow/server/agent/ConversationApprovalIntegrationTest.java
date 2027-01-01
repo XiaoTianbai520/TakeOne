@@ -444,8 +444,7 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     void autonomousBatchExcludesUnsharedUploadsAndAdjustsTheApprovedCanvasShot() throws Exception {
         privateId = TimelineMedia.upload(user, project, "private.png", "image/png",
                 java.util.Base64.getDecoder().decode(PIXEL)).path("id").asText();
-        try (var run = new Conversation("请生成图片，使用普通参考图，混合选材", Map.of("approvalMode", "autonomous",
-                "searchGrant", Map.of("canvas", "allow", "uploads", "project")))) {
+        try (var run = new Conversation("请生成图片，使用普通参考图，混合选材", Map.of("approvalMode", "autonomous"))) {
             run.next("done");
             run.reload();
             assertThat(run.canvas.path("nodes")).hasSize(2);
@@ -454,38 +453,20 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
             assertThat(ready.at("/data/parameters").toString()).isEqualTo("{\"ratio\":\"16:9\"}");
             assertThat(ready.at("/data/outputs/image/value/resultId").asText()).isNotBlank();
             assertThat(submitted).singleElement().satisfies(body -> assertThat(body.path("prompt").asText()).isEqualTo("图1 远景"));
-            assertThat(toolReply).contains("确认分享", ready.path("id").asText(), "completed").doesNotContain(privateId, "私人原件");
+            assertThat(toolReply).contains("手动将素材添加到当前画布", ready.path("id").asText(), "completed").doesNotContain(privateId, "私人原件");
         }
     }
 
     @Test
-    void autonomousBatchSkipsDeniedSourcesAndOnlyKeepsWaitingInputsWithAnExplicitGrant() throws Exception {
-        var original = user.request("GET", "/api/settings/get", null).data();
-        ObjectNode restricted = original.deepCopy();
-        restricted.putObject("personalization").putObject("assetSearch")
-                .put("canvas", "ask").put("history", "ask").put("uploads", "ask").put("saved", "ask");
-        assertThat(user.request("PUT", "/api/settings/save", Map.of("settings", restricted)).status()).isEqualTo(200);
-        try {
-            for (boolean allowed : List.of(false, true)) {
-                submitted.clear();
-                try (var run = new Conversation("请生成图片，空参考和独立镜头", Map.of("approvalMode", "autonomous",
-                        "searchGrant", Map.of("canvas", allowed ? "allow" : "ask")))) {
-                    run.next("done");
-                    run.reload();
-                    assertThat(run.canvas.path("nodes")).hasSize(allowed ? 3 : 2);
-                    assertThat(submitted).singleElement().satisfies(body -> assertThat(body.path("prompt").asText()).isEqualTo("站台"));
-                    if (allowed) {
-                        assertThat(run.canvas.at("/nodes/1/data/prompt").asText()).isEqualTo("@空 远景");
-                        assertThat(run.canvas.at("/nodes/1/data").has("generation")).isFalse();
-                        assertThat(toolReply).contains("等待输入", "completed");
-                    } else {
-                        assertThat(run.canvas.toString()).doesNotContain("@空 远景");
-                        assertThat(toolReply).contains("选材范围", "completed").doesNotContain("@空 远景");
-                    }
-                }
-            }
-        } finally {
-            assertThat(user.request("PUT", "/api/settings/save", Map.of("settings", original)).status()).isEqualTo(200);
+    void autonomousBatchKeepsWaitingCanvasInputsAndRunsIndependentShots() throws Exception {
+        try (var run = new Conversation("请生成图片，空参考和独立镜头", Map.of("approvalMode", "autonomous"))) {
+            run.next("done");
+            run.reload();
+            assertThat(run.canvas.path("nodes")).hasSize(3);
+            assertThat(submitted).singleElement().satisfies(body -> assertThat(body.path("prompt").asText()).isEqualTo("站台"));
+            assertThat(run.canvas.at("/nodes/1/data/prompt").asText()).isEqualTo("@空 远景");
+            assertThat(run.canvas.at("/nodes/1/data").has("generation")).isFalse();
+            assertThat(toolReply).contains("等待输入", "completed");
         }
     }
 
@@ -521,18 +502,31 @@ class ConversationApprovalIntegrationTest extends AbstractServerIntegrationTest 
     }
 
     @Test
-    void disabledCanvasSearchDeniesReferencesBeforePreparingADraft() throws Exception {
-        var original = user.request("GET", "/api/settings/get", null).data();
-        ObjectNode restricted = original.deepCopy();
-        restricted.putObject("personalization").putObject("assetSearch")
-                .put("canvas", "ask").put("history", "ask").put("uploads", "ask").put("saved", "ask");
-        assertThat(user.request("PUT", "/api/settings/save", Map.of("settings", restricted)).status()).isEqualTo(200);
+    void anotherCanvasCannotSupplyAChatReferenceInEitherMode() throws Exception {
+        var image = TimelineMedia.upload(user, project, "手动参考.png", "image/png",
+                java.util.Base64.getDecoder().decode(PIXEL));
+        String path = "other-" + UUID.randomUUID() + ".json";
+        var placed = CanvasFiles.place(user, project, path, null, image);
+        var node = placed.data().at("/nodeIds/0").textValue();
+        var mention = bean(com.toonflow.server.agent.runtime.MentionSourceService.class)
+                .query(userId(user), project, "selectCanvas", path, node, "image", null, null, null);
+        for (String mode : List.of("required", "autonomous")) {
+            var body = Map.of("projectId", project, "providerId", "local", "modelId", "studio",
+                    "prompt", "查看这张图片", "canvas", Map.of("id", "current.json"),
+                    "approvalMode", mode, "mentions", List.of(mention));
+            var response = user.request("POST", "/api/agent", body);
+            assertThat(response.status()).isEqualTo(400);
+            assertThat(response.raw()).contains("手动添加到当前画布");
+        }
+        assertThat(submitted).isEmpty();
+    }
+
+    @Test
+    void missingCanvasReferencesCannotBeSubmittedInApprovalMode() throws Exception {
         try (var run = new Conversation("生成未授权参考", Map.of())) {
             run.next("done");
             assertThat(run.canvas.get("nodes")).isEmpty();
             assertThat(submitted).isEmpty();
-        } finally {
-            assertThat(user.request("PUT", "/api/settings/save", Map.of("settings", original)).status()).isEqualTo(200);
         }
     }
 

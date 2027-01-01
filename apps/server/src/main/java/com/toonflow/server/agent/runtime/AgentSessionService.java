@@ -40,8 +40,12 @@ public class AgentSessionService {
     public static final String DEFAULT_SESSION_NAME = "新对话";
     private static final String SESSION_FILE_SUFFIX = ".jsonl";
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
-    // 用户仍能回看私人对话。给模型恢复上下文时，不重放仅在上一任务获准的选材清单。
-    private static final Set<String> SELECTION_TOOLS = Set.of("searchLibraryAssets", "placeCanvasMedia", "listLibraryFolders",
+    // 对话仍可回看，已移除的库操作不再把参数或结果带回后续模型上下文。
+    private static final Set<String> RETIRED_MEDIA_TOOLS = Set.of("searchLibraryAssets", "placeCanvasMedia",
+            "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject", "deleteLibraryAsset",
+            "downloadImage", "ffmpeg", "ffprobe");
+    private static final Set<String> SELECTION_TOOLS = Set.of("getCompositionInputs",
+            "composeVideo", "getComposition", "cancelComposition",
             "findCanvasNodes", "getCanvasNodes", "getCanvasEdges", "getCanvas", "getNodeTools",
             "readCanvasText", "read", "ls");
     private static final Set<String> VALID_ROLES = Set.of("user", "assistant", "tool", "system");
@@ -450,7 +454,7 @@ public class AgentSessionService {
                     toolId = part.path("id").asText("tool-" + UUID.randomUUID());
                 }
                 String toolName = toolNode.path("name").asText("");
-                if (toolName.isBlank()) {
+                if (toolName.isBlank() || RETIRED_MEDIA_TOOLS.contains(toolName)) {
                     continue;
                 }
                 Map<String, Object> args = Map.of();
@@ -459,7 +463,7 @@ public class AgentSessionService {
                     args = mapper.convertValue(argsNode, new TypeReference<>() {});
                 }
                 String resultText = SELECTION_TOOLS.contains(toolName)
-                        ? "请按本次权限重新选材" : toolNode.path("result").asText("");
+                        ? "请重新核对当前画布节点" : toolNode.path("result").asText("");
                 if (resultText.isEmpty()) {
                     String status = toolNode.path("status").asText("");
                     resultText = "error".equals(status) ? "(工具执行失败)" : "(工具调用已完成，无文本输出)";

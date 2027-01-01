@@ -393,7 +393,12 @@ test("首页创作与对话附件仅归本人，取消不发送，重复引用�
     });
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto("/#/home");
+    const [oversized] = await Promise.all([page.waitForEvent("filechooser"), button(page, "添加附件").click()]);
+    await oversized.setFiles({ name: "大图.png", mimeType: "image/png", buffer: Buffer.alloc(10 * 1024 * 1024 + 1) });
+    await expect(page.getByText(/10 MiB/)).toBeVisible();
+    await expect(button(page, "移除附件 大图.png")).toHaveCount(0);
     await attach("放弃.png");
+    await expect(page.getByText(/10 MiB/)).toHaveCount(0);
     await button(page, "移除附件 放弃.png").click();
     await page.getByLabel("创作描述").fill("画面节奏");
     await button(page, "空白项目").click();

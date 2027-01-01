@@ -8,7 +8,7 @@ async function originalImage(page: Page, projectId: number, path: string) {
   return "data:image/png;base64," + (await image.body()).toString("base64");
 }
 
-for (const compatible of [true, false]) test("模型输入自主选材" + (compatible ? "换模型完整提交四图" : "超限时保留草稿且独立镜头继续"), async ({ page }) => {
+for (const compatible of [true, false]) test("模型输入自主模式使用画布参考" + (compatible ? "换模型完整提交四图" : "超限时保留草稿且独立镜头继续"), async ({ page }) => {
   const provider = await recordingProvider();
   try {
     const { projectId, path, prompt, mentions, read } = await dressScene(page, "select_114_" + Number(compatible), provider.baseUrl, true, compatible);
@@ -25,12 +25,12 @@ for (const compatible of [true, false]) test("模型输入自主选材" + (compa
       provider.shots.length = 0;
     }
     provider.tools.push({
-      args: { scope: "canvas", mediaType: "image" },
+      args: { types: ["imageNode"] },
       select(items) {
         const bindings = mentions.map(({ start, end }) => ({
           start,
           end,
-          sourceId: items.find(item => item.name === prompt.slice(start + 1, end))?.assetId,
+          sourceId: items.find(item => item.label === prompt.slice(start + 1, end))?.id,
         }));
         return [{ ...base, prompt, mentions: bindings },
           ...(!compatible ? [{ ...base, prompt: "@夏禾", mentions: bindings.slice(0, 1) }] : [])];
@@ -57,28 +57,22 @@ for (const compatible of [true, false]) test("模型输入自主选材" + (compa
   } finally { provider.close(); }
 });
 
-test("自主选材执行时核对范围，私人候选须确认分享，授权画布调参后才提交", async ({ page }) => {
+test("自主模式拒绝库中原件标识，仅提交引用当前画布的镜头", async ({ page }) => {
   const provider = await recordingProvider();
   try {
     const { projectId, path, prompt, mentions, read } = await dressScene(page, "scope_114", provider.baseUrl, true);
-    const settings = (await (await page.request.get("/api/settings/get")).json()).data;
-    settings.personalization = { assetSearch: { canvas: "ask", uploads: "ask", history: "project", saved: "ask" } };
-    await expect(await page.request.put("/api/settings/save", { data: { settings } })).toBeOK();
-    await page.reload();
     const original = await read();
     const base = { mediaType: "image", providerId: "atelier", modelId: "color", prompt, mentions, ratio: "1:1" };
-    provider.shots.push(base);
+    const privateId = (await (await page.request.get("/api/asset-library/my-uploads", { params: { projectId } })).json()).data.items[0].id;
+    provider.shots.push({ ...base, prompt: "@原件", mentions: [{ sourceId: privateId, start: 0, end: 3 }] });
     await autonomousScene(page, projectId, path);
     expect(provider.requests).toHaveLength(0);
     expect(await read()).toEqual(original);
 
-    const privateId = (await (await page.request.get("/api/asset-library/my-uploads", { params: { projectId } })).json()).data.items[0].id;
-    provider.tools.push({ args: { scope: "uploads" } });
     provider.shots.splice(0, 1,
       { ...base, prompt: "@原件", mentions: [{ sourceId: privateId, start: 0, end: 3 }] },
       { ...base, ratio: "16:9", size: "4k" });
-    await autonomousScene(page, projectId, path, { canvas: "allow", uploads: "project" });
-    expect(provider.searches[0]).toContain(privateId);
+    await autonomousScene(page, projectId, path);
     expect(provider.requests).toMatchObject([{ ratio: "1:1" }]);
     const doc = await read();
     expect(doc.nodes).toHaveLength(original.nodes.length + 1);
@@ -88,7 +82,7 @@ test("自主选材执行时核对范围，私人候选须确认分享，授权�
   } finally { provider.close(); }
 });
 
-test("自主选材并行执行独立镜头，派发后定向替换不改变已冻结输入", async ({page}) => {
+test("自主模式使用画布参考并行执行独立镜头，派发后定向替换不改变已冻结输入", async ({page}) => {
   let release!: () => void;
   const provider = await recordingProvider(new Promise<void>(resolve => { release=resolve; }));
   try {

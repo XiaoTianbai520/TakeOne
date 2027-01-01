@@ -40,7 +40,7 @@ record CallBoundTool(AgentTool description, AgentToolContext context,
         }
         var bound = new AgentToolContext(context.userId(), context.projectId(), context.workspaceDir(),
                 context.readOnly(), context.memoryEnabled(), context.initialCanvasId(), context.canvasSession(),
-                context.questionSession(), call::getId, context.searchGrant(), context.policy());
+                context.questionSession(), call::getId, context.policy());
         var invocation = new Toolkit();
         invocation.registerTool(factory.apply(bound));
         return invocation.getTool(getName()).callAsync(param);

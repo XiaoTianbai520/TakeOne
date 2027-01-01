@@ -3,7 +3,6 @@ package com.toonflow.server.service.composition;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.service.asset.AssetLibraryService;
 import com.toonflow.server.service.asset.AssetMediaProbe;
-import com.toonflow.server.service.asset.AssistantAssetSearch;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.storage.ObjectStorage;
@@ -67,7 +66,7 @@ public final class ExportFaults implements AutoCloseable {
         worker = new CompositionService(beans.get(CompositionProperties.class), beans.get(CompositionRepository.class),
                 beans.get(CompositionMediaTools.class), beans.get(FfmpegExecuteService.class),
                 beans.get(AssetLibraryService.class), beans.get(ProjectAccessService.class), storage,
-                beans.get(ObjectMapper.class), transactions, guard, beans.get(AssistantAssetSearch.class),
+                beans.get(ObjectMapper.class), transactions, guard,
                 beans.get(CompositionCanvas.class), beans.get(AssetMediaProbe.class));
     }
 

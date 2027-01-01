@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.tools.GenerationAuthorizationGate.Shot;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
-import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspacefile.CanvasConnections;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
 import com.toonflow.server.service.workspacefile.CanvasMentions;
@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /** 一次编排对应一次条件保存。只在发起本轮对话时绑定的画布上工作。 */
-public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService files, AssistantAssetSearch search,
+public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService files, ProjectAccessService projects,
                                 ObjectMapper mapper, DeclarativeMediaProviderEngine models,
                                 MediaTaskService tasks, GenerationAuthorizationGate authorizationGate) {
     @Tool(name = "arrangeStoryboard", description = """
@@ -41,7 +41,7 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
         var saved = files.saveStoryboard(context.projectId(), context.initialCanvasId(), context.userId(), file,
                 mapper.writeValueAsBytes(document), board.bindings(), () -> {
                     context.policy().checkConnection();
-                    search.requireCanvas(context.searchTask());
+                    projects.authorizeCanvas(context.projectId(), context.userId());
                 });
         var revision = context.canvasSession().call("canvasCommitted",
                 Map.of("expected", file.revision(), "committed", saved.revision()));
@@ -92,6 +92,6 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
 
     private TextSnapshotView read(List<String> nodeIds) throws IOException {
         if (context.readOnly()) throw new IllegalStateException("请在当前可编辑的画布中操作分镜");
-        return CanvasSnapshot.read(context, files, search, mapper, nodeIds);
+        return CanvasSnapshot.read(context, files, projects, mapper, nodeIds);
     }
 }

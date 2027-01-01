@@ -2,7 +2,7 @@ package com.toonflow.server.agent.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.toonflow.server.service.asset.AssistantAssetSearch;
+import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.toonflow.server.service.workspacefile.TextSnapshotView;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import java.io.IOException;
@@ -13,11 +13,11 @@ import java.util.Map;
 final class CanvasSnapshot {
     private CanvasSnapshot() {}
 
-    static TextSnapshotView read(AgentToolContext context, WorkspaceFileService files, AssistantAssetSearch search,
+    static TextSnapshotView read(AgentToolContext context, WorkspaceFileService files, ProjectAccessService projects,
                                  ObjectMapper mapper, List<String> nodeIds) throws IOException {
-        requireAccess(context, search);
+        requireAccess(context, projects);
         JsonNode ref = mapper.valueToTree(context.canvasSession().call("prepareComposition", Map.of("nodeIds", nodeIds)));
-        requireAccess(context, search);
+        requireAccess(context, projects);
         String fileId = ref.path("fileId").textValue();
         String revision = ref.path("revision").textValue();
         if (fileId == null || fileId.isBlank() || revision == null || !revision.matches("[1-9][0-9]*")) {
@@ -26,11 +26,11 @@ final class CanvasSnapshot {
         return files.readSnapshot(context.projectId(), context.initialCanvasId(), null, context.userId(), fileId, revision);
     }
 
-    private static void requireAccess(AgentToolContext context, AssistantAssetSearch search) {
+    private static void requireAccess(AgentToolContext context, ProjectAccessService projects) {
         context.policy().requireActive();
         if (context.projectId() == null || context.initialCanvasId() == null || context.canvasSession() == null) {
             throw new IllegalStateException("请在当前画布中操作");
         }
-        search.requireCanvas(context.searchTask());
+        projects.authorizeCanvas(context.projectId(), context.userId());
     }
 }

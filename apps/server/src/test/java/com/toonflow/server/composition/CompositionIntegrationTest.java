@@ -817,6 +817,14 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             assertThat(view.at("/delivery/nodeId")).isEqualTo(done.at("/result/exportedNodeId"));
             assertThat(view.at("/delivery/fileId").asText()).isEqualTo(source.fileId());
             assertThat(view.toString()).doesNotContain("objectKey", "X-Amz", "assets/projects", "videoClips", "audioClips");
+            assertThat(view.has("outputAsset")).isFalse();
+            var otherCanvas = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(auth)
+                    .initialCanvasId("other.json").canvasSession(session).build();
+            var otherTool = new CompositionToolkit(otherCanvas, bean(CompositionService.class), JSON);
+            for (String response : List.of(otherTool.getComposition(jobId), otherTool.cancelComposition(jobId))) {
+                assertThat(JSON.readTree(response).path("status").asInt()).isEqualTo(404);
+                assertThat(response).doesNotContain(done.get("outputAssetId").asText());
+            }
             assertThat(JSON.readTree(tool.cancelComposition(jobId)).get("status").asText()).isEqualTo("succeeded");
             var history = bob.request("GET", "/api/asset-library/generation-history/" + done.get("outputAssetId").asText(), null);
             assertThat(history.data().path("assistant").booleanValue()).isTrue();

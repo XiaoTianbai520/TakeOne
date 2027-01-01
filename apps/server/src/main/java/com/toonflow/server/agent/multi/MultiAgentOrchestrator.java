@@ -1,6 +1,5 @@
 package com.toonflow.server.agent.multi;
 
-import com.toonflow.server.service.settings.AssetSearchScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -268,7 +267,7 @@ public class MultiAgentOrchestrator {
             // 为子 Agent 按角色白名单准备桥接与工具包
             String userIdStr = Long.toString(scope.userId());
             CanvasCallBridge.CanvasSession canvasSession = null;
-            if ((spec.role().allows("canvas") || spec.role().allows("composition")) && scope.hasCanvas()) {
+            if (spec.role().needsCanvasSession() && scope.hasCanvas()) {
                 canvasSession = canvasBridge.openSession(userIdStr, scope.workspaceDir(),
                         event -> childEmitter.emitCanvasCall(event.callId(), event.name(), event.args()));
                 canvasRef.set(canvasSession);
@@ -308,7 +307,6 @@ public class MultiAgentOrchestrator {
                     .readOnly(false)
                     .memoryEnabled(true)
                     .initialCanvasId(scope.initialCanvasId())
-                    .searchGrant(scope.searchGrant)
                     .canvasSession(canvasSession)
                     .questionSession(questionSession)
                     .build();
@@ -510,6 +508,7 @@ public class MultiAgentOrchestrator {
         if (scope.initialCanvasId() != null && !scope.initialCanvasId().isBlank()) {
             sb.append("当前激活画布：").append(scope.initialCanvasId()).append("\n");
         }
+        sb.append("选材只用本轮绑定的画布节点。无法访问或管理素材库，缺少素材请用户手动添加到当前画布。\n");
         sb.append("必要时可调用 report 工具向主控导演汇报阶段性关键进展。你不能再继续委派子 Agent。\n");
         return sb.toString();
     }
@@ -537,7 +536,6 @@ public class MultiAgentOrchestrator {
         private final String thinkingLevel;
         private final boolean hasCanvas;
         private final String initialCanvasId;
-        private final AssetSearchScope searchGrant;
         private final ConversationPolicy policy;
         private final List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools;
         private final AgentNdjsonEmitter parentEmitter;
@@ -555,7 +553,6 @@ public class MultiAgentOrchestrator {
                 boolean hasCanvas,
                 String initialCanvasId,
                 List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
-                AssetSearchScope searchGrant,
                 ConversationPolicy policy,
                 AgentNdjsonEmitter parentEmitter) {
             this.userId = userId;
@@ -566,7 +563,6 @@ public class MultiAgentOrchestrator {
             this.thinkingLevel = thinkingLevel;
             this.hasCanvas = hasCanvas;
             this.initialCanvasId = initialCanvasId;
-            this.searchGrant = searchGrant;
             this.policy = Objects.requireNonNull(policy);
             this.dynamicNodeTools = dynamicNodeTools == null ? List.of() : dynamicNodeTools;
             this.parentEmitter = parentEmitter;

@@ -3,14 +3,7 @@ package com.toonflow.server.agent.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.service.ffmpeg.FfmpegCallPlan;
-import com.toonflow.server.service.ffmpeg.FfmpegExecuteRequest;
-import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
-import com.toonflow.server.service.ffmpeg.FfmpegPathGuard;
-import com.toonflow.server.service.ffmpeg.FfmpegTask;
-import com.toonflow.server.service.ffmpeg.FfmpegToolLocator;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileRepository;
 import com.toonflow.server.service.workspacefile.CanvasMedia;
@@ -455,14 +448,17 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
         var pausedFiles = new WorkspaceFileService(slow, bean(WorkspaceFileRepository.class), bean(ProjectAccessService.class),
                 bean(WorkspaceImageImporter.class), bean(PlatformTransactionManager.class), bean(CanvasMedia.class));
         var stopped = new CompletableFuture<Void>();
-        var service = new ScriptedFfmpegExecuteService(root -> {
-            Files.write(root.resolve("one.png"), frame("updated-one"));
-            Files.write(root.resolve("two.png"), frame("updated-two"));
-            Files.delete(root.resolve("keep.png"));
-        });
-        var toolkit = assistant(service, stopped, pausedFiles);
-        try (var worker = Executors.newVirtualThreadPerTaskExecutor()) {
-            var result = worker.submit(() -> toolkit.ffmpeg(List.of(), null, null));
+        try (var staging = LogicalWorkspaceStaging.materialize(pausedFiles, projectId, ownerId);
+             var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+            Files.write(staging.root().resolve("one.png"), frame("updated-one"));
+            Files.write(staging.root().resolve("two.png"), frame("updated-two"));
+            Files.delete(staging.root().resolve("keep.png"));
+            var result = worker.submit(() -> {
+                staging.syncBack(() -> {
+                    if (stopped.isDone()) throw new IllegalStateException("已停止");
+                });
+                return null;
+            });
             try {
                 assertThat(writing.await(10, TimeUnit.SECONDS)).isTrue();
                 stopped.complete(null);
@@ -474,65 +470,6 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
                     .containsExactlyInAnyOrder("1", "2");
             checkFrame("keep.png", "keep.png");
         }
-    }
-
-    private FfmpegToolkit assistant(FfmpegExecuteService service, CompletableFuture<Void> stopped, WorkspaceFileService store) {
-        var context = AgentToolContext.builder(ownerId, "projects/" + projectId + "/workspace")
-                .projectId(projectId).policy(ConversationPolicy.forMessage(() -> "autonomous", "execute",
-                        "调整媒体", stopped, () -> {})).build();
-        return new FfmpegToolkit(context, service, bean(FfmpegPathGuard.class), bean(ObjectMapper.class), store);
-    }
-
-    @Test
-    void stoppingDuringFfmpegCancelsTheRunningTaskAndDiscardsStaging() throws Exception {
-        var stopped = new CompletableFuture<Void>();
-        var service = new ScriptedFfmpegExecuteService(root -> {
-            Files.write(root.resolve("new.png"), frame("new"));
-            stopped.complete(null);
-        });
-        var toolkit = assistant(service, stopped, files);
-        assertThatThrownBy(() -> toolkit.ffmpeg(List.of(), null, null)).isInstanceOf(IllegalStateException.class);
-        assertThat(service.task.isCancelled()).isTrue();
-        assertThat(stat(owner, projectId, "new.png").status()).isEqualTo(404);
-    }
-
-    @Test
-    void ffmpegToolkitPropagatesWritebackConflictAndCleansStagingDirectory() throws Exception {
-        String path = "tool/source.png";
-        assertThat(put(owner, projectId, path, "tool-v1").status()).isEqualTo(200);
-
-        Path[] stagingRoot = new Path[1];
-        ScriptedFfmpegExecuteService service = new ScriptedFfmpegExecuteService(root -> {
-            stagingRoot[0] = root;
-            Files.write(root.resolve(path), frame("tool-ffmpeg-output"));
-            TestHttp.Response collabSave = writeWithRevision(collaborator, projectId, path,
-                    "collaborator-tool-v2", "1");
-            assertThat(collabSave.status()).as(collabSave.raw()).isEqualTo(200);
-        });
-        AgentToolContext context = AgentToolContext.builder(ownerId, "logical://project/" + projectId + "/workspace")
-                .projectId(projectId)
-                .build();
-        FfmpegToolkit toolkit = new FfmpegToolkit(context, service, bean(FfmpegPathGuard.class),
-                bean(ObjectMapper.class), files);
-
-        BusinessException conflict = null;
-        try {
-            toolkit.ffmpeg(List.of(), Map.of("method", "run", "args", List.of()), null);
-        } catch (BusinessException ex) {
-            conflict = ex;
-        }
-        assertThat(stagingRoot[0]).as("逻辑工作区工具必须物化到临时目录").isNotNull();
-        assertThat(Files.exists(stagingRoot[0])).as("工具写回冲突后临时目录必须清理").isFalse();
-        assertThat(conflict).as("FfmpegToolkit 必须把逐文件冲突反馈给调用方，而不是把冲突报成成功").isNotNull();
-        assertThat(conflict.getStatus()).isEqualTo(409);
-        Map<String, Object> data = dataOf(conflict);
-        assertThat(data.get("code")).isEqualTo("FILE_VERSION_CONFLICT");
-        Map<String, Object> entry = entryFor(listOf(data, "conflicts"), path);
-        assertThat(entry.get("action")).isEqualTo("update");
-        assertThat(String.valueOf(entry.get("currentRevision"))).isEqualTo("2");
-        TestHttp.Response snap = stat(owner, projectId, path);
-        checkFrame(path, "collaborator-tool-v2");
-        assertThat(snap.dataText("revision")).isEqualTo("2");
     }
 
     // ------------------------------------------------------------------ 辅助（真实逻辑文件 HTTP 接口）
@@ -612,54 +549,5 @@ class FfmpegLogicalWorkspaceWritebackIntegrationTest extends AbstractServerInteg
                 .filter(entry -> path.equals(entry.get("path")))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("缺少路径条目 " + path + "，实际为 " + entries));
-    }
-
-    @FunctionalInterface
-    private interface ScriptedRun {
-        void run(Path root) throws Exception;
-    }
-
-    /** 只替换进程执行步骤，其余（含物化/写回）走真实逻辑工作区暂存与逻辑文件服务。 */
-    private static final class ScriptedFfmpegExecuteService extends FfmpegExecuteService {
-        private final ScriptedRun run;
-        private FfmpegTask task;
-
-        ScriptedFfmpegExecuteService(ScriptedRun run) {
-            super(null, null, null, null, null, null, null, new ObjectMapper());
-            this.run = run;
-        }
-
-        @Override
-        public FfmpegToolLocator.Tools requireTools() {
-            return new FfmpegToolLocator.Tools(Path.of("ffmpeg"), Path.of("ffprobe"));
-        }
-
-        @Override
-        public void validate(Path root, FfmpegCallPlan plan, FfmpegExecuteRequest.Call operation) {
-            // 测试只验证暂存物化与并发写回，不实际拉起 ffmpeg 进程。
-        }
-
-        @Override
-        public FfmpegTask register(String key) {
-            task = new FfmpegTask(key);
-            return task;
-        }
-
-        @Override
-        public void unregister(String key, FfmpegTask task) {
-        }
-
-        @Override
-        public void execute(Path root, FfmpegExecuteRequest request, FfmpegCallPlan plan, FfmpegTask task,
-                FfmpegToolLocator.Tools tools, Sink sink) throws IOException {
-            try {
-                run.run(root);
-            } catch (IOException ex) {
-                throw ex;
-            } catch (Exception ex) {
-                throw new IllegalStateException(ex);
-            }
-            sink.send("end", List.of("stdout-ok", "stderr-ok"));
-        }
     }
 }

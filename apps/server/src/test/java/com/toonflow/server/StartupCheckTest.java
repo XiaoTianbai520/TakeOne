@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
+import com.toonflow.server.service.settings.SettingsService;
 import com.toonflow.server.storage.StorageProperties;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -14,6 +15,16 @@ import org.flywaydb.core.api.configuration.Configuration;
 import org.junit.jupiter.api.Test;
 
 class StartupCheckTest {
+    @Test
+    void persistedLibrarySearchScopesMustBeReportedBeforeDeployment() {
+        var settings = new ObjectMapper().createObjectNode();
+        settings.putObject("personalization").putObject("assetSearch").put("scope", "project");
+        var error = assertThrows(com.toonflow.server.common.BusinessException.class,
+                () -> SettingsService.validatePersisted(settings));
+        assertTrue(error.getMessage().contains("personalization.assetSearch"));
+        assertTrue(settings.at("/personalization/assetSearch").isObject());
+    }
+
     @Test
     void jarsAndDevelopmentLaunchersDefaultToValidation() {
         var release = new String[]{"--takeone-release=" + "a".repeat(40)};
