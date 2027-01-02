@@ -592,6 +592,16 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         }
     }
 
+    private AgentToolContext newTurn() {
+        return AgentToolContext.builder(creatorId, "logical://project/" + projectId + "/workspace")
+                .projectId(projectId).memoryEnabled(false).build();
+    }
+
+    private MediaGenerationToolkit voiceToolkit(AgentToolContext turn) throws Exception {
+        return new MediaGenerationToolkit(turn, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
+                approved(turn, bean(WorkspaceFileService.class), creator, VALID_WAV), bean(ObjectMapper.class));
+    }
+
     @Test
     @Order(3)
     void supportsCanvasAndAgentScopeAcrossAllThreeCurrentBreezeTtsModels() throws Exception {
@@ -624,15 +634,9 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(syncGenJson.path("data").get(0).path("mediaType").asText()).isEqualTo("audio");
         assertThat(syncGenJson.path("data").get(0).path("mimeType").asText()).isEqualTo("audio/flac");
 
-        // 3. AgentScope MediaGenerationToolkit.generateAudio 调用全部 3 种模式
-        ObjectMapper om = bean(ObjectMapper.class);
-        AgentToolContext ctx = new AgentToolContext(creatorId, projectId, "logical://project/" + projectId + "/workspace", false, false, null, null, null);
-        MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
-                ctx,
-                bean(DeclarativeMediaProviderEngine.class),
-                bean(MediaTaskService.class),
-                approved(ctx, bean(WorkspaceFileService.class), creator, VALID_WAV),
-                om);
+        // 3. 三次独立生成各自确认，工具和确认卡共用当轮上下文。
+        var ctx = newTurn();
+        var toolkit = voiceToolkit(ctx);
 
         String listedModels = toolkit.listMediaModels();
         assertThat(listedModels).contains("breezeTtsDesign", "breezeTtsClone", "breezeTtsDirection")
@@ -652,8 +656,8 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(logicalWorkspaceExists(projectId, creatorId, designFiles.get(0).asText())).isTrue();
 
         // 4b. AgentScope Clone（无逐字稿 -> 自动启用 Whisper）
-        toolkit = new MediaGenerationToolkit(ctx, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
-                approved(AgentToolContext.builder(ctx.userId(),ctx.workspaceDir()).projectId(ctx.projectId()).build(), bean(WorkspaceFileService.class), creator, VALID_WAV), bean(ObjectMapper.class));
+        ctx = newTurn();
+        toolkit = voiceToolkit(ctx);
         String cloneOut = toolkit.generateAudio(
                 presetInstanceId,
                 "breezeTtsClone",
@@ -667,8 +671,8 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(submittedPrompts.get(submittedPrompts.size() - 1).path("prompt").has("3")).isTrue();
 
         // 4c. AgentScope Direction（带逐字稿 + 表演指令 -> 跳过 Whisper）
-        toolkit = new MediaGenerationToolkit(ctx, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
-                approved(AgentToolContext.builder(ctx.userId(),ctx.workspaceDir()).projectId(ctx.projectId()).build(), bean(WorkspaceFileService.class), creator, VALID_WAV), bean(ObjectMapper.class));
+        ctx = newTurn();
+        toolkit = voiceToolkit(ctx);
         String dirOut = toolkit.generateAudio(
                 presetInstanceId,
                 "breezeTtsDirection",

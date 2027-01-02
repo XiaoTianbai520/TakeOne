@@ -640,21 +640,25 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(submittedPrompts.size()).isEqualTo(promptsBefore);
     }
 
-    @Test
-    @Order(4)
-    void invokesCustomAudioAndVideoWorkflowsViaAgentScopeMediaGenerationToolkitIdentically() throws Exception {
-        ObjectMapper mapper = bean(ObjectMapper.class);
-        AgentToolContext ctx = AgentToolContext.builder(adminUserId, "logical://project/" + projectAId + "/workspace")
+    private AgentToolContext newTurn() {
+        return AgentToolContext.builder(adminUserId, "logical://project/" + projectAId + "/workspace")
                 .projectId(projectAId)
                 .memoryEnabled(false)
                 .activeToolCallIdSupplier(() -> "tc-bind-9")
                 .build();
-        MediaGenerationToolkit toolkit = new MediaGenerationToolkit(
-                ctx,
-                bean(DeclarativeMediaProviderEngine.class),
-                bean(MediaTaskService.class),
-                approved(ctx, bean(WorkspaceFileService.class), admin, buildWavBytes(2.0)),
-                mapper);
+    }
+
+    private MediaGenerationToolkit voiceToolkit(AgentToolContext turn) throws Exception {
+        return new MediaGenerationToolkit(turn, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
+                approved(turn, bean(WorkspaceFileService.class), admin, buildWavBytes(2.0)), bean(ObjectMapper.class));
+    }
+
+    @Test
+    @Order(4)
+    void invokesCustomAudioAndVideoWorkflowsViaAgentScopeMediaGenerationToolkitIdentically() throws Exception {
+        ObjectMapper mapper = bean(ObjectMapper.class);
+        var ctx = newTurn();
+        var toolkit = voiceToolkit(ctx);
 
         // 1. AgentScope listMediaModels 返回一致的动态模型能力
         JsonNode listed = mapper.readTree(toolkit.listMediaModels());
@@ -675,8 +679,8 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(graphWithText.path("9").path("inputs").path("format").asText()).isEqualTo("flac");
 
         // 3. AgentScope 调用声音克隆（无 transcript -> 保留 Whisper 节点 3 并连线 ["3", 1]）
-        toolkit = new MediaGenerationToolkit(ctx, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
-                approved(AgentToolContext.builder(ctx.userId(),ctx.workspaceDir()).projectId(ctx.projectId()).build(), bean(WorkspaceFileService.class), admin, buildWavBytes(2.0)), bean(ObjectMapper.class));
+        ctx = newTurn();
+        toolkit = voiceToolkit(ctx);
         String second = toolkit.generateAudio(
                 instanceId, "customVoiceClone", "@音 第二段台词",
                 List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), null,
@@ -689,7 +693,9 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(graphWithoutText.path("9").path("inputs").path("format").asText()).isEqualTo("mp3");
 
         // 4. AgentScope 调用自定义多参考视频，缺少必填参考图/视频时抛出 BusinessException
-        var videoToolkit = toolkit;
+        var videoTurn = newTurn();
+        var videoToolkit = new MediaGenerationToolkit(videoTurn, bean(DeclarativeMediaProviderEngine.class),
+                bean(MediaTaskService.class), approved(videoTurn, bean(WorkspaceFileService.class)), mapper);
         assertThatThrownBy(() -> videoToolkit.generateVideo(
                 instanceId, "customMultiRefVideo", "无参考素材",
                 null,
