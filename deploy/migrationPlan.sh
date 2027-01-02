@@ -20,14 +20,40 @@ inputs=(
     apps/web/src/lib/canvasDocument.ts apps/web/src/lib/canvasText.ts apps/web/src/canvas/files.ts
     apps/web/src/pages/workspace/canvasFile.ts apps/web/src/lib/workspaceFileClient.ts apps/web/src/settings
 )
-# V128 起，登记摘要和重试资格的解释发生变化时也要求审批。
-if [[ -f "$sql/V128__generation_request.sql" ]]; then
-    inputs+=("$server"/media/service/{GenerationContent,GenerationRequests,GenerationRequestStore,GenerationInputs}.java
-        apps/web/src/canvas/generationRecovery.ts)
+# 根据最高迁移版本累加输入。后续版本仍须保留历史 SQL 和对应的恢复逻辑。
+latest=0
+for migration in "$sql"/V*.sql; do
+    if [[ ${migration##*/} =~ ^V([0-9]+)[_.] ]]; then
+        version=$((10#${BASH_REMATCH[1]}))
+        if (( version > latest )); then latest=$version; fi
+    fi
+done
+generation=()
+if (( latest >= 128 )); then
+    # 请求身份、幂等键、任务持久化和画布恢复。
+    generation+=("$sql/V128__generation_request.sql"
+        "$server"/media/service/{GenerationContent,GenerationRequests,GenerationRequestStore,GenerationInputs,MediaTaskService,CanvasDelivery}.java
+        "$server"/media/{controller/MediaGenerationController,entity/MediaGenerationTask,mapper/MediaGenerationTaskMapper}.java
+        apps/web/src/canvas/{generationRecovery,generationTask}.ts)
 fi
-if [[ -f "$sql/V129__confirmed_generation.sql" ]]; then
-    inputs+=("$server"/media/service/{GenerationPlan,PlanRunner}.java "$server/agent/tools/GenerationAuthorizationGate.java")
+if (( latest >= 129 )); then
+    # 固定批次由原会话编排回执授权，复用存量依赖调度和请求存储。
+    generation+=("$sql/V129__confirmed_generation.sql"
+        "$server"/media/service/{GenerationPlan,PlanRunner}.java
+        "$server/agent/controller/FixedBatchController.java"
+        "$server"/agent/tools/{ReviewTools,ReviewReceipt,Storyboard,StoryboardReview}.java
+        "$server"/agent/{runtime/AgentExecutionService,runtime/AgentSessionService,entity/AgentMessage}.java
+        "$server"/{proxy/WorkspaceGuard,service/workspace/ProjectAccessService}.java
+        apps/web/src/assistant/reviewAction.tsx)
 fi
+for path in "${generation[@]}"; do
+    if [[ ! -f "$path" || -L "$path" ]]; then
+        echo "缺少迁移审批所需的常规文件: $path" >&2
+        exit 1
+    fi
+    # SQL 已由下面的整树扫描纳入，不重复计入。
+    if [[ $path != *.sql ]]; then inputs+=("$path"); fi
+done
 for path in "${inputs[@]}"; do [[ -e "$path" ]] || exit 1; done
 new=$(
     find "$sql" "${inputs[@]}" -type f \( -name '*.sql' -o -name '*.java' -o -name '*.ts' -o -name '*.tsx' -o -name '*.json' -o -name '*.yml' \) -print0 |
