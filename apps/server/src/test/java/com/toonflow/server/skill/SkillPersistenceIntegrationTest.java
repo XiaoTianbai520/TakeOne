@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.ToonflowServerApplication;
 import com.toonflow.server.agent.runtime.AgentExecutionService;
+import com.toonflow.server.agent.runtime.AgentSessionService;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.SkillToolkit;
 import com.toonflow.server.common.BusinessException;
@@ -239,7 +240,25 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(findSkill(owner.request("GET", "/api/skills/get?scope=builtin", null).data(), "workflow")
                 .path("scope").asText()).isEqualTo("builtin");
         assertThat(agent.expandSlashSkillCommand(user, project, "/workflow")).contains("PROJECT_WORKFLOW");
+        var sessions = bean(AgentSessionService.class);
+        String file = sessions.create(user, project, "logical://project/" + project + "/workspace").file();
+        var parts = JSON.createArrayNode();
+        parts.addObject().put("type", "tool").putObject("tool").put("id", "write").put("name", "skillOperator")
+                .put("status", "success").putObject("args").put("action", "create").put("scope", "global")
+                .put("name", "workflow").put("content", custom);
+        parts.addObject().put("type", "tool").putObject("tool").put("id", "read").put("name", "skillOperator")
+                .put("status", "success").put("result", tool.skillOperator("read", "workflow", "workspace", null, null))
+                .putObject("args").put("action", "read").put("name", "workflow").put("scope", "workspace");
+        parts.addObject().put("type", "text").put("content", "已整理分镜");
+        sessions.appendMessage(user, project, file, new AgentSessionService.AppendMessageCommand(
+                null, "assistant", null, "已整理分镜", parts, null, null, null, null, null, null, null, null));
         setRole(user, "user");
+        // 续聊保留普通消息，不向模型重放旧技能的写入参数和读取结果。本人仍可回看原记录。
+        var context = sessions.loadHistoryAsMsgs(user, project, file);
+        assertThat(context).hasSize(1);
+        assertThat(context.getFirst().getContent()).hasSize(1);
+        assertThat(context.getFirst().getTextContent()).isEqualTo("已整理分镜");
+        assertThat(sessions.get(user, project, file).messages().getFirst().parts()).isEqualTo(parts);
         assertForbidden(owner.request("GET", "/api/skills/get", null));
         JsonNode active = owner.request("GET", "/api/agent/skills?projectId=" + project, null).data();
         assertThat(active.findValuesAsText("scope")).isNotEmpty().containsOnly("builtin");

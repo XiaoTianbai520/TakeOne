@@ -40,8 +40,9 @@ public class AgentSessionService {
     public static final String DEFAULT_SESSION_NAME = "新对话";
     private static final String SESSION_FILE_SUFFIX = ".jsonl";
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
-    // 对话仍可回看，已移除的库操作不再把参数或结果带回后续模型上下文。
-    private static final Set<String> RETIRED_MEDIA_TOOLS = Set.of("searchLibraryAssets", "placeCanvasMedia",
+    // 历史记录仍供本人回看。技能来源、角色和开关可能已变，续聊时须按当前权限重新读取。
+    // 与已移除的库操作一样，技能调用的写入参数和读取结果都不进入后续模型上下文。
+    private static final Set<String> NON_REPLAYABLE_TOOLS = Set.of("skillOperator", "searchLibraryAssets", "placeCanvasMedia",
             "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject", "deleteLibraryAsset",
             "downloadImage", "ffmpeg", "ffprobe");
     private static final Set<String> SELECTION_TOOLS = Set.of("getCompositionInputs",
@@ -353,7 +354,7 @@ public class AgentSessionService {
         return queryActiveMessages(session.getId(), userId, projectId);
     }
 
-    /** 将会话历史消息转换为 AgentScope {@link Msg} 列表（完整还原工具调用与工具结果，避免跨轮失忆）。 */
+    /** 将会话历史转换为本轮可用的 AgentScope 消息，不改写原始记录。 */
     public List<Msg> loadHistoryAsMsgs(long userId, long projectId, String sessionFile) {
         var visible = loadHistory(userId, projectId, sessionFile).stream().filter(item -> !item.isPrivateText()).toList();
         return toAgentMsgs(visible, Long.MAX_VALUE, objectMapper);
@@ -427,7 +428,7 @@ public class AgentSessionService {
                     toolId = part.path("id").asText("tool-" + UUID.randomUUID());
                 }
                 String toolName = toolNode.path("name").asText("");
-                if (toolName.isBlank() || RETIRED_MEDIA_TOOLS.contains(toolName)) {
+                if (toolName.isBlank() || NON_REPLAYABLE_TOOLS.contains(toolName)) {
                     continue;
                 }
                 Map<String, Object> args = Map.of();
