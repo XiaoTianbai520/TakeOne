@@ -9,6 +9,7 @@ mkdir -p "$sql" "$repo/apps/web"
 cp -R apps/server/src/main/java "$repo/apps/server/src/main/"
 cp apps/server/src/main/resources/application.yml "$sql/../.."
 cp apps/server/src/main/resources/db/migration/V128__generation_request.sql "$sql/"
+cp apps/server/src/main/resources/db/migration/V129__confirmed_generation.sql "$sql/"
 cp -R apps/web/src "$repo/apps/web/"
 plan() { bash deploy/migrationPlan.sh "$sql" "$sandbox/approved" "$repo"; }
 first=$(plan)
@@ -16,6 +17,9 @@ first=$(plan)
 echo "${BASH_REMATCH[1]}" > "$sandbox/approved"
 [[ $(plan) == unchanged ]]
 for file in apps/server/src/main/java/com/toonflow/server/media/service/GenerationContent.java \
+            apps/server/src/main/java/com/toonflow/server/media/service/GenerationPlan.java \
+            apps/server/src/main/java/com/toonflow/server/media/service/PlanRunner.java \
+            apps/server/src/main/java/com/toonflow/server/agent/tools/GenerationAuthorizationGate.java \
             apps/web/src/canvas/generationRecovery.ts; do
     cp "$repo/$file" "$sandbox/old"
     echo "// changed" >> "$repo/$file"

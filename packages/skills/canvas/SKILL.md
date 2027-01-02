@@ -73,4 +73,4 @@ metadata:
 
 只用 `findCanvasNodes` 和 `getCanvasNodes` 核对当前画布内的素材，以实际节点 ID 绑定。缺少素材时请用户先手动添加到当前画布，不能从素材库代选、代放或整理原件。详见[画布执行](../workflow/references/canvasExecution.md)。
 
-只编排分镜时用 `listMediaModels` 和 `arrangeStoryboard` 建立各组图片、视频与同一剪辑器的连接。已有生成节点只在用户明确要求时通过 `generateStoryboard` 执行，按当前对话的审批模式处理。新建单项或批量生成见[生成授权](../workflow/SKILL.md#生成授权)。剪辑修改与导出分别处理，详见[剪辑与导出](../workflow/references/ffmpegAssembly.md)。
+只编排分镜时用 `listMediaModels` 和 `arrangeStoryboard` 建立各组图片、视频与同一剪辑器的连接。已有生成节点只在用户明确要求时通过 `generateStoryboard` 执行，把本批全部目标和有依赖的下游节点一起列入生成计划，一次确认。新建单项或批量生成见[生成授权](../workflow/SKILL.md#生成授权)。剪辑修改与导出分别处理，详见[剪辑与导出](../workflow/references/ffmpegAssembly.md)。

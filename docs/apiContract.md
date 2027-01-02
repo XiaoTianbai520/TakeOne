@@ -122,7 +122,7 @@ export interface ApiResponse<T = unknown> {
 
 1. **HTTP 连接断开级联取消**：
    - 客户端断开请求时，服务端须停止关联的流式推理、工具等待、同步媒体轮询或 FFmpeg 进程，释放会话锁与订阅。长连接按用户登记至 `UserStreamRegistry`，管理员禁用或删除账号时关闭该用户的活跃流。
-   - 已提交的媒体任务按 3.6.15–3.6.18 管理。停止、离页或断连后不再发起新调用，重开只查询已提交项。见[对话审批与恢复](api/113-approval.md)。 审批模式与停止规则见 [ADR 0013](adr/0013-assistant-approval-mode.md)。
+   - 已提交的媒体任务按 3.6.15–3.6.18 管理。停止、离页或断连不会中止已受理的生成计划。见[生成计划与恢复](api/113-approval.md)。
 2. **显式控制指令取消**：
    - **FFmpeg 下载取消**：调用 `POST /api/ffmpeg/cancel` 终止当前正在进行的二进制包下载。
    - **FFmpeg 任务取消**：调用 `POST /api/ffmpeg/execute` 且 `operation.method === "cancel"`，传入需要取消的 `requestId`，服务端终止对应 FFmpeg 进程并清理临时资源。
@@ -130,19 +130,15 @@ export interface ApiResponse<T = unknown> {
 
 ---
 
-### 1.6 助手审批模式与生成确认
+### 1.6 助手生成计划与确认
 
-审批模式与生成授权的业务规则见[产品基准](takeOnePrd.md)和 [ADR 0013](adr/0013-assistant-approval-mode.md)。自主模式不设生成次数限制，使用仅接受图片参考的模型时可自动提取视频主体的关键帧。
-
-新对话默认「需审批」，主助手和子助手共享本对话当前选择。「自主模式」免除常规协作和生成的逐次确认，仍须遵守明确意图和只编排约束。两种模式共享[媒体放入授权规则](adr/0015-manual-media-sharing.md)。永久删除和分享私人对话附件仍须本人确认。审批切换、已提交任务恢复和停止规则见[单对话审批契约](api/113-approval.md)。
-
-需审批时，主助手和子助手均通过生成工具发起确认。普通提问工具 `askUser` 的回答不能授权生成。
+主助手和子助手一轮共用一次确认，只有发起人可批准。普通提问 `askUser` 的回答不能授权生成。分享私人对话附件与永久删除仍须本人单独确认。见 [ADR 0017](adr/0017-confirmed-generation.md) 和[生成计划契约](api/113-approval.md)。
 
 1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
-2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
+2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`，可附 `name` 和 `dependsOn` 标识批内依赖。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
 3. `POST /api/agent/answer` 的生成确认仅接收 `{projectId,sessionFile,callId,decision}`。主助手和子助手都使用主对话的 `sessionFile`。只有 `decision="approve"` 同意整批，涉及关键帧时卡片明确显示「确认使用关键帧并生成」。拒绝、取消、跳过或重放不发起新调用。版本、原文、模型、参数或参考输入变化时须重新确认。
-4. 批准后，服务端发起 checkGeneration({fileId,revision,jobs:[{nodeId,key}]})。客户端核对保存版本与目标，不写标记。服务端统一登记整批就绪节点，经 canvasCommitted({expected,committed,generation:true}) 通知页面同步版本，复核授权和输入后原子受理并派发。
-5. generationBatchSettled({nodeIds}) 刷新服务端交付的结果。停止后系统清理未受理绑定，重开不补交。
+4. 批准后，服务端发起 checkGeneration({fileId,revision,jobs:[{nodeId,key}]})。客户端核对保存版本与目标，不写标记。服务端统一登记整批节点，经 canvasCommitted({expected,committed,generation:true}) 通知页面同步版本，复核授权和输入后原子受理并派发。
+5. `GET /api/ai/media/plans` 查询当前用户本画布任务，`POST /api/ai/media/plans/{id}/cancel` 取消剩余项。按请求键同步服务端交付的结果。停止对话后清理未受理绑定，已受理的依赖照常接续。
 
 
 ---
@@ -924,7 +920,6 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `attachments` | `Array<object>` | 否 | 画布正文、私人 Markdown 与选段按[正文契约](api/111-text.md)提交引用，图片沿用媒体附件校验 |
-  | `approvalMode` | `"required" \| "autonomous"` | 否 | 省略时沿用当前对话设置 |
   | `operation` | `"arrange" \| "execute"` | 否 | 只编排传 `"arrange"`，禁止生成和导出 |
   | `mentions` | `AgentMention[]` | 否 | 当前画布引用 `canvas`，或本人手动添加的本项目对话媒体附件 `asset` |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
@@ -1108,11 +1103,11 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-#### 3.5.11 选材范围与审批模式
+#### 3.5.11 选材范围与生成计划
 
 主助手与子助手仅能引用本轮绑定的画布节点。`POST /api/agent` 不接受 `searchGrant`，保存设置不接受 `personalization.assetSearch`，二者均返回 400。用户手动添加的聊天媒体附件按本项目、本人上传和版本校验，只供对话阅读，不开放素材库访问或生成引用。单张聊天图片超过 10 MiB 返回 413，读取失败则中止发送。
 
-`POST /api/agent` 可携带当前对话的审批模式，省略时沿用本对话选择。新建对话默认需审批，详见 [ADR 0013](adr/0013-assistant-approval-mode.md)。`PATCH /api/agent/approval-mode` 仅更新本人当前会话的审批模式。切换不提交生成或处理待确认卡。独立后台任务和次数追加入口已移除。请求字段、停止与恢复见[审批契约](api/113-approval.md)。
+`POST /api/agent` 和会话返回均无审批模式。每批生成必须确认，请求字段、停止与恢复见[生成计划契约](api/113-approval.md)。
 
 ### 3.6 多模态生成、声明式媒体供应商与异步任务
 
@@ -1178,7 +1173,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.6.4 生成授权
 
-需审批与自主模式的生成授权见第 1.6 节与 [ADR 0013](adr/0013-assistant-approval-mode.md)。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询和订阅仍独立可用。
+助手的生成授权见第 1.6 节与 [ADR 0017](adr/0017-confirmed-generation.md)。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询和订阅仍独立可用。
 
 #### 3.6.5 `POST /api/ai/media/balance`
 - **服务归属**：Spring Boot 3（`apps/server`）

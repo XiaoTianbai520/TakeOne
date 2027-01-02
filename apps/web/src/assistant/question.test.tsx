@@ -39,7 +39,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
     });
 
     const assistant = createAssistant(user.id, 12);
-    assistant.update("main.jsonl", { file: "main.jsonl", name: "主对话", messages: [], approvalMode: "required" });
+    assistant.update("main.jsonl", { file: "main.jsonl", name: "主对话", messages: [] });
     assistant.update("sub.jsonl", { file: "sub.jsonl", name: "分镜子助手", parentFile: "main.jsonl", messages: [] });
     assistant.switchRelated("sub.jsonl");
 
@@ -81,7 +81,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
       expect(screen.getByRole("img", { name: "海面 · 视频关键帧" })).toBeTruthy();
 
       const approveBtn = screen.getByRole("button", { name: "确认使用关键帧并生成" });
-      expect(screen.getByRole("button", { name: "拒绝" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "仅保留编排" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "跳过" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
 
@@ -89,7 +89,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
       fireEvent.click(approveBtn);
 
       await waitFor(() => {
-        expect(screen.getByRole("status").textContent).toContain("确认使用关键帧并生成");
+        expect(screen.getByRole("status").textContent).toContain("正在提交，显示已受理后即可离开");
       });
       expect(payloads).toEqual([{
         projectId: 12,
@@ -114,7 +114,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
     });
 
     const assistant = createAssistant(user.id, 12);
-    assistant.update("main.jsonl", { file: "main.jsonl", name: "主对话", messages: [], approvalMode: "required" });
+    assistant.update("main.jsonl", { file: "main.jsonl", name: "主对话", messages: [] });
     assistant.switchRelated("main.jsonl");
 
     const shot = {
@@ -134,7 +134,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
         sessionFile="main.jsonl"
         prompt={{ callId: "call-reject", title: "生成确认", question: "请确认", generation: [shot] }}
       />);
-      fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+      fireEvent.click(screen.getByRole("button", { name: "仅保留编排" }));
       await waitFor(() => expect(screen.getByRole("status").textContent).toContain("拒绝"));
 
       rerender(<Question
@@ -150,7 +150,7 @@ describe("Question 生成确认卡与普通追问卡", () => {
         sessionFile="main.jsonl"
         prompt={{ callId: "call-expired", title: "生成确认", question: "请确认", generation: [shot] }}
       />);
-      fireEvent.click(screen.getByRole("button", { name: "确认生成" }));
+      fireEvent.click(screen.getByRole("button", { name: "开始全部生成" }));
       await waitFor(() => {
         expect(screen.getByRole("alert").textContent).toContain("生成确认不存在或已结束");
       });

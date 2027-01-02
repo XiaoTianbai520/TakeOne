@@ -18,7 +18,7 @@ test("权限回归覆盖撤权、跨账号、授权过期和同名重建，清�
   assert.match(output, /AssetDeleteAssistantIntegrationTest/);
   assert.match(output, /PersonalSpaceIsolationRegressionTest/);
   assert.match(output, /files\.spec\.ts/);
-  assert.doesNotMatch(output, /autonomousQuota\.spec\.ts/);
+  assert.doesNotMatch(output, /generationPlan\.spec\.ts/);
 });
 
 test("组合回归去重构建、快照和历史用例，经过同一个受管 Maven 入口", () => {
@@ -35,7 +35,7 @@ test("组合回归去重构建、快照和历史用例，经过同一个受管 M
     "CompositionInputProtectionIntegrationTest", "CutoverManifestIntegrationTest", "CutoverIntegrationTest"]) assert.ok(classes.includes(name), name);
   const grep = new RegExp(output.match(/-De2e\.grep=(\S+)/)[1]);
   for (const spec of ["script", "references", "generation", "modelInput", "draft", "assistant",
-    "autonomousQuota", "autonomy", "pairedWorkflow", "pairedExport", "composition", "subject", "subjectLinks",
+    "generationPlan", "pairedWorkflow", "pairedExport", "composition", "subject", "subjectLinks",
     "subjectMedia", "subjectVideoInput", "canvas", "canvasMedia", "avGeneration", "comfyQueue"]) {
     assert.ok(grep.test("react/" + spec + ".spec.ts"), spec);
     assert.ok(grep.test("react\\" + spec + ".spec.ts"), spec);
@@ -96,7 +96,7 @@ test("changed 按基准合并提交、暂存、未暂存与未跟踪改动，标
   assert.match(output, /generation\.tsx.*generation/);
   assert.match(output, /session\.ts.*permissions/);
   assert.match(output, /新 文档\.ts.*consistency/);
-  assert.doesNotMatch(changed(), /autonomousQuota\.spec\.ts/);
+  assert.doesNotMatch(changed(), /generationPlan\.spec\.ts/);
   git("mv", "apps/web/src/assistant/autonomy.tsx", "renamed.md");
   assert.match(changed("--base", "HEAD~1"), /autonomy\.tsx.*autonomy/);
   assert.throws(() => changed("--base", "unknown-ref"), /unknown-ref/);

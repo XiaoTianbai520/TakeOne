@@ -65,12 +65,6 @@ body {
   filter: invert(1);
 }
 
-.approvalAutonomous {
-  color: var(--warning);
-  border-color: var(--warning-border);
-  background: var(--warning-surface);
-}
-
 .manual {
   color: var(--foreground);
   overflow-wrap: anywhere;

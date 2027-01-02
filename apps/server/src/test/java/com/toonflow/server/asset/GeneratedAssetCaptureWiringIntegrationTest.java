@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
 import static com.toonflow.server.agent.GenerationFixture.approved;
+import static com.toonflow.server.agent.GenerationFixture.awaitFiles;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
@@ -169,13 +170,14 @@ class GeneratedAssetCaptureWiringIntegrationTest extends AbstractServerIntegrati
         String prompt = "  @夏禾 在 @车站  等车。\n远景，<图片 1>  ";
         String delivered = toolkit.generateImage(PROVIDER_ID, MODEL_ID, prompt,
                 null, null, null, null, null);
+        var deliveredFiles = awaitFiles(bean(MediaTaskService.class),context,delivered);
         String url = "/api/asset-library/generation-history";
         JsonNode items = alice.request("GET", url + "?projectId=" + project.id(), null).data().path("items");
         assertThat(items.size()).isEqualTo(1);
         String id = items.get(0).path("id").asText();
         var task = alice.request("GET", "/api/ai/media/tasks?projectId=" + project.id(), null).data().path(0);
         assertThat(task.at("/resultAssets/0/assetId").asText()).isEqualTo(id);
-        assertThat(task.path("resultFiles")).isEqualTo(bean(ObjectMapper.class).readTree(delivered));
+        assertThat(task.path("resultFiles")).isEqualTo(deliveredFiles);
         JsonNode detail = alice.request("GET", url + "/" + id, null).data();
         assertThat(detail.path("assistant").asBoolean()).isTrue();
         assertThat(detail.path("originalPrompt").asText()).isEqualTo(prompt);

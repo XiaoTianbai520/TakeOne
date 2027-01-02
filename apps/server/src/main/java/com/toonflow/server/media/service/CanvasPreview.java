@@ -41,7 +41,7 @@ public record CanvasPreview(ObjectNode fields, String text, List<CanvasInput.Ref
         if (!problem.isEmpty()) throw new BusinessException(400, problem, null);
     }
 
-    void verify(JsonNode request) {
+    public void verify(JsonNode request) {
         requireReady();
         for (var key : List.of("prompt", "mode", "images", "videos", "audios", "firstFrame", "lastFrame", "revision")) {
             if (!fields.path(key).equals(request.path(key))) {

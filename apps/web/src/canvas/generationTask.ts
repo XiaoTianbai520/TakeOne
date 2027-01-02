@@ -37,7 +37,7 @@ export function useGenerationTask(node: CanvasNode) {
   const { id: owner } = useUser();
   const editor = useEditor();
   const { projectId } = editor.files;
-  const {job,key,taskId,submit,sending,message,setMessage,retry,recheck,reconnecting} = useGenerationRecovery(node,owner);
+  const {job,key,taskId,waiting,submit,sending,message,setMessage,retry,recheck,reconnecting} = useGenerationRecovery(node,owner);
   const [cancelling, setCancelling] = useState(false);
   const queryKey = [key ? "canvasTask" : "sharedResult", owner, projectId, editor.fileId, editor.path,
     node.id, job?.owner, job?.key, taskId] as const;
@@ -117,6 +117,7 @@ export function useGenerationTask(node: CanvasNode) {
   else if (retry) status = "请求未受理，可重试";
   else if (job && (reconnecting || lookup.isError || lookup.isPaused)) status = "暂时无法获取进度，正在重连…";
   else if (job && !key) status = "其他成员正在生成";
+  else if (waiting) status = "计划中 · 等待上游";
   else if (job && !task) status = "正在恢复生成请求…";
   else if (job && task?.workflowVersionNumber) status = "v" + task.workflowVersionNumber + " · " + queueProgress(task);
   else if (job) status = task?.status === "pending" ? "排队中" : "生成中 " + (task?.progress ?? 0) + "%";

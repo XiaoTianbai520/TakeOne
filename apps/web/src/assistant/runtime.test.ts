@@ -203,57 +203,10 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     expect(writes).toBe(2);
   });
 
-  it("新对话默认需审批；切换已有对话的审批模式调用 PATCH 且不触发生成或消费确认卡", async () => {
-    const requestSpy = vi.spyOn(api, "request").mockImplementation(async config => {
-      if (config.url === "/api/agent/get") {
-        return ok({ file: "main.jsonl", name: "第一集", messages: [], approvalMode: "required" });
-      }
-      if (config.url === "/api/agent/approval-mode" && config.method === "PATCH") {
-        const body = config.data as Record<string, unknown>;
-        expect(Object.keys(body).sort()).toEqual(["approvalMode", "projectId", "sessionFile"]);
-        return ok({ approvalMode: body.approvalMode });
-      }
-      if (config.url === "/api/agent/create") {
-        return ok({ file: "fresh.jsonl", name: "新对话", messages: [], approvalMode: "required" });
-      }
-      throw new Error("未预期的请求: " + config.method + " " + config.url);
-    });
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-
-    const assistant = createAssistant(user.id, 9);
-    try {
-      expect(assistant.store.getState().threads[""].approvalMode).toBe("required");
-      await assistant.select("main.jsonl");
-      expect(assistant.store.getState().threads["main.jsonl"].approvalMode).toBe("required");
-
-      await assistant.setApprovalMode("main.jsonl", "autonomous");
-      expect(assistant.store.getState().threads["main.jsonl"].approvalMode).toBe("autonomous");
-      expect(requestSpy).toHaveBeenCalledWith(expect.objectContaining({
-        method: "PATCH",
-        url: "/api/agent/approval-mode",
-        data: { projectId: 9, sessionFile: "main.jsonl", approvalMode: "autonomous" },
-      }));
-      expect(fetchSpy).not.toHaveBeenCalled();
-
-      // 新建对话回到默认需审批；切回原对话保留已存模式。
-      await assistant.select();
-      expect(assistant.store.getState().active).toBe("fresh.jsonl");
-      expect(assistant.store.getState().threads["fresh.jsonl"].approvalMode).toBe("required");
-
-      requestSpy.mockImplementationOnce(async () => ok({
-        file: "main.jsonl", name: "第一集", messages: [], approvalMode: "autonomous",
-      }));
-      await assistant.select("main.jsonl");
-      expect(assistant.store.getState().threads["main.jsonl"].approvalMode).toBe("autonomous");
-    } finally {
-      assistant.dispose();
-    }
-  });
-
-  it("未建会话前切到自主模式，首条消息带上 approvalMode 并在流中记录 runId", async () => {
+  it("首条消息无审批模式并在流中记录 runId", async () => {
     vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/create") {
-        return ok({ file: "s1.jsonl", name: "新对话", messages: [], approvalMode: "required" });
+        return ok({ file: "s1.jsonl", name: "新对话", messages: [] });
       }
       throw new Error("未预期请求: " + config.url);
     });
@@ -261,7 +214,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       bodies.push(JSON.parse(String(init?.body)));
       return ndjsonResponse([
-        { type: "session", file: "s1.jsonl", runId: "run-001", approvalMode: "autonomous" },
+        { type: "session", file: "s1.jsonl", runId: "run-001" },
         { type: "text", blockId: "b1", delta: "已完成" },
         { type: "done" },
       ]);
@@ -269,17 +222,13 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
 
     const assistant = createAssistant(user.id, 9);
     try {
-      await assistant.setApprovalMode("", "autonomous");
-      expect(assistant.store.getState().threads[""].approvalMode).toBe("autonomous");
-
       await assistant.send({ prompt: "生成三张分镜", providerId: "p", modelId: "m" });
       expect(bodies).toHaveLength(1);
       expect(bodies[0]).toMatchObject({
         projectId: 9,
         sessionFile: "s1.jsonl",
-        approvalMode: "autonomous",
       });
-      expect(assistant.store.getState().threads["s1.jsonl"].approvalMode).toBe("autonomous");
+      expect(bodies[0]).not.toHaveProperty("approvalMode");
       expect(assistant.store.getState().threads["s1.jsonl"].running).toBe(false);
     } finally {
       assistant.dispose();
@@ -293,7 +242,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
 
     vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/get") {
-        return ok({ file: "main.jsonl", name: "镜头", messages: [], approvalMode: "autonomous", running: false });
+        return ok({ file: "main.jsonl", name: "镜头", messages: [], running: false });
       }
       if (config.url === "/api/agent/stop" && config.method === "POST") {
         const body = config.data as Record<string, unknown>;
@@ -308,7 +257,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       init?.signal?.addEventListener("abort", () => { streamAborted = true; });
       return ndjsonResponse([
-        { type: "session", file: "main.jsonl", runId: "run-stop-42", approvalMode: "autonomous" },
+        { type: "session", file: "main.jsonl", runId: "run-stop-42" },
         { type: "text", blockId: "b1", delta: "正在生成" },
       ], hold);
     });
@@ -338,7 +287,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     const hold = new Promise<void>(resolve => { releaseStream = resolve; });
     vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/get") {
-        return ok({ file: "main.jsonl", name: "镜头", messages: [], approvalMode: "autonomous", running: false });
+        return ok({ file: "main.jsonl", name: "镜头", messages: [], running: false });
       }
       return ok(null);
     });
@@ -349,7 +298,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
       fetchCalls.push({ url, init });
       if (url === "/api/agent") {
         return ndjsonResponse([
-          { type: "session", file: "main.jsonl", runId: "run-leave-99", approvalMode: "autonomous" },
+          { type: "session", file: "main.jsonl", runId: "run-leave-99" },
         ], hold);
       }
       return new Response(JSON.stringify({ code: 200, data: { stopped: true } }), {
@@ -387,7 +336,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     const answerPayloads: unknown[] = [];
     vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/get") {
-        return ok({ file: "main.jsonl", name: "主对话", messages: [], approvalMode: "required" });
+        return ok({ file: "main.jsonl", name: "主对话", messages: [] });
       }
       if (config.url === "/api/agent/answer" && config.method === "POST") {
         answerPayloads.push(config.data);
@@ -426,17 +375,14 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     }
   });
 
-  it("切换审批模式失败时回滚原模式并提示错误；子对话点击停止仍停止主对话运行", async () => {
+  it("子对话点击停止仍停止主对话运行", async () => {
     let releaseStream!: () => void;
     const hold = new Promise<void>(resolve => { releaseStream = resolve; });
     const stopPayloads: unknown[] = [];
 
     vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/get") {
-        return ok({ file: "main.jsonl", name: "主对话", messages: [], approvalMode: "required", running: false });
-      }
-      if (config.url === "/api/agent/approval-mode" && config.method === "PATCH") {
-        throw new Error("无权限修改审批模式");
+        return ok({ file: "main.jsonl", name: "主对话", messages: [], running: false });
       }
       if (config.url === "/api/agent/stop" && config.method === "POST") {
         stopPayloads.push(config.data);
@@ -445,17 +391,13 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
       throw new Error("未预期请求: " + config.url);
     });
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => ndjsonResponse([
-      { type: "session", file: "main.jsonl", runId: "run-sub-stop", approvalMode: "required" },
+      { type: "session", file: "main.jsonl", runId: "run-sub-stop" },
       { type: "subAgent", agent: { file: "sub.jsonl", parentFile: "main.jsonl", name: "编剧", task: "写分镜", status: "running" } },
     ], hold));
 
     const assistant = createAssistant(user.id, 9);
     try {
       await assistant.select("main.jsonl");
-      await assistant.setApprovalMode("main.jsonl", "autonomous");
-      expect(assistant.store.getState().threads["main.jsonl"].approvalMode).toBe("required");
-      expect(assistant.store.getState().threads["main.jsonl"].problem).toContain("无权限修改审批模式");
-
       const sending = assistant.send({ prompt: "委派编剧", providerId: "p", modelId: "m" });
       await vi.waitFor(() => {
         expect(assistant.store.getState().threads["sub.jsonl"]?.parentFile).toBe("main.jsonl");

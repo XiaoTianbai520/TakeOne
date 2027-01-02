@@ -3,7 +3,7 @@ import { chooseOption } from "./selection";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
-import { autonomousScene, recordingProvider } from "./modelInput";
+import { generationScene, recordingProvider } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
 const video = readFileSync("tests/e2e/react/fixtures/blue-2.webm");
@@ -72,15 +72,15 @@ const content = [
   {type:"audio_url",role:"reference_audio",audio_url:{url:url(audio,"audio/ogg")}},
 ];
 
-test("自主生成新视频选择支持全部直接参考的模型，保留已有节点和连线", async ({page}) => {
+test("生成计划明确指定支持全部直接参考的视频模型，保留已有节点和连线", async ({page}) => {
   const provider = await recordingProvider();
   try {
     const {projectId,path,shot,doc,write,read} = await scene(page,"video_auto126",provider.baseUrl,true);
     await write(doc);
     await page.goto("/#/workspace?projectId="+projectId);
-    provider.shots.push({mediaType:"video",providerId:"theatre",modelId:"first",
+    provider.shots.push({mediaType:"video",providerId:"theatre",modelId:"motion",generateAudio:false,
       prompt:shot.data.prompt,mentions:shot.data.mentions});
-    const reply = await autonomousScene(page,projectId,path);
+    const reply = await generationScene(page,projectId,path);
     expect(provider.requests, reply.text).toEqual([{content,sound:false}]);
     const saved = await read();
     expect(saved.nodes.slice(0,-1)).toEqual(doc.nodes);

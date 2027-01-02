@@ -253,7 +253,7 @@ export function TextTransferDialog({
                   </pre>
                 </div>
                 <p className="text-xs text-muted">
-                  无论当前处于需审批还是自主模式，均须本人确认后才会放入目标画布。原件、未选章节与私人对话不会被共享。
+                  本人确认后才会放入目标画布。原件、未选章节与私人对话不会被共享。
                 </p>
               </>
             ) : (

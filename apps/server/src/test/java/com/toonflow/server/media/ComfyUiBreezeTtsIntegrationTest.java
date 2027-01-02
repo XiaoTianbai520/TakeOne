@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
 import static com.toonflow.server.agent.GenerationFixture.approved;
+import static com.toonflow.server.agent.GenerationFixture.awaitFiles;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
@@ -645,12 +646,14 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 null, null,
                 "一位甜美的年轻女性，声音轻柔，略带气声，亲切自然。",
                 null, null, null, "zh-CN", "mp3", 24000, Map.of("seed", 8001));
-        JsonNode designFiles = om.readTree(designOut);
+        JsonNode designFiles = awaitFiles(bean(MediaTaskService.class), ctx, designOut);
         assertThat(designFiles.isArray()).isTrue();
         assertThat(designFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectId, creatorId, designFiles.get(0).asText())).isTrue();
 
         // 4b. AgentScope Clone（无逐字稿 -> 自动启用 Whisper）
+        toolkit = new MediaGenerationToolkit(ctx, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
+                approved(AgentToolContext.builder(ctx.userId(),ctx.workspaceDir()).projectId(ctx.projectId()).build(), bean(WorkspaceFileService.class), creator, VALID_WAV), bean(ObjectMapper.class));
         String cloneOut = toolkit.generateAudio(
                 presetInstanceId,
                 "breezeTtsClone",
@@ -658,12 +661,14 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), null,
                 null,
                 null, null, null, "zh-CN", "wav", 24000, Map.of("seed", 8002));
-        JsonNode cloneFiles = om.readTree(cloneOut);
+        JsonNode cloneFiles = awaitFiles(bean(MediaTaskService.class), ctx, cloneOut);
         assertThat(cloneFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectId, creatorId, cloneFiles.get(0).asText())).isTrue();
         assertThat(submittedPrompts.get(submittedPrompts.size() - 1).path("prompt").has("3")).isTrue();
 
         // 4c. AgentScope Direction（带逐字稿 + 表演指令 -> 跳过 Whisper）
+        toolkit = new MediaGenerationToolkit(ctx, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
+                approved(AgentToolContext.builder(ctx.userId(),ctx.workspaceDir()).projectId(ctx.projectId()).build(), bean(WorkspaceFileService.class), creator, VALID_WAV), bean(ObjectMapper.class));
         String dirOut = toolkit.generateAudio(
                 presetInstanceId,
                 "breezeTtsDirection",
@@ -671,7 +676,7 @@ class ComfyUiBreezeTtsIntegrationTest extends AbstractServerIntegrationTest {
                 List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), "参考原声逐字稿",
                 "情绪激动，语速加快，音量提高，声音带一点颤抖。",
                 null, null, null, "zh-CN", "ogg_opus", 24000, Map.of("seed", 8003));
-        JsonNode dirFiles = om.readTree(dirOut);
+        JsonNode dirFiles = awaitFiles(bean(MediaTaskService.class), ctx, dirOut);
         assertThat(dirFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectId, creatorId, dirFiles.get(0).asText())).isTrue();
         JsonNode lastPrompt = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");

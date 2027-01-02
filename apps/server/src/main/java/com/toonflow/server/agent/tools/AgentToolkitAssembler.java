@@ -6,7 +6,6 @@ import com.toonflow.server.agent.mapper.AgentMemoryMapper;
 import com.toonflow.server.agent.multi.ReportToolkit;
 import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
-import com.toonflow.server.media.service.AutonomousSelection;
 import com.toonflow.server.media.service.MediaTaskService;
 import com.toonflow.server.service.composition.CompositionService;
 import com.toonflow.server.service.skill.SkillService;
@@ -32,7 +31,6 @@ public class AgentToolkitAssembler {
     private final AgentMemoryMapper agentMemoryMapper;
     private final DeclarativeMediaProviderEngine mediaEngine;
     private final MediaTaskService mediaTaskService;
-    private final AutonomousSelection selection;
     private final ObjectMapper objectMapper;
 
     public AgentToolkitAssembler(
@@ -44,7 +42,6 @@ public class AgentToolkitAssembler {
             AgentMemoryMapper agentMemoryMapper,
             DeclarativeMediaProviderEngine mediaEngine,
             MediaTaskService mediaTaskService,
-            AutonomousSelection selection,
             ObjectMapper objectMapper
     ) {
         this.workspaceFileService = workspaceFileService;
@@ -55,7 +52,6 @@ public class AgentToolkitAssembler {
         this.agentMemoryMapper = agentMemoryMapper;
         this.mediaEngine = mediaEngine;
         this.mediaTaskService = mediaTaskService;
-        this.selection = selection;
         this.objectMapper = objectMapper;
     }
 
@@ -115,7 +111,7 @@ public class AgentToolkitAssembler {
             toolkit.registerTool(new WebToolkit(objectMapper));
         }
         GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
-                projects, selection);
+                projects);
         if (effectiveRole.allows("media")) {
             CallBoundTool.register(toolkit, context, bound -> new MediaGenerationToolkit(
                     bound, mediaEngine, mediaTaskService, authGate.forCall(bound), objectMapper));

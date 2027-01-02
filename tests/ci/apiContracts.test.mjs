@@ -36,9 +36,9 @@ test("#111/#119 契约：assistant/delivery.tsx 支持 writeCanvasText 与 canva
   assert.match(delivery, /["']canvasVideo["']/, "delivery.tsx 必须解析 canvasVideo 导出交付");
 });
 
-test("#113/#114 契约：对话审批模式遵循 required/autonomous 与统一停止接口，不含旧 /api/agent/tasks", () => {
+test("对话只接受本人逐批确认，停止接口不依赖模式", () => {
   const runtime = read("apps/web/src/assistant/runtime.ts");
-  assert.match(runtime, /\/api\/agent\/approval-mode/, "runtime.ts 必须调用 PATCH /api/agent/approval-mode");
+  assert.doesNotMatch(runtime, /approvalMode|approval-mode/);
   assert.match(runtime, /\/api\/agent\/stop/, "runtime.ts 必须调用 POST /api/agent/stop");
   assert.doesNotMatch(runtime, /\/api\/agent\/tasks/, "ADR 0013 禁止保留旧 /api/agent/tasks 调用");
 });
@@ -335,7 +335,8 @@ test("#122 只编排无审批事件，授权按会话和原卡片一次确认独
   assert.deepEqual(calls[0].args, { expected: "9", committed: "10" });
   assert.equal(execute.request.body.operation, "execute");
   const [session, question] = execute.response.events;
-  assert.equal(session.approvalMode, "required");
+  assert.equal("approvalMode" in session, false);
+  assert.equal("approvalMode" in execute.request.body, false);
   assert.equal(question.type, "question");
   assert.deepEqual(question.generation.map(item => [item.nodeId, item.count]), [["i1", 1], ["i2", 1]]);
   assert.deepEqual(answer.request.body, { projectId: 8, sessionFile: session.file, callId: question.callId, decision: "approve" });

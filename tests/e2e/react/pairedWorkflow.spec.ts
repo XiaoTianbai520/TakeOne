@@ -9,7 +9,6 @@ type Response = import("@playwright/test").Response;
 import { editableCanvas } from "./canvasFixture";
 import { completed } from "./spliceFixture";
 import { configuredMember } from "./account";
-import { switchApprovalMode } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 import { chooseOption } from "./selection";
 
@@ -179,7 +178,7 @@ async function controlledProvider() {
       expect((await page.request.put("/api/settings/save", { data: { settings } })).status()).toBe(200);
       expect((await page.request.post("/api/providers/media/add", { data: { source } })).status()).toBe(200);
     },
-    async send({ page, projectId }: Member, prompt: string, mode: "required" | "autonomous", ...tools: Tool[]) {
+    async send({ page, projectId }: Member, prompt: string, ...tools: Tool[]) {
       expect(pending).toHaveLength(0);
       if (tools.some(tool => tool.name === "readCanvasText")) {
         received.script = false;
@@ -190,10 +189,11 @@ async function controlledProvider() {
       const sent = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname === "/api/agent");
       await button(page, "发送消息").click();
       const body = (await sent).postDataJSON();
-      expect(body).toMatchObject({ projectId, approvalMode: mode, canvas: { id: path } });
+      expect(body).not.toHaveProperty("approvalMode");
+      expect(body).toMatchObject({ projectId, canvas: { id: path } });
       expect(body.attachments ?? []).toHaveLength(0);
       if (prompt.includes("只编排")) {
-        console.log("[workflow] arrangement", JSON.stringify({ mode, operation: body.operation ?? "omitted" }));
+        console.log("[workflow] arrangement", JSON.stringify({ operation: body.operation ?? "omitted" }));
       }
     },
     close() { server.closeAllConnections(); server.close(); },
@@ -309,17 +309,16 @@ async function assistant(page: Page) {
 async function arrange(owner: Member, provider: Provider, requests: string[], texts: Awaited<ReturnType<typeof share>>) {
   const { page } = owner;
   await assistant(page);
-  await expect(button(page, "切换审批模式")).toContainText("需审批");
+  await expect(button(page, "切换审批模式")).toHaveCount(0);
   let board: ReturnType<typeof storyboard> | undefined;
-  for (const mode of ["required", "autonomous"] as const) {
-    if (mode === "autonomous") await switchApprovalMode(page, "自主模式");
+  for (let pass = 0; pass < 2; pass++) {
     const before = await read(owner);
     const prompt = "先读海岸和尾声的正文，只编排三个镜头，每镜一组图片和视频节点，视频引用同镜图片。" +
       (board ? "沿用原节点和原镜号。" : "");
     const reads = [texts.source, texts.copy].map(({ nodeId }) => ({
       name: "readCanvasText", args: { path, canvasFileId: texts.fileId, nodeId },
     }));
-    await provider.send(owner, prompt, mode, ...reads, { name: "listMediaModels", args: {} },
+    await provider.send(owner, prompt, ...reads, { name: "listMediaModels", args: {} },
       { name: "arrangeStoryboard", args: { shots: board ? board.pairs.map(({ image, video }, index) => ({
         shotNumber: shots[index].shotNumber, imageNodeId: image, videoNodeId: video, image: shots[index].image,
       })) : shots } });
@@ -338,7 +337,6 @@ async function arrange(owner: Member, provider: Provider, requests: string[], te
     expect(requests).toEqual([]);
     expect((await list(owner)).total).toBe(0);
   }
-  await switchApprovalMode(page, "需审批");
   await button(page, "收起助手").click();
   await page.reload();
   await button(page, "适应画布").click();
@@ -361,9 +359,9 @@ async function generate(owner: Member, peer: Member, provider: Provider, request
   const { image, video } = board.pairs[0];
   const { page, projectId } = owner;
   await assistant(page);
-  await expect(button(page, "切换审批模式")).toContainText("需审批");
+  await expect(button(page, "切换审批模式")).toHaveCount(0);
   const approvedFile = await read(owner);
-  await provider.send(owner, "请只生成第 1 镜的图片一张。", "required",
+  await provider.send(owner, "请只生成第 1 镜的图片一张。",
     { name: "generateStoryboard", args: { nodeIds: [image] } });
   const card = page.getByRole("region", { name: "生成确认" });
   await expect(card).toContainText("1 张");
@@ -387,20 +385,22 @@ async function generate(owner: Member, peer: Member, provider: Provider, request
     const snapshot = (await response.json()).data;
     return snapshot.fileId===approvedFile.fileId && snapshot.revision===String(Number(approvedFile.revision)+1);
   });
-  await button(card, "确认生成").click();
+  await button(card, "开始全部生成").click();
   const receipt = await answer;
   expect(receipt.status()).toBe(200);
   const decision = receipt.request().postDataJSON();
   expect(decision).toMatchObject({ projectId, decision: "approve" });
   await expect(button(page, "停止执行")).toBeHidden({ timeout: 30_000 });
   expect((await page.request.post("/api/agent/answer", { data: decision })).status()).toBe(404);
-  expect(provider.media).toEqual([{ url: "/draw", prompt: "蓝色海面", n: 1, size: "2K" }]);
+  await expect.poll(() => provider.media).toEqual([{ url: "/draw", prompt: "蓝色海面", n: 1, size: "2K" }]);
   const persist = (await (await saving).json()).data;
   expect(writes).toEqual([]);
   const starting = JSON.parse(persist.text).nodes.filter((n: CanvasNode) => "generation" in n.data);
   expect(starting.map((n: CanvasNode) => n.id)).toEqual([image]);
   const idempotencyKey = starting[0].data.generation.key;
-  const task = await page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
+  const loadTask = () => page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
+  await expect.poll(async () => (await (await loadTask()).json()).data.status).toBe("completed");
+  const task = await loadTask();
   expect(task.status()).toBe(200);
   const { id, status, resultFiles, resultAssets } = (await task.json()).data;
   const requestUrl = "/api/ai/media/requests/"+encodeURIComponent(idempotencyKey);
@@ -842,7 +842,7 @@ test("同项目双人全链路｜私人选段、分镜审批、接续拼接、�
     await test.step("编辑成员重开后核对同一项目的所有交付", () => finalRead(peer, texts, board, generated, films, copy));
     expect(provider.received.hidden).toBe(false);
     expect(requests).toEqual(["/api/agent/answer", jobs, jobs]);
-    expect(provider.media).toEqual([{ url: "/draw", prompt: "蓝色海面", n: 1, size: "2K" }]);
+    await expect.poll(() => provider.media).toEqual([{ url: "/draw", prompt: "蓝色海面", n: 1, size: "2K" }]);
   } finally {
     await other.close();
     provider.close();

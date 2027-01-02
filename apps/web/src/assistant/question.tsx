@@ -79,19 +79,37 @@ function GenerationQuestion({ assistant, prompt, sessionFile, subAgentName }: Qu
   const { callId } = prompt;
   const shots = prompt.generation ?? [];
   const hasFrames = shots.some(shot => shot.frames?.length);
-  const approval = hasFrames ? "确认使用关键帧并生成" : "确认生成";
+  const approval = hasFrames ? "确认使用关键帧并生成" : "开始全部生成";
+  const groups = new Map<string, number>();
+  for (const shot of shots) {
+    const label = category[shot.mediaType] + " · " + shot.modelLabel;
+    groups.set(label, (groups.get(label) ?? 0) + shot.count);
+  }
+  const chained = shots.filter(shot => shot.dependsOn?.length).length;
   const allowSkip = !!prompt.options?.includes("跳过");
   const sent = useStore(assistant.store, state => state.answers[callId]);
   const expired = !!sent?.error && /不存在|已结束|已更改|重新确认/.test(sent.error);
   return <section aria-label="生成确认" className="grid gap-3 rounded-xl border border-border bg-surface p-3 text-sm">
     <div className="flex flex-wrap items-center gap-2">
-      <strong>生成确认</strong>
+      <strong>生成计划</strong>
       <span className="rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">共 {shots.length} 项</span>
       {subAgentName && <span className="rounded-md border border-border px-1.5 py-0.5 text-xs text-muted">子助手 · {subAgentName}</span>}
-      <span className="ml-auto rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">{sent?.result ? "已处理" : "待审批"}</span>
+      <span className="ml-auto rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">{sent?.result ? "已处理" : "待确认"}</span>
     </div>
-    <div className="grid max-h-[45vh] gap-2.5 overflow-y-auto">
+    <div className="grid gap-1 text-xs">
+      {Array.from(groups, ([label, count]) => <div key={label} className="flex justify-between gap-2">
+        <span className="min-w-0 break-all">{label}</span><strong className="shrink-0 tabular-nums">{count} 项</strong>
+      </div>)}
+      {chained > 0 && <p className="text-muted">{chained} 项将在对应上游成功后自动生成</p>}
+    </div>
+    <details open={shots.length === 1} className="min-w-0">
+      <summary className="cursor-pointer text-xs text-muted">查看提示词、参考和参数</summary>
+      <div className="mt-2 grid max-h-[32vh] gap-2.5 overflow-y-auto break-all">
       {shots.map(shot => <div key={shot.nodeId} className="grid gap-1.5 rounded-lg border border-border bg-background p-3">
+        {shot.name && <strong>{shot.name}</strong>}
+        {shot.dependsOn?.map(id => <p className="text-xs text-muted" key={id}>
+          等待「{shots.find(item => item.nodeId === id)?.name ?? id}」生成
+        </p>)}
         <div className="flex items-center justify-between gap-2">
           <b>{category[shot.mediaType]} · 请求 {shot.count} {shot.mediaType === "image" ? "张" : "段"}</b>
           <span className="rounded-md bg-default px-1.5 py-0.5 text-xs text-muted">{category[shot.mediaType]}</span>
@@ -114,14 +132,15 @@ function GenerationQuestion({ assistant, prompt, sessionFile, subAgentName }: Qu
           <p aria-label="提示词原文" className="mt-1 whitespace-pre-wrap text-xs">{shot.prompt}</p>
         </details>
       </div>)}
-    </div>
+      </div>
+    </details>
     {prompt.question && <p className="text-xs text-muted">{prompt.question}</p>}
     {sent?.error && <p role="alert" className="text-xs text-danger">
       {sent.error}{expired ? " 确认已失效或输入已变化，请等待助手重新发起确认。" : ""}
     </p>}
     {sent?.result ? <p role="status" className="text-xs text-muted">{sent.result}</p> : <div className="flex flex-wrap gap-1.5">
       <Button size="sm" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "approve", sessionFile)}>{approval}</Button>
-      <Button size="sm" variant="secondary" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "reject", sessionFile)}>拒绝</Button>
+      <Button size="sm" variant="secondary" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "reject", sessionFile)}>仅保留编排</Button>
       {allowSkip && <Button size="sm" variant="ghost" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "skip", sessionFile)}>跳过</Button>}
       <Button size="sm" variant="ghost" isDisabled={sent?.busy} onPress={() => void assistant.decide(callId, "cancel", sessionFile)}>取消</Button>
     </div>}

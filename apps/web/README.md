@@ -170,7 +170,7 @@
 - 原型分支 `codex/64-95-prototype` 对比了折叠预览、结果栏和参数区，采用参数区内联提示，便于对照原文与选项。回归见 `tests/e2e/react/modelSwitch.spec.ts`。
 - #97 恢复时在生成节点 data 写入 `model: JSON.stringify([providerId, modelId])` 和 `modelLabel`，沿用 `prompt`、`mentions` 和扁平参数。将 mentions、speakers 和连线统一映射到新副本 ID。发声选择可从直接参考的已发送专属音色还原。遇到重名只改绑定区间。之后可调用 `replaceSubject(doc, targetId, sourceId, nextId)` 原子更换并重算区间。恢复时无需选用该账号的其他模型或发起任务。
 - `canvas/modelParameters.tsx` 的 `modelParameters(type, model, data, patch)` 返回 values、problems 和 fields。画布图片仅接受模型明确列出的 imageSizes 和 imageRatios。没有选项时用户可选择默认值，确认后省略该参数。
-- #105 自主模式在授权范围内查询当前用户的有效模型，候选模型与参数写入指定画布版本后，传 `canvasInput` 给 `MediaTaskService.preview`。捕获校验错误，并在提交前调用 `CanvasPreview.requireReady()`。冲突时保持输入不变，按授权尝试下一组完整输入或暂停该步骤。成功时使用本次 fields 及确认项，禁止按旧预览编号拼接或截断参考。
+- 助手发起生成前按画布版本核对模型、参数和完整输入。输入冲突时保留草稿，不能截断参考或自动改用其他模型。一次确认、受理和后台接续见[生成计划契约](../../docs/api/113-approval.md)。
 
 ## 视频主体、临时关键帧与发声角色
 
@@ -179,8 +179,8 @@
 开启视频「生成音轨」后，勾选需要发声的角色。只有支持专属音色的模型才可勾选。其余主体音色保留在主体内，不参与生成。单独提及的音频用于普通参考，不保证角色音色一致。只接收首帧或尾帧的模型不能自动使用主体图片。
 
 - HTTP 模板在 body 使用 {{mediaContent}}，inputFormat 为 mediaContent。mode 示例为 [["imageReference:2","videoReference:1","audioReference:1","voiceReference:1"]]。各项分别限制参考图、视频、普通音频与专属音色。仅在已验证端点接受 audio_url 的 reference_voice 用途时声明 voiceReference，须同时声明 audio 为 true 或 "optional" 且在 body 绑定 {{generateAudio}}。普通音频使用 reference_audio。生图模型支持 videoReference，不能声明音频或音色。
-- 视频节点的 data.speakers 为选中的发声主体节点 ID 数组。普通和自主助手在 generateVideo 或 generateMediaBatch 时传 mentions、generateAudio 和 speakers，保存后按节点绑定解析。服务端以已授权的画布版本为准。参考按图片、视频、音频分组，组内按首次提及排序，音色和普通音频共用音频序号。CanvasPreview.images、videos、audios 是实际输入，CanvasInput.sources 保留完整的原始主体。切换模型时保留原始绑定，预览有 problem 时不能提交。
-- 关键帧由 SubjectFrames 使用已配置的 FFmpeg 生成。预览 frames 为有序的 {sourceId,name,sha256,jpeg}，jpeg 为临时 Base64。fields.images 中的 keyframe:<sha256> 是本次请求内的标记。手动提交须另传 confirmedFrames:[{sourceId,sha256}]，服务端重新解析并比对。自主模式在已授权任务中使用 preview.confirmations()，禁止将该授权带回普通模式。
+- 视频节点的 data.speakers 为选中的发声主体节点 ID 数组。助手在 generateVideo 或 generateMediaBatch 时传 mentions、generateAudio 和 speakers，保存后按节点绑定解析。服务端以已授权的画布版本为准。参考按图片、视频、音频分组，组内按首次提及排序，音色和普通音频共用音频序号。CanvasPreview.images、videos、audios 是实际输入，CanvasInput.sources 保留完整的原始主体。切换模型时保留原始绑定，预览有 problem 时不能提交。
+- 关键帧由 SubjectFrames 使用已配置的 FFmpeg 生成。预览 frames 为有序的 {sourceId,name,sha256,jpeg}，jpeg 为临时 Base64。fields.images 中的 keyframe:<sha256> 是本次请求内的标记。手动提交须另传 confirmedFrames:[{sourceId,sha256}]，服务端重新解析并比对。不得沿用另一份计划的确认。
 - 临时输入和输出文件在提帧后释放。生成任务的私有 generation_snapshot.frames 只记主体 ID 与摘要，HTTP 执行期间从 CreatedTask.frames 读取本次确认的字节，不创建素材或工作区文件。#96 在 MediaTaskService.createTaskRow 的任务持有事务中可使用 preview.frames() 的 jpeg 写入对象存储，以 sourceId 对应原视频主体及 preview.images() 中的顺序和用途。不能将关键帧标记作为可读取的存储路径。
 - 回归用例在 tests/e2e/react/subjectVideoInput.spec.ts，使用测试供应商核对实际请求、普通助手确认、拒绝、首帧冲突、专属音色和无声镜头。
 
@@ -216,5 +216,5 @@
 
 - 画布编辑器底部显示本次任务版本、前方数量或当前进度，可点「取消任务」。断线重开后按本人、项目和幂等键查询任务，不会再发起生成。也可在「设置 → ComfyUI → 我的任务」查看本人近期的完成、取消或失败记录。远端取消未确认时仍显示实际进度和原因。原型分支 `codex/64-86-prototype` 验证了改版、重连与取消竞态。
 - 预览和提交共用 `CanvasInput` 与 `ComfyUiCanvas`。预览的 `fields.revision` 为已发布工作流版本 ID。提交重新校验画布版本、参考槽位、完整动态绑定与工作流版本。重复请求优先匹配已保存的任务。普通提及不隐式替换首尾帧，专属音色不降级为普通音频。仅支持图片参考时，视频主体按相同规则提帧并确认。
-- 工作流的显式自定义参数存为节点 `data.other`，请求同名。按工作流声明校验后将标量写入作品的 `parameters.other`，恢复时沿用这些值。未显式填写的默认值仍由工作流提供。普通助手和自主选模用同一画布预览核对引用。
+- 工作流的显式自定义参数存为节点 `data.other`，请求同名。按工作流声明校验后将标量写入作品的 `parameters.other`，恢复时沿用这些值。未显式填写的默认值仍由工作流提供。助手生成计划用画布预览核对引用。
 - 浏览器回归用 `bun run test:e2e:built "-De2e.grep=comfy"`。服务端用 `ComfyUiTaskQueueIntegrationTest` 对照受控队列实际执行的图、参数和次数，并覆盖账号隔离及重启对账。

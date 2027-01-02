@@ -243,6 +243,7 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     "/api/agent/list": [],
     "/api/ai/media/models": [],
     "/api/asset-library/my-uploads": { items: [], page: 0, size: 36, total: 0 },
+    "/api/ai/media/plans": [],
     "/api/asset-library/generation-history": {
       items: [{
         id: "smoke-composed-1",
@@ -527,10 +528,10 @@ async function verifyTheme(browser, baseUrl, theme, width, height, captured) {
     const manager = page.getByRole("complementary", {name: "画布管理"});
     const assistant = page.getByRole("complementary", {name: "AI 对话"});
     await expect(assistant.getByRole("button", { name: "本次选材" })).toHaveCount(0);
-    await expect(button("切换审批模式")).toBeVisible();
+    await expect(button("切换审批模式")).toHaveCount(0);
     for (const panel of [manager, assistant]) await expect(panel).toBeInViewport({ratio: 1});
     await expect(button("发送消息")).toBeVisible();
-    await expect(button("切换审批模式")).toContainText("需审批");
+    await expect(button("发送消息")).toBeVisible();
     await expect(page.getByRole("region", { name: "自主任务" })).toHaveCount(0);
     await button("定位 车站外景").click();
     await expect(viewport.locator(".react-flow__node")).toBeInViewport({ratio: 1});

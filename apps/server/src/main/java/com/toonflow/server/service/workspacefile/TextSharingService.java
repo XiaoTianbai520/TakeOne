@@ -13,7 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 只有登录用户的 HTTP 确认入口能消费计划。审批模式、助手工具和普通回复都不能代替确认。 */
+/** 只有登录用户的 HTTP 确认入口能消费计划。生成确认、助手工具和普通回复都不能代替确认。 */
 @Service
 @Transactional(rollbackFor = Exception.class)
 public class TextSharingService {

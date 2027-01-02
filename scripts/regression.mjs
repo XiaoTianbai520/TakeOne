@@ -36,7 +36,7 @@ const suites = {
     java: ["GeneratedTextCaptureIntegrationTest", "AgentNdjsonEmitterTest", "MultiAgentOrchestrationTest",
       "AgentAssetToolAuthorizationTest", "AgentDefectRegressionTest", "AgentUploadTest",
       "CanvasCallBridgeTest", "StoryboardIntegrationTest", "ConversationApprovalIntegrationTest", "ConversationPolicyTest", "CompositionAssistantIntegrationTest"],
-    browser: ["assistant", "autonomy", "autonomousQuota", "autonomousSelection", "assistantSubject",
+    browser: ["assistant", "generationPlan", "assistantSubject",
       "assetSearch", "composition", "pairedWorkflow"],
   },
 };
@@ -56,7 +56,7 @@ const scope = [
     "permissions", "consistency"],
   [/^server\/(service\/workspacefile\/Canvas(Format|Sources|Input|Mentions|Media)|media\/)/, "generation"],
   [/^server\/(service|controller)\/asset\//, "permissions", "consistency", "generation"],
-  [/^server\/(agent\/|media\/service\/(Autonomous|MediaTaskService)|proxy\/UserStreamRegistry)/, "autonomy"],
+  [/^server\/(agent\/|media\/service\/(GenerationPlan|PlanRunner|MediaTaskService)|proxy\/UserStreamRegistry)/, "autonomy"],
   [/^server\/agent\/tools\/(Generation|Media)/, "generation"],
   [/^server\/agent\/(tools\/(Asset|Workspace|LogicalWorkspace)|runtime\/Mention)/, "permissions", "consistency"],
   [/^packages\/file\//, "consistency"],

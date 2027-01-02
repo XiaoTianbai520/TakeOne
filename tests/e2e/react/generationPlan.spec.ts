@@ -1,6 +1,6 @@
 import { placeFixtureReceipt, uploadFixture } from "./placement";
 import { expect, type Page, test } from "../browserTest";
-import { autonomousScene, dressScene, recordingProvider } from "./modelInput";
+import { generationScene, dressScene, recordingProvider } from "./modelInput";
 
 async function originalImage(page: Page, projectId: number, path: string) {
   const image = await page.request.get("/api/workspaces/files/read", { params: { projectId, path } });
@@ -8,7 +8,7 @@ async function originalImage(page: Page, projectId: number, path: string) {
   return "data:image/png;base64," + (await image.body()).toString("base64");
 }
 
-for (const compatible of [true, false]) test("模型输入自主模式使用画布参考" + (compatible ? "换模型完整提交四图" : "超限时保留草稿且独立镜头继续"), async ({ page }) => {
+for (const compatible of [true, false]) test("生成计划使用画布参考" + (compatible ? "按选定模型完整提交四图" : "超限时保留草稿，新一轮确认单图"), async ({ page }) => {
   const provider = await recordingProvider();
   try {
     const { projectId, path, prompt, mentions, read } = await dressScene(page, "select_114_" + Number(compatible), provider.baseUrl, true, compatible);
@@ -17,10 +17,10 @@ for (const compatible of [true, false]) test("模型输入自主模式使用画�
       originalImage(page, projectId, nodes[index].data.outputs.image.value.url)));
     expect(images[0]).not.toBe(images[1]);
     expect(images.slice(2)).toEqual([images[1], images[0]]);
-    const base = { mediaType: "image", providerId: "atelier", modelId: "sketch", ratio: "4:3" };
+    const base = { mediaType: "image", providerId: "atelier", modelId: compatible ? "color" : "sketch", ratio: "4:3" };
     if (!compatible) {
       provider.shots.push({ ...base, prompt, mentions });
-      await autonomousScene(page, projectId, path);
+      await generationScene(page, projectId, path, false);
       expect(provider.requests).toHaveLength(0);
       provider.shots.length = 0;
     }
@@ -32,11 +32,11 @@ for (const compatible of [true, false]) test("模型输入自主模式使用画�
           end,
           sourceId: items.find(item => item.label === prompt.slice(start + 1, end))?.id,
         }));
-        return [{ ...base, prompt, mentions: bindings },
-          ...(!compatible ? [{ ...base, prompt: "@夏禾", mentions: bindings.slice(0, 1) }] : [])];
+        return compatible ? [{ ...base, prompt, mentions: bindings }]
+          : [{ ...base, prompt: "@夏禾", mentions: bindings.slice(0, 1) }];
       },
     });
-    await autonomousScene(page, projectId, path);
+    await generationScene(page, projectId, path);
     expect(provider.searches).toHaveLength(1);
     for (const title of ["夏禾","青衣","站台","雨伞"]) expect(provider.searches[0]).toContain(title);
     if (compatible) {
@@ -57,7 +57,7 @@ for (const compatible of [true, false]) test("模型输入自主模式使用画�
   } finally { provider.close(); }
 });
 
-test("自主模式拒绝库中原件标识，仅提交引用当前画布的镜头", async ({ page }) => {
+test("生成计划拒绝库中原件标识，用户可新一轮确认当前画布引用", async ({ page }) => {
   const provider = await recordingProvider();
   try {
     const { projectId, path, prompt, mentions, read } = await dressScene(page, "scope_114", provider.baseUrl, true);
@@ -65,14 +65,12 @@ test("自主模式拒绝库中原件标识，仅提交引用当前画布的镜�
     const base = { mediaType: "image", providerId: "atelier", modelId: "color", prompt, mentions, ratio: "1:1" };
     const privateId = (await (await page.request.get("/api/asset-library/my-uploads", { params: { projectId } })).json()).data.items[0].id;
     provider.shots.push({ ...base, prompt: "@原件", mentions: [{ sourceId: privateId, start: 0, end: 3 }] });
-    await autonomousScene(page, projectId, path);
+    await generationScene(page, projectId, path, false);
     expect(provider.requests).toHaveLength(0);
     expect(await read()).toEqual(original);
 
-    provider.shots.splice(0, 1,
-      { ...base, prompt: "@原件", mentions: [{ sourceId: privateId, start: 0, end: 3 }] },
-      { ...base, ratio: "16:9", size: "4k" });
-    await autonomousScene(page, projectId, path);
+    provider.shots.splice(0, 1, base);
+    await generationScene(page, projectId, path);
     expect(provider.requests).toMatchObject([{ ratio: "1:1" }]);
     const doc = await read();
     expect(doc.nodes).toHaveLength(original.nodes.length + 1);
@@ -82,14 +80,14 @@ test("自主模式拒绝库中原件标识，仅提交引用当前画布的镜�
   } finally { provider.close(); }
 });
 
-test("自主模式使用画布参考并行执行独立镜头，派发后定向替换不改变已冻结输入", async ({page}) => {
+test("生成计划使用画布参考并行执行独立镜头，派发后定向替换不改变已冻结输入", async ({page}) => {
   let release!: () => void;
   const provider = await recordingProvider(new Promise<void>(resolve => { release=resolve; }));
   try {
     const {projectId,path,read,mentions,ids} = await dressScene(page,"lock_114",provider.baseUrl,true);
-    const shot = {mediaType:"image",providerId:"atelier",modelId:"sketch",prompt:"@夏禾",mentions:mentions.slice(0,1)};
+    const shot = {mediaType:"image",providerId:"atelier",modelId:"sketch",ratio:"1:1",prompt:"@夏禾",mentions:mentions.slice(0,1)};
     provider.shots.push(shot,{...shot,prompt:"@夏禾，侧身"});
-    const running = autonomousScene(page,projectId,path);
+    const running = generationScene(page,projectId,path);
     await expect.poll(()=>provider.requests.length,{timeout:20000}).toBe(2);
     const before = (await read()).nodes[0].data.outputs.image.value;
     const frozen = await originalImage(page, projectId, before.url);

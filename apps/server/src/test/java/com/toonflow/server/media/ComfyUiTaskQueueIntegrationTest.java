@@ -11,6 +11,7 @@ import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
 import static com.toonflow.server.agent.GenerationFixture.approved;
+import static com.toonflow.server.agent.GenerationFixture.awaitFiles;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.entity.MediaGenerationTask;
 import com.toonflow.server.media.mapper.MediaGenerationTaskMapper;
@@ -535,6 +536,17 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(creatorB.request("GET", "/api/comfyui/tasks/" + t2Id, null).status()).isEqualTo(404);
         assertThat(creatorB.request("POST", "/api/comfyui/tasks/" + t2Id + "/cancel", Map.of()).status()).isEqualTo(404);
 
+        var context = AgentToolContext.builder(creatorAId, "logical://project/" + projectA1Id + "/workspace")
+                .projectId(projectA1Id).build();
+        var tasks = bean(MediaTaskService.class);
+        var toolkit = new MediaGenerationToolkit(context,bean(DeclarativeMediaProviderEngine.class),tasks,
+                approved(context,bean(WorkspaceFileService.class)),objectMapper);
+        assertThat(toolkit.generateImage(publicInstanceAId,"queuePublicImg","已确认的工作流已变化",
+                "1:1","1K",null,null,null)).contains("accepted");
+        String planTask = tasks.listTasks(creatorAId,projectA1Id,10).stream()
+                .filter(task -> "agent".equals(task.getTaskSource()) && "pending".equals(task.getStatus()))
+                .map(MediaGenerationTask::getId).findFirst().orElseThrow();
+
         // 在 Task1 运行中且 Task2 排队期间，管理员更新工作流并发布 v2（v2Prefix）
         Map<String, Object> v2Body = new LinkedHashMap<>(
                 buildWorkflowPayload("public", "队列公共流", "queuePublicImg", "v2Prefix"));
@@ -565,6 +577,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(waitTerminal(creatorA, t2Id).path("status").asText()).isEqualTo("completed");
         assertThat(waitTerminal(creatorA, t3Id).path("status").asText()).isEqualTo("completed");
 
+        assertThat(waitTerminal(creatorA, planTask).path("status").asText()).isEqualTo("failed");
         List<JsonNode> slice = submittedPayloadsA.subList(beforeCount, submittedPayloadsA.size());
         assertThat(slice).hasSize(3);
         assertThat(slice.get(0).path("prompt").path("9").path("inputs").path("filename_prefix").asText()).isEqualTo("v1Prefix");
@@ -666,7 +679,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
         String agentJson = toolkit.generateImage(
                 publicInstanceAId, "queuePublicImg", "助手队列任务",
                 "1:1", "1K", null, null, null);
-        JsonNode agentFiles = objectMapper.readTree(agentJson);
+        JsonNode agentFiles = awaitFiles(bean(MediaTaskService.class), toolContext, agentJson);
         assertThat(agentFiles).hasSize(1);
         assertThat(logicalWorkspaceBytes(projectA1Id, creatorAId, agentFiles.get(0).asText())).isEqualTo(TINY_PNG);
 
@@ -733,8 +746,9 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
 
     @Test
     @Order(8)
-    void stoppingTheConversationCancelsQueuedShotsWithoutTouchingTheRunningPrompt() throws Exception {
+    void confirmedPlanOutlivesTheConversationAndWaitsItsTurnOnTheSameInstance() throws Exception {
         var hold = new CountDownLatch(1);
+        String queued;
         int before = submittedOrderA.size();
         holdNextPromptA.set(hold);
         var blocker = creatorA.request("POST", "/api/ai/media/tasks", Map.of(
@@ -746,7 +760,7 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
             var stopped = new CompletableFuture<Void>();
             var context = AgentToolContext.builder(creatorAId, "logical://project/" + projectA1Id + "/workspace")
                     .projectId(projectA1Id)
-                    .policy(ConversationPolicy.forMessage(() -> "required", "execute", "请生成图片", stopped, () -> {}))
+                    .policy(ConversationPolicy.forMessage("execute", "请生成图片", stopped, () -> {}))
                     .build();
             var tasks = bean(MediaTaskService.class);
             var toolkit = new MediaGenerationToolkit(context, bean(DeclarativeMediaProviderEngine.class), tasks,
@@ -754,23 +768,18 @@ class ComfyUiTaskQueueIntegrationTest extends AbstractServerIntegrationTest {
             var waiting = CompletableFuture.supplyAsync(() -> toolkit.generateImage(
                     publicInstanceAId, "queuePublicImg", "尚在本地排队",
                 "1:1", "1K", null, null, null));
-            String id = null;
-            for (int i = 0; i < 100 && id == null && !waiting.isDone(); i++) {
-                id = tasks.listTasks(creatorAId, projectA1Id, 10).stream()
-                        .filter(task -> "agent".equals(task.getTaskSource()) && "pending".equals(task.getStatus()))
-                        .map(MediaGenerationTask::getId).findFirst().orElse(null);
-                if (id == null) Thread.sleep(50);
-            }
-            if (waiting.isCompletedExceptionally()) waiting.join();
-            assertThat(id).isNotNull();
+            assertThat(waiting.get(10,TimeUnit.SECONDS)).contains("accepted");
+            queued = tasks.listTasks(creatorAId, projectA1Id, 10).stream()
+                    .filter(task -> "agent".equals(task.getTaskSource()) && "pending".equals(task.getStatus()))
+                    .map(MediaGenerationTask::getId).findFirst().orElseThrow();
             stopped.complete(null);
-            assertThat(waiting.get(5, TimeUnit.SECONDS)).contains("cancelled");
-            assertThat(tasks.getTask(creatorAId, id).getStatus()).isEqualTo("cancelled");
+            assertThat(tasks.getTask(creatorAId, queued).getStatus()).isEqualTo("pending");
         } finally {
             hold.countDown();
         }
         assertThat(waitTerminal(creatorA, blockerId).path("status").asText()).isEqualTo("completed");
-        assertThat(submittedOrderA.subList(before, submittedOrderA.size())).containsExactly("已交给供应商");
+        assertThat(waitTerminal(creatorA, queued).path("status").asText()).isEqualTo("completed");
+        assertThat(submittedOrderA.subList(before, submittedOrderA.size())).containsExactly("已交给供应商", "尚在本地排队");
     }
 
     @Test

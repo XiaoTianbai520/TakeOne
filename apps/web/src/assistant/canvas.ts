@@ -41,10 +41,9 @@ function prepare(doc: CanvasDocument, shots: AgentGeneration[]) {
 
 async function run(editor: CanvasEditor, owner: number, { name, args }: Call, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (name === "prepareComposition" || name === "generationBatchSettled") {
+  if (name === "prepareComposition") {
     await syncGenerationResults(editor, owner, args.nodeIds as string[], signal);
     if (!await editor.flush()) throw new Error("请先处理画布冲突");
-    if (name === "generationBatchSettled") return editor.revision();
     return { fileId: editor.fileId, revision: editor.revision() };
   }
   if (name === "canvasCommitted") {

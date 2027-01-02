@@ -145,7 +145,7 @@ public final class CompatibilityAudit {
                     LEFT JOIN media_generation_task t ON t.user_id=r.owner_id AND t.idempotency_key=r.request_key
                     WHERE r.file_id=? AND r.project_id=? AND r.node_id=? AND r.media_type=?
                       AND r.owner_id=? AND r.request_key=?
-                      AND ((r.state IN ('submitting','checking','retryable') AND t.id IS NULL)
+                      AND ((r.state IN ('submitting','checking','retryable','waiting') AND t.id IS NULL)
                         OR (r.state='accepted' AND r.task_id=t.id AND r.project_id=t.project_id
                             AND r.media_type=t.media_type AND t.generation_snapshot #>> '{canvasTarget,fileId}'=r.file_id
                             AND t.generation_snapshot #>> '{canvasTarget,nodeId}'=r.node_id))

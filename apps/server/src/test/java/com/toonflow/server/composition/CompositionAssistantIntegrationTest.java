@@ -84,7 +84,7 @@ class CompositionAssistantIntegrationTest extends AbstractServerIntegrationTest 
             }
         })) {
             var context = AgentToolContext.builder(user, workspace).projectId(project).initialCanvasId(path)
-                    .policy(ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                    .policy(ConversationPolicy.forMessage("execute", instruction,
                             new CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).build();
             var assembler = bean(AgentToolkitAssembler.class);

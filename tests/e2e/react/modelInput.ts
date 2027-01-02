@@ -105,19 +105,11 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
   return {projectId, path, read, write, prompt, mentions,ids};
 }
 
-export async function switchApprovalMode(page: Page, mode: "需审批" | "自主模式") {
-  const trigger = page.getByRole("button", { name: "切换审批模式", exact: true });
-  await expect(trigger).toBeVisible();
-  if ((await trigger.textContent())?.includes(mode)) return;
-  await trigger.click();
-  await page.getByRole("menuitemradio", { name: new RegExp(`^${mode}(?:\\s|$)`) }).click();
-  await expect(trigger).toContainText(mode);
-}
-
-export async function autonomousScene(
+export async function generationScene(
   page: Page,
   _projectId: number,
   _path: string,
+  confirm = true,
 ) {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const panel = page.getByRole("complementary", { name: "AI 对话" });
@@ -125,14 +117,15 @@ export async function autonomousScene(
     await button("打开助手").click();
     await expect(panel).toBeVisible();
   }
-  await switchApprovalMode(page, "自主模式");
   await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材，生成镜头");
   const stream = page.waitForResponse(r => r.url().endsWith("/api/agent") && r.request().method() === "POST");
   await button("发送消息").click();
   const response = await stream;
   expect(response.status()).toBe(200);
+  if (confirm) await button("开始全部生成").click();
   await expect(page.getByRole("region", { name:"对话消息" }).getByRole("article").last()).toContainText("已处理",{timeout:30000});
   await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
+  if (confirm) await expect(page.getByText(/计划已结束 · /).first()).toBeVisible({ timeout: 30000 });
   return {
     text: (await page.getByRole("region", { name: "对话消息" }).textContent()) ?? "",
   };
