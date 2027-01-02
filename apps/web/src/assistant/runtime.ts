@@ -102,9 +102,13 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       : { method: "POST", url: "/api/agent/create", data: { projectId }, signal });
   }
 
+  function refreshPlans(fileId?: string) {
+    if (fileId) void queryClient.invalidateQueries({ queryKey: ["generationPlans", userId, projectId, fileId] });
+  }
+
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
-  // 断流或停止后只读会话详情，绝不重新 POST 或把 EOF 当作成功。
-  async function recover(file: string, expectedCount: number, attempt = 0, stopped = false) {
+  // 断流或停止后只读恢复，绝不重新 POST 或把 EOF 当作成功。
+  async function recover(file: string, expectedCount: number, fileId: string | undefined, stopped = false, attempt = 0) {
     pending.delete(file);
     let delay = 900;
     try {
@@ -118,9 +122,11 @@ export function createAssistant(userId: number, projectId: number, current?: () 
           recovering: "",
           problem: missing ? "连接已中断，未找到完整回复，请核对历史后再发送。" : "",
         });
-        if (stopped) {
+        // 服务端可能已受理计划，但生成工具的结束帧未送达。
+        refreshPlans(fileId);
+        if (stopped && fileId) {
           const editor = current?.();
-          if (editor) void editor.refreshIfSaved();
+          if (editor?.fileId === fileId) void editor.refreshIfSaved();
         }
         return;
       }
@@ -137,7 +143,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       delay = Math.min(8000, 900 * (attempt + 1));
       update(file, { recovering: "网络中断，正在恢复…" });
     }
-    pending.set(file, setTimeout(() => void recover(file, expectedCount, attempt + 1, stopped), delay));
+    pending.set(file, setTimeout(() => void recover(file, expectedCount, fileId, stopped, attempt + 1), delay));
   }
 
   async function select(file?: string) {
@@ -151,7 +157,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       update(normalized.file, normalized);
       if (!live && normalized.running) {
         update(normalized.file, { recovering: "等待回复完成…" });
-        void recover(normalized.file, 0);
+        void recover(normalized.file, 0, current?.()?.fileId);
       }
       sessionStorage.setItem(key, normalized.parentFile || normalized.file);
       setState({ active: normalized.file });
@@ -362,7 +368,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
           } else {
             flush();
             if (nested.type === "tool" && nested.tool.name.startsWith("generate") && nested.tool.status !== "running") {
-              void queryClient.invalidateQueries({ queryKey: ["generationPlans", userId, projectId, editor?.fileId] });
+              refreshPlans(editor?.fileId);
             }
             deliver(file, event);
           }
@@ -376,7 +382,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       if (signal.aborted) return;
       const stopped = runEntry.stopped || controller.signal.aborted;
       update(file, { runId: undefined, recovering: stopped ? "正在停止…" : "正在恢复…" });
-      await recover(file, original.messages.length, 0, stopped);
+      await recover(file, original.messages.length, editor?.fileId, stopped);
     } finally {
       running.delete(file);
     }

@@ -2,11 +2,14 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EditorContext, type CanvasEditor } from "../canvas/editor";
+import { createEditor, EditorContext, type CanvasEditor } from "../canvas/editor";
+import { projectFiles } from "../canvas/files";
+import canvas from "../../../../docs/api/122/canvas.json";
 import { SettingsContext, type Settings } from "../settings/store";
 import { api, queryClient, setSession, type AuthUser } from "../session";
 import { createAssistant } from "./runtime";
 import { Conversation } from "./conversation";
+import { PlanProgress } from "./planProgress";
 import { localFile } from "./attachments";
 
 const user: AuthUser = {
@@ -218,6 +221,48 @@ describe("Conversation 生成计划、子助手确认与停止交互", () => {
         runId: "run-999",
       });
       expect(requests.some(r => String(r.url).includes("/api/agent/tasks"))).toBe(false);
+    } finally {
+      assistant.dispose();
+    }
+  });
+
+  it("计划已受理但生成工具回执断流，恢复后能查看进度和取消剩余任务，不重发对话", async () => {
+    const saved = canvas.reload.response.body.data;
+    const editor = createEditor(projectFiles(8, user.id), "book.json", { ...saved, document: JSON.parse(saved.text) });
+    const assistant = createAssistant(user.id, 8, () => editor);
+    const session = { file: "shots.jsonl", name: "分镜", running: false };
+    const lookups: unknown[] = [];
+    let accepted = false;
+    vi.spyOn(api, "request").mockImplementation(async config => {
+      if (config.url === "/api/ai/media/plans") {
+        lookups.push(config.params);
+        return ok(accepted ? [
+          { planId: "batch", nodeId: "img", mediaType: "image", status: "running" },
+          { planId: "batch", nodeId: "v1", mediaType: "video", status: "waiting" },
+        ] : []);
+      }
+      if (config.url === "/api/agent/create") return ok({ ...session, messages: [] });
+      if (config.url === "/api/agent/get") return ok({ ...session, messages: [
+        { role: "user", id: "u", content: "生成分镜" }, { role: "assistant", id: "a", content: "已受理" },
+      ] });
+      throw new Error("未预期请求 " + config.url);
+    });
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      accepted = true;
+      return new Response(JSON.stringify({ type: "session", file: session.file, runId: "run-shots" }) + "\n");
+    });
+    try {
+      render(<QueryClientProvider client={queryClient}>
+        <EditorContext.Provider value={editor}><PlanProgress owner={user.id} /></EditorContext.Provider>
+      </QueryClientProvider>);
+      const target = { projectId: 8, fileId: saved.fileId };
+      await waitFor(() => expect(lookups).toEqual([target]));
+      expect(screen.queryByLabelText("生成进度")).toBeNull();
+      await assistant.send({ prompt: "生成分镜", providerId: "local", modelId: "studio" });
+      fireEvent.click(await screen.findByText("后台生成 · 0/2"));
+      expect(screen.getByRole("button", { name: "取消剩余任务" })).toBeDefined();
+      expect(lookups).toEqual([target, target]);
+      expect(send).toHaveBeenCalledTimes(1);
     } finally {
       assistant.dispose();
     }
