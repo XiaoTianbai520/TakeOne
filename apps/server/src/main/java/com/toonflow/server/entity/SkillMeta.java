@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.toonflow.server.common.JsonbTypeHandler;
 import java.time.OffsetDateTime;
 
-/** 复合主键 (user_id, skill_name)：内置技能启用状态与个人技能元数据按用户独立保存。 */
+/** 个人技能元数据。旧个人内置开关保留，运行时仅采用全站开关。 */
 @TableName(value = "skill_meta", autoResultMap = true)
 public class SkillMeta {
     @TableField("user_id")

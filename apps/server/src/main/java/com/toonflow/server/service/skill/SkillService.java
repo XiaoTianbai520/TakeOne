@@ -25,7 +25,6 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -48,7 +47,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 技能服务（#20）：自定义技能（个人 / 项目）的元数据与资源清单持久化在 PostgreSQL（skill_item / skill_file），
  * 技能内容与资源文件写入对象存储（RustFS），对象键按「作用域 + skillId + 不可变版本号」生成。
  * 每次更新发布一个新的不可变版本并原子切换当前版本，失败时旧版本保持可用。
- * 内置只读技能仍来自 packages/skills；本地不保存任何技能真源，清空本地缓存不影响技能可用性。
+ * 内置文件从 packages/skills 只读加载，全站启停状态由 sys_system_config 保存。
  */
 @Service
 public class SkillService {
@@ -96,86 +95,67 @@ public class SkillService {
 
     // ------------------------------------------------------------------ 查询 / 发现
 
-    /** 个人自定义技能 + 内置只读技能（同名时个人优先）。 */
+    /** 设置页按来源单独列出，管理员安装同名技能后仍能排查内置版本。 */
+    public List<SkillSummary> managed(long userId, Long projectId, String scope) throws IOException {
+        if (scope == null) {
+            requireAdministrator(userId, false);
+            return get(userId, projectId);
+        }
+        Target target = requireTarget(userId, projectId, scope, false);
+        return switch (target.scope()) {
+            case SCOPE_BUILTIN -> builtins();
+            case SCOPE_PERSONAL -> custom(repository.listPersonal(userId), SCOPE_PERSONAL);
+            case SCOPE_PROJECT -> custom(repository.listProject(target.projectId()), SCOPE_PROJECT);
+            default -> throw invalid("技能来源无效");
+        };
+    }
+
     public List<SkillSummary> get(long userId) throws IOException {
-        return getVisible(userId, null);
+        return get(userId, null);
     }
 
-    /**
-     * 助手可见技能：指定 projectId 时在个人 + 内置之上叠加项目技能（同名时项目技能优先），
-     * 并校验当前用户仍是该项目成员。
-     */
+    /** 仅管理员按项目、个人、内置的优先级发现技能。普通账号不读取自定义清单或个人开关。 */
     public List<SkillSummary> get(long userId, Long projectId) throws IOException {
-        if (projectId == null) {
-            return get(userId);
+        if (projectId != null) projectAccess.authorize(projectId, userId);
+        if (!canManage(userId)) return builtins();
+        Map<String, SkillSummary> visible = new java.util.TreeMap<>();
+        if (projectId != null) {
+            for (var item : custom(repository.listProject(projectId), SCOPE_PROJECT)) visible.put(item.name(), item);
         }
-        return getVisible(userId, projectId);
+        for (var item : custom(repository.listPersonal(userId), SCOPE_PERSONAL)) visible.putIfAbsent(item.name(), item);
+        for (var item : builtins()) visible.putIfAbsent(item.name(), item);
+        return List.copyOf(visible.values());
     }
 
-    /**
-     * 指定项目的项目作用域技能（不含个人与内置技能），并校验当前用户仍是该项目成员。
-     * 供助手工具按 workspace / global 两个独立作用域列举，避免项目与个人同名技能互相遮蔽。
-     */
     public List<SkillSummary> getProject(long userId, Long projectId) throws IOException {
-        if (projectId == null || projectId <= 0) {
-            throw invalid("项目技能必须指定 projectId");
-        }
-        ProjectAccess access = projectAccess.access(projectId, userId);
+        projectAccess.authorize(projectId, userId);
+        if (!canManage(userId)) return List.of();
+        return custom(repository.listProject(projectId), SCOPE_PROJECT);
+    }
+
+    private List<SkillSummary> custom(List<SkillItemRow> rows, String scope) {
         List<SkillSummary> summaries = new ArrayList<>();
-        for (SkillItemRow skill : repository.listProject(access.projectId())) {
-            SkillSummary summary = customSummary(skill, SCOPE_PROJECT);
-            if (summary != null) {
-                summaries.add(summary);
-            }
+        for (SkillItemRow row : rows) {
+            SkillSummary summary = customSummary(row, scope);
+            if (summary != null) summaries.add(summary);
         }
-        summaries.sort(Comparator.comparing(SkillSummary::name));
         return summaries;
     }
 
-    private List<SkillSummary> getVisible(long userId, Long projectId) throws IOException {
-        if (projectId != null) {
-            ProjectAccess access = projectAccess.access(projectId, userId);
-            projectId = access.projectId();
-        }
-        Map<String, SkillMeta> metadata = metadata(userId);
-        List<SkillSummary> summaries = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        if (projectId != null) {
-            for (SkillItemRow skill : repository.listProject(projectId)) {
-                SkillSummary summary = customSummary(skill, SCOPE_PROJECT);
-                if (summary != null) {
-                    summaries.add(summary);
-                    seen.add(summary.name());
-                }
-            }
-        }
-        for (SkillItemRow skill : repository.listPersonal(userId)) {
-            if (seen.contains(skill.skillName())) {
-                continue;
-            }
-            SkillSummary summary = customSummary(skill, SCOPE_PERSONAL);
-            if (summary != null) {
-                summaries.add(summary);
-                seen.add(summary.name());
-            }
-        }
+    public List<SkillSummary> builtins() throws IOException {
+        Set<String> disabled = repository.disabledBuiltins();
+        Map<String, SkillSummary> summaries = new java.util.TreeMap<>();
         for (Path builtin : builtinRoots()) {
             try (var children = Files.newDirectoryStream(builtin)) {
                 for (Path entry : children) {
                     String name = entry.getFileName().toString();
-                    if (name.startsWith(".") || seen.contains(name)) {
-                        continue;
-                    }
-                    SkillSummary summary = builtinSummary(entry, name, metadata);
-                    if (summary != null) {
-                        summaries.add(summary);
-                        seen.add(summary.name());
-                    }
+                    if (name.startsWith(".") || summaries.containsKey(name)) continue;
+                    SkillSummary summary = builtinSummary(entry, name, disabled);
+                    if (summary != null) summaries.put(name, summary);
                 }
             }
         }
-        summaries.sort(Comparator.comparing(SkillSummary::name));
-        return summaries;
+        return List.copyOf(summaries.values());
     }
 
     private SkillSummary customSummary(SkillItemRow row, String scope) {
@@ -206,7 +186,7 @@ public class SkillService {
         }
     }
 
-    private SkillSummary builtinSummary(Path directory, String name, Map<String, SkillMeta> metadata) {
+    private SkillSummary builtinSummary(Path directory, String name, Set<String> disabled) {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
             return null;
         }
@@ -216,8 +196,7 @@ public class SkillService {
                 return null;
             }
             var manifest = packages.manifest(SkillPackage.utf8(Files.readAllBytes(main)), name);
-            SkillMeta meta = metadata.get(name);
-            return summary(manifest, meta == null || !Boolean.FALSE.equals(meta.getEnabled()), SCOPE_BUILTIN);
+            return summary(manifest, !disabled.contains(name), SCOPE_BUILTIN);
         } catch (BusinessException exception) {
             if (exception.getStatus() >= 500) {
                 throw exception;
@@ -235,13 +214,14 @@ public class SkillService {
                 manifest.author(), manifest.github(), enabled, scope);
     }
 
-    private Map<String, SkillMeta> metadata(long userId) {
-        Map<String, SkillMeta> metadata = new HashMap<>();
-        for (SkillMeta meta : metaMapper.selectList(new LambdaQueryWrapper<SkillMeta>()
-                .eq(SkillMeta::getUserId, userId))) {
-            metadata.put(meta.getSkillName(), meta);
+    public boolean canManage(long userId) {
+        return repository.isAdministrator(userId, false);
+    }
+
+    private void requireAdministrator(long userId, boolean lock) {
+        if (!repository.isAdministrator(userId, lock)) {
+            throw new BusinessException(403, "需要系统管理员权限", Map.of("code", "FORBIDDEN_ROLE"));
         }
-        return metadata;
     }
 
     // ------------------------------------------------------------------ 安装 / 卸载 / 启用
@@ -343,7 +323,7 @@ public class SkillService {
                 }
                 throw new BusinessException(404, "技能不存在", Map.of("code", "ENOENT"));
             }
-            transact(() -> {
+            commit(target, true, () -> {
                 int rows = repository.softDelete(existing.id(), userId);
                 if (rows != 1) {
                     throw conflict();
@@ -351,7 +331,6 @@ public class SkillService {
                 if (SCOPE_PERSONAL.equals(target.scope())) {
                     deleteMeta(userId, name);
                 }
-                return null;
             });
             try {
                 storage.deletePrefix(StorageObjectKeys.skillPrefix(target.scope(), target.userId(),
@@ -370,34 +349,24 @@ public class SkillService {
 
     public Map<String, Object> setEnabled(long userId, Long projectId, String scope, String name, boolean enabled)
             throws IOException {
-        Target target = requireTarget(userId, projectId, scope, true);
-        if (SCOPE_PROJECT.equals(target.scope())) {
-            projectAccess.access(target.projectId(), userId).requireManager();
-        }
+        Target target = requireTarget(userId, projectId, scope, false);
         SkillPaths.validateSkillName(name);
-        return locked(target, name, () -> {
-            SkillItemRow existing = find(target, name);
-            if (existing != null) {
-                int rows = repository.updateEnabled(existing.id(), enabled, userId);
-                if (rows != 1) {
-                    throw conflict();
-                }
-                if (SCOPE_PERSONAL.equals(target.scope())) {
-                    mirrorMeta(userId, name, existing.description(), enabled, parseOrder(existing.fileOrderJson()));
-                }
-                return Map.of("name", name, "enabled", enabled, "scope", target.scope());
-            }
-            if (SCOPE_PROJECT.equals(target.scope())) {
-                throw new BusinessException(404, "技能不存在", Map.of("code", "ENOENT"));
-            }
-            // 内置只读技能允许个人开关：只写入 skill_meta。
-            var manifest = manifest(builtinDirectory(name), name);
-            transact(() -> {
-                mirrorMeta(userId, name, manifest.description(), enabled, null);
+        if (SCOPE_BUILTIN.equals(target.scope())) {
+            manifest(builtinDirectory(name), name);
+            commit(target, false, () -> repository.setBuiltinEnabled(name, enabled));
+        } else {
+            locked(target, name, () -> {
+                SkillItemRow existing = requireRow(target, name);
+                commit(target, true, () -> {
+                    if (repository.updateEnabled(existing.id(), enabled, userId) != 1) throw conflict();
+                    if (SCOPE_PERSONAL.equals(target.scope())) {
+                        mirrorMeta(userId, name, existing.description(), enabled, parseOrder(existing.fileOrderJson()));
+                    }
+                });
                 return null;
             });
-            return Map.of("name", name, "enabled", enabled, "scope", SCOPE_BUILTIN);
-        });
+        }
+        return Map.of("name", name, "enabled", enabled, "scope", target.scope());
     }
 
     // ------------------------------------------------------------------ 技能内文件
@@ -409,14 +378,7 @@ public class SkillService {
     public Map<String, Object> list(long userId, Long projectId, String scope, String name) throws IOException {
         Target target = requireTarget(userId, projectId, scope, false);
         SkillPaths.validateSkillName(name);
-        if (SCOPE_PROJECT.equals(target.scope())) {
-            SkillItemRow skill = requireRow(target, name);
-            return fileListing(skill);
-        }
-        SkillItemRow own = repository.findPersonal(userId, name);
-        if (own != null) {
-            return fileListing(own);
-        }
+        if (!SCOPE_BUILTIN.equals(target.scope())) return fileListing(requireRow(target, name));
         Path directory = builtinDirectory(name);
         List<String> known = builtinFileNames(directory);
         JsonNode order = builtinOrder(directory);
@@ -460,22 +422,53 @@ public class SkillService {
         Target target = requireTarget(userId, projectId, scope, false);
         SkillPaths.validateSkillName(name);
         String filePath = SkillPaths.normalizeFilePath(path, false);
-        if (SCOPE_PROJECT.equals(target.scope())) {
-            SkillItemRow skill = requireRow(target, name);
-            byte[] bytes = readObject(skill, filePath);
-            return Map.of("content", SkillPackage.utf8(bytes));
+        if (!SCOPE_BUILTIN.equals(target.scope())) {
+            return Map.of("content", SkillPackage.utf8(readObject(requireRow(target, name), filePath)));
         }
-        SkillItemRow own = repository.findPersonal(userId, name);
-        if (own != null) {
-            byte[] bytes = readObject(own, filePath);
-            return Map.of("content", SkillPackage.utf8(bytes));
+        return Map.of("content", readBuiltin(name, filePath));
+    }
+
+    /** 按当前账号、项目和开关解析来源。管理页可以排查停用文件，助手不可以。 */
+    public record AssistantFile(String scope, String content) {}
+
+    public AssistantFile readEnabled(long userId, Long projectId, String scope, String name, String path)
+            throws IOException {
+        SkillPaths.validateSkillName(name);
+        String filePath = SkillPaths.normalizeFilePath(path, false);
+        if (projectId != null) projectAccess.authorize(projectId, userId);
+        boolean admin = canManage(userId);
+        if (admin && projectId != null && (scope == null || SCOPE_PROJECT.equals(scope))) {
+            var project = repository.findProject(projectId, name);
+            if (project != null) return readCustom(project, filePath);
         }
+        if (admin && (scope == null || "global".equals(scope) || SCOPE_PERSONAL.equals(scope))) {
+            var personal = repository.findPersonal(userId, name);
+            if (personal != null) return readCustom(personal, filePath);
+        }
+        if ((scope == null || "global".equals(scope) || SCOPE_BUILTIN.equals(scope))
+                && !repository.disabledBuiltins().contains(name)) {
+            manifest(builtinDirectory(name), name);
+            return new AssistantFile(SCOPE_BUILTIN, readBuiltin(name, filePath));
+        }
+        throw unavailable();
+    }
+
+    private AssistantFile readCustom(SkillItemRow row, String path) {
+        if (!row.enabled()) throw unavailable();
+        return new AssistantFile(row.scope(), SkillPackage.utf8(readObject(row, path)));
+    }
+
+    private static BusinessException unavailable() {
+        return new BusinessException(404, "技能不可用", Map.of("code", "ENOENT"));
+    }
+
+    private String readBuiltin(String name, String filePath) throws IOException {
         Path directory = builtinDirectory(name);
         Path file = directory.resolve(filePath).normalize();
         if (!file.startsWith(directory) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
             throw new BusinessException(404, "技能文件不存在", Map.of("code", "ENOENT"));
         }
-        return Map.of("content", SkillPackage.utf8(Files.readAllBytes(file)));
+        return SkillPackage.utf8(Files.readAllBytes(file));
     }
 
     public void save(long userId, String name, String path, String content) throws IOException {
@@ -586,7 +579,7 @@ public class SkillService {
                 normalized.add(relative);
             }
             String orderJson = json.writeValueAsString(normalized);
-            transact(() -> {
+            commit(target, false, () -> {
                 int rows = repository.updateOrder(existing.id(), orderJson, userId);
                 if (rows != 1) {
                     throw conflict();
@@ -594,7 +587,6 @@ public class SkillService {
                 if (SCOPE_PERSONAL.equals(target.scope())) {
                     mirrorMeta(userId, name, existing.description(), existing.enabled(), json.valueToTree(normalized));
                 }
-                return null;
             });
             return null;
         });
@@ -611,24 +603,16 @@ public class SkillService {
         Target target = requireTarget(userId, projectId, scope, false);
         Path temp = Files.createTempDirectory("takeone-skill-export-");
         try {
-            if (SCOPE_PROJECT.equals(target.scope())) {
-                SkillItemRow skill = requireRow(target, name);
-                materialize(skill, temp);
-            } else {
-                SkillItemRow own = repository.findPersonal(userId, name);
-                if (own != null) {
-                    materialize(own, temp);
-                } else {
-                    Path directory = builtinDirectory(name);
-                    for (String relative : builtinFileNames(directory)) {
-                        Path destination = temp.resolve(relative).normalize();
-                        if (!destination.startsWith(temp)) {
-                            throw invalid("资源路径非法");
-                        }
-                        Files.createDirectories(destination.getParent());
-                        Files.write(destination, Files.readAllBytes(directory.resolve(relative)));
-                    }
+            if (SCOPE_BUILTIN.equals(target.scope())) {
+                Path directory = builtinDirectory(name);
+                for (String relative : builtinFileNames(directory)) {
+                    Path destination = temp.resolve(relative).normalize();
+                    if (!destination.startsWith(temp)) throw invalid("资源路径非法");
+                    Files.createDirectories(destination.getParent());
+                    Files.write(destination, Files.readAllBytes(directory.resolve(relative)));
                 }
+            } else {
+                materialize(requireRow(target, name), temp);
             }
             return packages.export(temp);
         } finally {
@@ -692,7 +676,7 @@ public class SkillService {
                             key));
                 }
             }
-            transact(() -> {
+            commit(target, false, () -> {
                 if (existing == null) {
                     repository.insert(new SkillItemRow(skillId, target.scope(),
                             SCOPE_PERSONAL.equals(target.scope()) ? target.userId() : null,
@@ -712,7 +696,6 @@ public class SkillService {
                 if (SCOPE_PERSONAL.equals(target.scope())) {
                     mirrorMeta(target.userId(), name, description, enabled, parseOrder(fileOrderJson));
                 }
-                return null;
             });
         } catch (RuntimeException exception) {
             try {
@@ -787,6 +770,7 @@ public class SkillService {
     // ------------------------------------------------------------------ 内部实现：作用域、权限与元数据
 
     private Target requireTarget(long userId, Long projectId, String scope, boolean write) throws IOException {
+        requireAdministrator(userId, false);
         String resolved = scope == null || scope.isBlank()
                 ? (projectId != null ? SCOPE_PROJECT : SCOPE_PERSONAL) : scope;
         if (SCOPE_PROJECT.equals(resolved)) {
@@ -796,10 +780,13 @@ public class SkillService {
             ProjectAccess access = projectAccess.access(projectId, userId);
             return new Target(SCOPE_PROJECT, access.projectId(), userId);
         }
-        if (SCOPE_PERSONAL.equals(resolved) || SCOPE_BUILTIN.equals(resolved)) {
-            return new Target(SCOPE_PERSONAL, null, userId);
+        if (SCOPE_BUILTIN.equals(resolved)) {
+            if (write) throw invalid("内置技能为只读，不能修改");
+            if (projectId != null) throw invalid("内置技能无需指定项目");
+            return new Target(SCOPE_BUILTIN, null, userId);
         }
-        throw invalid("scope 只能是 personal 或 project");
+        if (SCOPE_PERSONAL.equals(resolved)) return new Target(SCOPE_PERSONAL, null, userId);
+        throw invalid("技能来源无效");
     }
 
     private SkillItemRow find(Target target, String name) {
@@ -936,8 +923,16 @@ public class SkillService {
 
     // ------------------------------------------------------------------ 内部实现：锁、事务与清理
 
-    private <T> T transact(java.util.function.Supplier<T> operation) {
-        return transaction.execute(status -> operation.get());
+    /** 上传或排队期间可能降级或被移出项目。发布前在同一事务重新校验并保持授权。 */
+    private void commit(Target target, boolean managerRequired, Runnable write) {
+        transaction.executeWithoutResult(status -> {
+            requireAdministrator(target.userId(), true);
+            if (SCOPE_PROJECT.equals(target.scope())) {
+                projectAccess.lockMembership(target.projectId(), target.userId());
+                if (managerRequired) projectAccess.authorize(target.projectId(), target.userId()).requireManager();
+            }
+            write.run();
+        });
     }
 
     private <T> T locked(Target target, String name, PerPathMutexQueue.IoOperation<T> operation) throws IOException {

@@ -7,7 +7,7 @@ const suites = {
   permissions: {
     java: [
       "AdminGovernanceRegressionTest", "ProjectRbacRegressionTest", "ProjectAssetScopeIntegrationTest", "AssetDeleteConfirmationIntegrationTest",
-      "PersonalSpaceIsolationRegressionTest", "AgentLibraryReuseRuntimeIntegrationTest", "AgentUploadTest",
+      "PersonalSpaceIsolationRegressionTest", "SkillPersistenceIntegrationTest", "AgentLibraryReuseRuntimeIntegrationTest", "AgentUploadTest",
       "AssetLibraryIntegrationTest", "AssetBrowserTransferIntegrationTest", "AgentAssetToolAuthorizationTest",
       "AssetDeleteAssistantIntegrationTest",
     ],

@@ -10,6 +10,13 @@ const out = resolve(root, "../../docs/design");
 // 只在离线构建中替换文件、会话和媒体地址。源组件变更时中止，避免悄悄退回真实接口。
 const overrides = new Map([
   [
+    "/src/settings/skills.tsx",
+    [
+      ['{!builtin && <form', '{!builtin && <p className="text-muted">离线预览不安装技能包。</p>}{false && <form'],
+      ['isDisabled={pending} variant="ghost" onPress={() => void run(() => exportSkill', 'isDisabled title="离线预览不导出文件" variant="ghost" onPress={() => void run(() => exportSkill'],
+    ],
+  ],
+  [
     "/src/login.tsx",
     [
       ['<Button type="submit" size="lg" fullWidth className="mt-2 h-11 rounded-xl" isDisabled={pending}>',

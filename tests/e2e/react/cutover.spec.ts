@@ -124,6 +124,7 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
     const owner = await configuredMember(page, "cutover_owner108");
     const peer = await configuredMember(editor, "cutover_editor108");
     const versions = await prepareWorkflow(page, admin, owner.id, endpoint);
+    await expect(await admin.request.patch("/api/admin/users/" + owner.id, { data: { role: "admin" } })).toBeOK();
     const { projectId, members, personal, shared, chat, settings, source, art, scene } = await prepareProject(page, peer.username, endpoint);
     const get = (url: string, params = {}) => result(page.request.get(url, { params }));
     const file = (actor: Page, path: string) => actor.request.get(files + "read", { params: { projectId, path } });
@@ -219,13 +220,16 @@ test("现行项目切换演练，双人编辑重开只改变指定正文和布�
       expect(after.revision).not.toBe(original[i].revision);
     }
     expect(await snapshot()).toEqual(before);
-    expect(await result(editor.request.get("/api/skills/read", { params: shared }))).toEqual(before.shared);
-    const peerSkills = await result(editor.request.get("/api/skills/get", { params: { scope: "personal" } }));
-    expect(peerSkills).not.toContainEqual(expect.objectContaining({ name: personal.name }));
+    expect((await editor.request.get("/api/skills/read", { params: shared })).status()).toBe(403);
+    expect((await editor.request.get("/api/skills/get")).status()).toBe(403);
+    const peerSkills = await result(editor.request.get("/api/agent/skills", { params: { projectId } }));
+    expect(peerSkills.length).toBeGreaterThan(0);
+    for (const skill of peerSkills) expect(skill.scope).toBe("builtin");
     expect((await editor.request.get("/api/agent/get", { params: chat })).status()).toBe(404);
     expect((await editor.request.get(versions)).status()).toBe(403);
     expect((await file(admin, art)).status()).toBe(403);
     await expect(await page.request.delete(members + "/" + peer.id)).toBeOK();
+    expect((await editor.request.get("/api/agent/skills", { params: { projectId } })).status()).toBe(403);
     for (const path of [canvas, art, script]) expect((await file(editor, path)).status()).toBe(403);
     expect((await editor.request.get("/api/skills/read", { params: shared })).status()).toBe(403);
     expect((await editor.request.post("/api/workspaces/text/read", { data: source })).status()).toBe(403);

@@ -33,6 +33,19 @@ class AgentAssetToolAuthorizationTest {
     private static final ObjenesisStd OBJENESIS = new ObjenesisStd();
 
     @Test
+    void ordinaryAssistantToolCatalogOffersOnlySkillReading() {
+        var assembler = newAssembler();
+        var context = AgentToolContext.builder(1, "logical://project/2/workspace")
+                .projectId(2L).readOnly(false).build();
+        for (var role : SpecialistRole.values()) {
+            if (!role.allows("skill")) continue;
+            var tool = assembler.assembleForRole(context, List.of(), role, null).getTool("skillOperator");
+            assertThat(tool.getDescription()).contains("list", "read").doesNotContain("create", "update");
+            assertThat(tool.getParameters().toString()).doesNotContain("create", "update", "content");
+        }
+    }
+
+    @Test
     void projectToolsDeliverCanvasTextWithoutAnyStandaloneFileTools() {
         var assembler = newAssembler();
         var context = AgentToolContext.builder(1, "logical://project/2/workspace")
@@ -129,7 +142,7 @@ class AgentAssetToolAuthorizationTest {
                 dummy(com.toonflow.server.service.workspacefile.CanvasTextService.class),
                 dummy(com.toonflow.server.service.workspace.ProjectAccessService.class),
                 dummy(CompositionService.class),
-                dummy(SkillService.class),
+                org.mockito.Mockito.mock(SkillService.class),
                 memoryMapper(),
                 dummy(DeclarativeMediaProviderEngine.class),
                 dummy(MediaTaskService.class),

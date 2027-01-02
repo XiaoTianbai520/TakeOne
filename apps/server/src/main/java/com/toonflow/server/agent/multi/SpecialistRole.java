@@ -23,7 +23,7 @@ public enum SpecialistRole {
             "prompt_designer",
             "视觉提示词设计师",
             "你是 TakeOne 短剧制作团队中的【视觉提示词设计师】。专注人物外观一致性设定、场景光影构图与视频运镜提示词优化。"
-                    + "优先查阅项目技能规范与当前画布的角色素材，确保同一角色在不同分镜中的视觉特征保持一致。",
+                    + "优先查阅本轮可用的技能规范与当前画布的角色素材，确保同一角色在不同分镜中的视觉特征保持一致。",
             Set.of("workspace", "canvasRead", "skill", "memory", "web", "report")
     ),
 

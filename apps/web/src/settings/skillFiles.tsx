@@ -89,12 +89,14 @@ export function SkillFiles({ name, target, readOnly, back }: Props) {
     </div>
     {list.isError && <p role="alert">{errorText(list.error)} <Button onPress={() => void list.refetch()}>重试</Button></p>}
     <div className="grid grid-cols-[180px_minmax(0,1fr)] gap-4">
-      <nav aria-label="技能文件" className="grid max-h-80 content-start gap-1 overflow-auto">
+      <nav aria-label="技能文件" className="grid max-h-80 grid-cols-1 content-start gap-1 overflow-auto">
         {list.data?.files.map(item => <Button key={item} variant={path === item ? "secondary" : "ghost"} isDisabled={pending}
-          className="justify-start" onPress={() => navigate(() => select(item))}>{item}</Button>)}
+          fullWidth className="min-w-0 justify-start" onPress={() => navigate(() => select(item))}>
+          <span className="truncate" title={item}>{item}</span>
+        </Button>)}
       </nav>
       <div className="grid gap-2">
-        <p className="wrap-anywhere">{path}{dirty && " · 未保存"}</p>
+        <p className="wrap-anywhere" data-unsaved={dirty || undefined}>{path}{dirty && " · 未保存"}</p>
         <TextArea aria-label="技能文件内容" rows={12} fullWidth value={draft ?? file.data?.content ?? ""}
           readOnly={readOnly || pending || !file.data} onChange={event => {
             setDraft(event.target.value);

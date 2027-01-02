@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test, type Page } from "../browserTest";
+import { loginOrBootstrapAdmin } from "../e2eAdmin";
 import { configuredMember, logoutFromAccountMenu, registerMember } from "./account";
 
 async function login(page: Page, member: { username: string; password: string }) {
@@ -137,10 +138,89 @@ test("个人设置 · 个人记忆可保存、停用和重开，冲突时不丢�
   await expect(memory).toHaveValue("他处更新");
 });
 
-test("个人设置 · 个人技能可安装、编辑、停用和确认卸载", async ({ page }) => {
-  await configuredMember(page, "skill_68");
+test("技能管理 · 普通项目所有者在首页和画布均无入口，管理员可全站启停并排查内置技能", async ({ page, browser }) => {
+  const owner = await configuredMember(page, "skill_owner");
+  const created = await page.request.post("/api/workspaces/projects", { data: { name: "分镜排查" } });
+  await expect(created).toBeOK();
+  const projectId = (await created.json()).data.id;
+  const management: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes("/api/skills/")) management.push(request.url());
+  });
+  for (const route of ["/#/home", "/#/workspace?projectId=" + projectId]) {
+    await page.goto(route);
+    const panel = await openPanel(page, "个人记忆");
+    await expect(panel.getByRole("button", { name: /技能/ })).toHaveCount(0);
+    await page.screenshot({ path: ".tmp/react/skills-user-" + (route.includes("home") ? "home" : "canvas") + ".png", animations: "disabled" });
+    await panel.getByRole("button", { name: "关闭设置" }).click();
+  }
+  expect(management).toEqual([]);
+  const enabled = async () => {
+    const reply = await page.request.get("/api/agent/skills", { params: { projectId } });
+    await expect(reply).toBeOK();
+    return (await reply.json()).data.some((item: {name: string}) => item.name === "workflow");
+  };
+  expect(await enabled()).toBe(true);
+  const admin = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  try {
+    await loginOrBootstrapAdmin(admin);
+    await admin.goto("/#/home");
+    const panel = await openPanel(admin, "技能管理");
+    const row = panel.getByRole("article", { name: "workflow", exact: true });
+    await expect(row.getByRole("switch", { name: /全站启用/ })).toBeChecked();
+    await expect(panel.getByLabel("本地技能文件")).toHaveCount(0);
+    await admin.screenshot({ path: ".tmp/react/skills-admin.png", animations: "disabled" });
+    await row.getByText("全站启用", { exact: true }).click();
+    await expect(row.getByRole("switch")).not.toBeChecked();
+    await expect.poll(enabled).toBe(false);
+    const download = admin.waitForEvent("download");
+    await row.getByRole("button", { name: "导出" }).click();
+    expect((await download).suggestedFilename()).toBe("workflow.zip");
+    await row.getByRole("button", { name: "查看" }).click();
+    await expect(panel.getByLabel("技能文件内容")).toHaveValue(/name: workflow/);
+    await expect(panel.getByLabel("技能文件内容")).toHaveJSProperty("readOnly", true);
+    await expect(panel.getByRole("button", { name: "保存文件" })).toHaveCount(0);
+    const files = panel.getByRole("navigation", { name: "技能文件" });
+    await files.getByRole("button", { name: "references/assets.md", exact: true }).click();
+    await expect(panel.getByLabel("技能文件内容")).toHaveValue(/角色、场景与道具资产/);
+    expect(await files.evaluate(nav => nav.scrollWidth <= nav.clientWidth)).toBe(true);
+    await admin.screenshot({ path: ".tmp/react/skills-inspect.png", animations: "disabled" });
+    await panel.getByRole("button", { name: "返回技能列表" }).click();
+    // 服务端已启用，但浏览器没收到回执，应读回开关而非自动重发。
+    await admin.route("**/api/skills/setEnabled", async route => {
+      await expect(await route.fetch()).toBeOK();
+      await route.abort();
+    }, { times: 1 });
+    await row.getByText("全站启用", { exact: true }).click();
+    await expect(panel.getByRole("alert")).toContainText("网络异常");
+    await expect(row.getByRole("switch")).toBeChecked();
+    await expect.poll(enabled).toBe(true);
+    const role = (role: string) => admin.request.patch("/api/admin/users/" + owner.id, { data: { role } });
+    for (const action of ["导出", "个人技能"]) {
+      await expect(await role("admin")).toBeOK();
+      await page.reload();
+      const promoted = await openPanel(page, "技能管理");
+      await expect(promoted.getByRole("tab", { name: "当前项目技能" })).toBeVisible();
+      const control = action === "导出"
+        ? promoted.getByRole("article", { name: "workflow", exact: true }).getByRole("button", { name: action })
+        : promoted.getByRole("tab", { name: action });
+      await expect(control).toBeVisible();
+      await expect(await role("user")).toBeOK();
+      await control.click();
+      await expect(promoted.getByRole("button", { name: /技能管理/ })).toHaveCount(0);
+      await expect(promoted.getByRole("button", { name: "外观" })).toHaveAttribute("aria-current", "page");
+    }
+  } finally {
+    await admin.request.put("/api/skills/setEnabled", { data: { name: "workflow", scope: "builtin", enabled: true } });
+    await admin.close();
+  }
+});
+
+test("技能管理 · 管理员个人技能可安装、编辑、停用和确认卸载", async ({ page }) => {
+  await loginOrBootstrapAdmin(page);
   await page.goto("/#/home");
-  const panel = await openPanel(page, "技能");
+  const panel = await openPanel(page, "技能管理");
+  await panel.getByRole("tab", { name: "个人技能" }).click();
   const skill = "---\nname: storyboard-68\ndescription: 拆分场景\n---\n\n先看场景。\n";
   await panel.getByLabel("本地技能文件").setInputFiles({
     name: "SKILL.md", mimeType: "text/markdown", buffer: Buffer.from(skill),
@@ -149,7 +229,17 @@ test("个人设置 · 个人技能可安装、编辑、停用和确认卸载", a
   await row.getByRole("button", { name: "编辑" }).click();
   const content = panel.getByLabel("技能文件内容");
   await expect(content).toHaveValue(skill);
-  await content.fill(skill.replace("拆分场景", "按地点拆分场景"));
+  const draft = skill.replace("拆分场景", "按地点拆分场景");
+  await content.fill(draft);
+  for (const control of [
+    panel.getByRole("tab", { name: "内置技能" }),
+    panel.getByRole("button", { name: "外观" }),
+    panel.getByRole("button", { name: "关闭设置" }),
+  ]) {
+    page.once("dialog", dialog => dialog.dismiss());
+    await control.click();
+    await expect(content).toHaveValue(draft);
+  }
   await panel.getByRole("button", { name: "保存文件" }).click();
   await expect(panel.getByText("文件已保存")).toBeVisible();
   await panel.getByRole("button", { name: "返回技能列表" }).click();
@@ -157,7 +247,8 @@ test("个人设置 · 个人技能可安装、编辑、停用和确认卸载", a
   await row.getByText("启用", { exact: true }).click();
   await expect(row.getByRole("switch")).not.toBeChecked();
   await page.reload();
-  await openPanel(page, "技能");
+  await openPanel(page, "技能管理");
+  await panel.getByRole("tab", { name: "个人技能" }).click();
   await expect(row.getByRole("switch")).not.toBeChecked();
   await row.getByRole("button", { name: "卸载" }).click();
   await row.getByRole("button", { name: "取消" }).click();
@@ -190,13 +281,14 @@ test("个人设置 · 引导保留未启用的已有模型，预设缺少必要�
   expect((await response.json()).data.providers).toContainEqual(inactive);
 });
 
-test("个人设置 · 同名个人技能和项目技能各自独立", async ({ page }) => {
-  await configuredMember(page, "project_skill_68");
+test("技能管理 · 管理员同名个人技能和项目技能各自独立", async ({ page }) => {
+  await loginOrBootstrapAdmin(page);
   const project = await page.request.post("/api/workspaces/projects", { data: { name: "技能项目" } });
   await expect(project).toBeOK();
   const projectId = (await project.json()).data.id;
   await page.goto("/#/workspace?projectId=" + projectId);
-  const panel = await openPanel(page, "技能");
+  const panel = await openPanel(page, "技能管理");
+  await panel.getByRole("tab", { name: "个人技能" }).click();
   const row = panel.getByRole("article", { name: "dual-68" });
   async function install(description: string) {
     await panel.getByLabel("本地技能文件").setInputFiles({
@@ -206,9 +298,9 @@ test("个人设置 · 同名个人技能和项目技能各自独立", async ({ p
     await expect(row.getByText(description)).toBeVisible();
   }
   await install("我的分镜");
-  await panel.getByText("当前项目技能", { exact: true }).click();
-  await expect(row.getByText("我的分镜")).toBeVisible();
+  await panel.getByRole("tab", { name: "当前项目技能" }).click();
+  await expect(row).toHaveCount(0);
   await install("项目的分镜");
-  await panel.getByText("当前项目技能", { exact: true }).click();
+  await panel.getByRole("tab", { name: "个人技能" }).click();
   await expect(row.getByText("我的分镜")).toBeVisible();
 });

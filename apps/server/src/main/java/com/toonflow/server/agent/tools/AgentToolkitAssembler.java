@@ -101,7 +101,12 @@ public class AgentToolkitAssembler {
             new CompositionToolkit(context, compositionService, objectMapper).register(toolkit);
         }
         if (effectiveRole.allows("skill")) {
-            toolkit.registerTool(new SkillToolkit(context, skillService, objectMapper));
+            var skills = new SkillToolkit(context, skillService, objectMapper);
+            if (context.readOnly() || !skillService.canManage(context.userId())) {
+                toolkit.registerTool(new SkillToolkit.Reader(skills));
+            } else {
+                toolkit.registerTool(skills);
+            }
         }
         if (effectiveRole.allows("memory") && context.memoryEnabled()) {
             toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));

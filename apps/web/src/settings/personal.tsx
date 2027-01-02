@@ -1,6 +1,6 @@
 import { Button, Label, Switch } from "@heroui/react";
-import { Bot, Brain, Pencil, Plus, Puzzle, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { Bot, Brain, Pencil, Plus, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
+import { useState } from "react";
 import { errorText } from "../session";
 import { Memory } from "./memory";
 import { Profile, Preferences } from "./profile";
@@ -8,12 +8,6 @@ import { ProviderForm } from "./providerForm";
 import { providers, saveProvider, type Provider } from "./providers";
 import { useSettings } from "./store";
 import type { SettingsSection } from "./types";
-
-const Skills = lazy(() => import("./skills").then(module => ({ default: module.Skills })));
-
-function SkillPanel() {
-  return <Suspense fallback={<p role="status">正在读取技能…</p>}><Skills /></Suspense>;
-}
 
 function TextModels() {
   const list = providers(useSettings());
@@ -85,5 +79,4 @@ export const personalSections: SettingsSection[] = [
 
 export const assistantSections: SettingsSection[] = [
   { id: "memory", label: "个人记忆", icon: Brain, component: Memory },
-  { id: "skills", label: "技能", icon: Puzzle, component: SkillPanel },
 ];

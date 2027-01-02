@@ -37,7 +37,7 @@ let user: AuthUser = {
   username: "demo",
   nickname: "林禾",
   helloCompleted: true,
-  role: "user",
+  role: scene === "admin-skills" ? "admin" : "user",
   status: "active",
   createdAt: "2026-05-01",
   lastLoginAt: null,
@@ -83,7 +83,10 @@ const media = [
   supportsBalance: id === "video",
 }));
 const docs: Record<string, string> = { memory: "喜欢以分镜表整理镜头，保留环境音与对白。", agents: "先确认故事背景，再安排拍摄计划。" };
-const skills = [{ name: "storyboard", displayName: "分镜规划", scope: "builtin", enabled: true, description: "按场景、景别和时长整理镜头清单。" }];
+const skills = [
+  { name: "workflow", displayName: "视频制作工作流", version: "2.8.0", scope: "builtin", enabled: true, description: "从剧本和分镜开始，分阶段编排镜头、生成媒体并拼接成片。" },
+  { name: "canvas", displayName: "画布操作", scope: "builtin", enabled: true, description: "在当前画布查找、整理和编辑创作节点。" },
+];
 let registration = { allowRegistration: false };
 const titles = ["潮汐来信", "灯塔日记", "末班车广告片", "夏禾 · 角色设定", "海风经过的站台", "黄昏漫游"];
 
@@ -180,13 +183,17 @@ function mock(method: string, path: string, payload: any, args: any) {
   }
   if (path === "/api/settings/personalization/get") return { content: docs[args.document], revision: "1" };
   if (path === "/api/settings/personalization/save") return { content: (docs[payload.document] = payload.content), revision: "2" };
-  if (path === "/api/skills/get") return skills;
-  if (path === "/api/skills/setEnabled") {
-    skills[0].enabled = payload.enabled;
-    return null;
+  if (path.startsWith("/api/skills/") && user.role === "admin") {
+    if (path === "/api/skills/get") return skills.filter(item => item.scope === args.scope).map(item => ({ ...item }));
+    const skill = skills.find(item => item.name === (args.name ?? payload.name));
+    if (!skill) throw Error("离线原型仅展示内置技能");
+    if (path === "/api/skills/setEnabled") {
+      skill.enabled = payload.enabled;
+      return { name: skill.name, scope: skill.scope, enabled: skill.enabled };
+    }
+    if (path === "/api/skills/list") return { mainPath: "SKILL.md", files: ["SKILL.md"] };
+    if (path === "/api/skills/read") return { content: `---\nname: ${skill.name}\ndescription: ${skill.description}\n---\n\n# ${skill.displayName}\n\n离线示例，仅供预览。` };
   }
-  if (path === "/api/skills/list") return { mainPath: "SKILL.md", files: ["SKILL.md"] };
-  if (path === "/api/skills/read") return { content: skills[0].description };
   if (path === "/api/providers/media/list")
     return scene === "empty"
       ? []
@@ -404,9 +411,10 @@ async function demoJump() {
       await wait(() => [...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label || b.innerText === label))
     )?.click();
   };
-  if (scene === "settings" || scene === "help") {
+  if (scene === "settings" || scene === "help" || scene === "admin-skills") {
     await click("设置");
     if (scene === "help") await click("使用帮助");
+    if (scene === "admin-skills") await click("技能管理");
     return;
   }
   if (scene === "register") return click("创建账号");

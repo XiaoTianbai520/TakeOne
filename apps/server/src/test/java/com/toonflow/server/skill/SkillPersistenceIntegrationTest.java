@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.ToonflowServerApplication;
+import com.toonflow.server.agent.runtime.AgentExecutionService;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.SkillToolkit;
 import com.toonflow.server.common.BusinessException;
@@ -47,6 +48,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /**
@@ -90,6 +92,9 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
         bob = (TestHttp) bo[0];
         bobName = (String) bo[1];
         bobId = userId(bob);
+        // 两位系统管理员分别担任项目所有者与编辑者，原有项目权限仍须生效。
+        setRole(aliceId, "admin");
+        setRole(bobId, "admin");
 
         Object[] ca = registerNamed("skill_carol", PASSWORD);
         carol = (TestHttp) ca[0];
@@ -103,6 +108,156 @@ class SkillPersistenceIntegrationTest extends AbstractServerIntegrationTest {
         TestHttp.Response member = alice.request("POST", "/api/workspaces/projects/" + projectId + "/members",
                 Map.of("username", bobName, "role", "editor"));
         assertThat(member.status()).as(member.raw()).isEqualTo(200);
+    }
+
+    private void setRole(long userId, String role) throws IOException {
+        assertThat(admin.request("PATCH", "/api/admin/users/" + userId, Map.of("role", role)).status())
+                .isEqualTo(200);
+    }
+
+    @Test
+    void projectOwnershipDoesNotGrantSkillManagement() throws Exception {
+        TestHttp owner = register("skill_owner", PASSWORD);
+        var project = owner.request("POST", "/api/workspaces/projects", Map.of("name", "普通账号的项目"));
+        assertThat(project.status()).isEqualTo(200);
+        long id = project.data().path("id").asLong();
+        String name = "owner-skill";
+        String main = skillMd(name, "镜头拆分", "测试正文");
+        assertForbidden(owner.request("GET", "/api/skills/get?projectId=" + id, null));
+        assertForbidden(owner.request("GET", "/api/skills/list?name=workflow", null));
+        assertForbidden(owner.request("GET", "/api/skills/read?name=workflow", null));
+        assertForbidden(owner.request("GET", "/api/plugins/export?type=skill&name=workflow", null));
+        assertForbidden(owner.request("PUT", "/api/skills/setEnabled",
+                Map.of("scope", "builtin", "name", "workflow", "enabled", false)));
+        for (String scope : List.of("personal", "project")) {
+            Long target = scope.equals("project") ? id : null;
+            assertForbidden(install(owner, target, scope, name + ".zip", Map.of("SKILL.md", main), false));
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("name", name);
+            body.put("scope", scope);
+            if (target != null) body.put("projectId", target);
+            assertForbidden(owner.request("DELETE", "/api/skills/uninstall", body));
+            body.put("path", "references/scene.md");
+            assertForbidden(owner.request("POST", "/api/skills/create", body));
+            body.put("content", "新正文");
+            assertForbidden(owner.request("PUT", "/api/skills/save", body));
+            body.remove("content");
+            body.put("target", "references/renamed.md");
+            assertForbidden(owner.request("PUT", "/api/skills/move", body));
+            body.remove("target");
+            body.remove("path");
+            body.put("order", List.of("references/scene.md"));
+            assertForbidden(owner.request("PUT", "/api/skills/order", body));
+            body.remove("order");
+            body.put("enabled", false);
+            assertForbidden(owner.request("PUT", "/api/skills/setEnabled", body));
+        }
+    }
+
+    private static void assertForbidden(TestHttp.Response response) {
+        assertThat(response.status()).isEqualTo(403);
+        assertThat(response.errorCode()).isEqualTo("FORBIDDEN_ROLE");
+    }
+
+    @Test
+    void builtinSwitchReachesEveryAssistantButAdminsCanStillInspectTheFiles() throws Exception {
+        TestHttp member = register("skill_viewer", PASSWORD);
+        long user = userId(member);
+        // 模拟旧版用户曾自行关闭内置技能。它不能覆盖全站策略，也不应被新开关改写。
+        JdbcTemplate jdbc = bean(JdbcTemplate.class);
+        jdbc.update("INSERT INTO skill_meta(user_id, skill_name, enabled) VALUES (?, 'workflow', false)", user);
+        long project = member.request("POST", "/api/workspaces/projects", Map.of("name", "内置验证"))
+                .data().path("id").asLong();
+        String catalog = "/api/agent/skills?projectId=" + project;
+        String manage = "/api/skills/get?scope=builtin";
+        SkillToolkit tool = toolkitFor(user, project);
+        AgentExecutionService agent = bean(AgentExecutionService.class);
+        String original = readFile(admin, null, "builtin", "workflow", "SKILL.md");
+        String path = "references/assets.md";
+        String reference = readFile(admin, null, "builtin", "workflow", path);
+        assertThat(toolRead(tool, "workflow", "builtin", path).path("content").asText()).isEqualTo(reference);
+        assertThat(toolRead(tool, "workflow", null, null).path("content").asText()).isEqualTo(original);
+        assertThat(agent.expandSlashSkillCommand(user, project, "/workflow")).contains(original.trim());
+        assertThat(findSkill(member.request("GET", catalog, null).data(), "workflow").path("scope").asText())
+                .isEqualTo("builtin");
+        try {
+            switchBuiltin(admin, "workflow", false);
+            switchBuiltin(alice, "canvas", false);
+            assertThat(findSkill(toolList(tool), "canvas")).isNull();
+            assertThat(findSkill(alice.request("GET", manage, null).data(), "workflow").path("enabled").asBoolean(true))
+                    .isFalse();
+            assertThat(findSkill(member.request("GET", catalog, null).data(), "workflow")).isNull();
+            assertThat(findSkill(toolList(tool), "workflow")).isNull();
+            assertThatThrownBy(() -> toolRead(tool, "workflow", "builtin", path))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(readFile(alice, null, "builtin", "workflow", path)).isEqualTo(reference);
+            assertThatThrownBy(() -> toolRead(tool, "workflow", "global", "SKILL.md"))
+                    .isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> toolRead(toolkitFor(userId(admin), null), "workflow", "builtin", "SKILL.md"))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(agent.expandSlashSkillCommand(user, project, "/workflow 继续")).isEqualTo("/workflow 继续");
+            assertThat(readFile(alice, null, "builtin", "workflow", "SKILL.md")).isEqualTo(original);
+            assertThat(unzip(exportZip(alice, "type=skill&scope=builtin&name=workflow")).get("SKILL.md"))
+                    .isEqualTo(original);
+        } finally {
+            switchBuiltin(alice, "workflow", true);
+            switchBuiltin(admin, "canvas", true);
+        }
+        assertThat(toolRead(tool, "workflow", null, null).path("content").asText()).isEqualTo(original);
+        assertThat(findSkill(member.request("GET", catalog, null).data(), "workflow")).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT enabled FROM skill_meta WHERE user_id=? AND skill_name='workflow'",
+                Boolean.class, user)).isFalse();
+    }
+
+    private static void switchBuiltin(TestHttp actor, String name, boolean enabled) throws IOException {
+        var response = actor.request("PUT", "/api/skills/setEnabled",
+                Map.of("name", name, "scope", "builtin", "enabled", enabled));
+        assertThat(response.status()).as(response.raw()).isEqualTo(200);
+        assertThat(response.dataText("scope")).isEqualTo("builtin");
+    }
+
+    @Test
+    void demotionStopsExistingToolsAndSlashCommandsFromUsingCustomSkillsWithoutDeletingThem() throws Exception {
+        TestHttp owner = register("former_admin", PASSWORD);
+        long user = userId(owner);
+        long project = owner.request("POST", "/api/workspaces/projects", Map.of("name", "同名技能"))
+                .data().path("id").asLong();
+        setRole(user, "admin");
+        SkillToolkit tool = toolkitFor(user, project);
+        AgentExecutionService agent = bean(AgentExecutionService.class);
+        String custom = skillMd("workflow", "私有流程", "PRIVATE_WORKFLOW");
+        String shared = skillMd("workflow", "项目流程", "PROJECT_WORKFLOW");
+        tool.skillOperator("create", "workflow", "global", "SKILL.md", custom);
+        tool.skillOperator("create", "workflow", "workspace", "SKILL.md", shared);
+        tool.skillOperator("create", "personal-only", "global", "SKILL.md",
+                skillMd("personal-only", "私人技能", "PRIVATE_ONLY"));
+        String builtin = readFile(owner, null, "builtin", "workflow", "SKILL.md");
+        assertThat(builtin).doesNotContain("PRIVATE_WORKFLOW", "PROJECT_WORKFLOW");
+        JsonNode explicit = JSON.readTree(tool.skillOperator("list", null, "builtin", null, null)).path("skills");
+        assertThat(findSkill(explicit, "workflow").path("scope").asText()).isEqualTo("builtin");
+        assertThat(toolRead(tool, "workflow", "builtin", null).path("content").asText()).isEqualTo(builtin);
+        assertThat(findSkill(owner.request("GET", "/api/skills/get?scope=builtin", null).data(), "workflow")
+                .path("scope").asText()).isEqualTo("builtin");
+        assertThat(agent.expandSlashSkillCommand(user, project, "/workflow")).contains("PROJECT_WORKFLOW");
+        setRole(user, "user");
+        assertForbidden(owner.request("GET", "/api/skills/get", null));
+        JsonNode active = owner.request("GET", "/api/agent/skills?projectId=" + project, null).data();
+        assertThat(active.findValuesAsText("scope")).isNotEmpty().containsOnly("builtin");
+        assertThat(toolList(tool).findValuesAsText("readOnly")).isNotEmpty().containsOnly("true");
+        assertThat(findSkill(toolList(tool), "personal-only")).isNull();
+        assertThat(agent.expandSlashSkillCommand(user, project, "/personal-only")).isEqualTo("/personal-only");
+        assertThat(agent.expandSlashSkillCommand(user, project, "/workflow")).contains(builtin.trim());
+        assertThat(toolRead(tool, "workflow", "global", null).path("content").asText()).isEqualTo(builtin);
+        for (String scope : List.of("personal", "workspace")) {
+            assertThatThrownBy(() -> toolRead(tool, "workflow", scope, null)).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> tool.skillOperator("create", "workflow", scope, "new.md", "X"))
+                    .isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> tool.skillOperator("update", "workflow", scope, null, "X"))
+                    .isInstanceOf(BusinessException.class);
+        }
+        setRole(user, "admin");
+        assertThat(readFile(owner, null, "personal", "workflow", "SKILL.md")).isEqualTo(custom);
+        assertThat(readFile(owner, project, "project", "workflow", "SKILL.md")).isEqualTo(shared);
     }
 
     // ------------------------------------------------------------------ 辅助

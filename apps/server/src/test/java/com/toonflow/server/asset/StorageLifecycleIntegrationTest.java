@@ -286,10 +286,6 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                 bytes("项目文本更新"));
         String contentUpdateStagingPrefix = "staging/" + editorId + "/" + contentUpdateId + "/";
         String contentUpdateStagingKey = contentUpdateStagingPrefix + "original";
-        jdbc.update("""
-                INSERT INTO asset_stale_object (object_key, asset_id, asset_version, role, reason, created_at)
-                VALUES (?, ?, 1, 'original', 'updated', now())
-                """, "assets/projects/" + projectId + "/stale-metadata-only", textAssetId);
         String videoAssetId = upload(owner, projectId, "movie.mp4", "video/mp4",
                 MediaHeaders.mp4Bytes());
         upload(owner, projectId, "voice.wav", "audio/wav",
@@ -298,6 +294,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         String projectCopyId = copyToProject(owner, personalId, projectId);
         String otherCopyId = copyToProject(owner, projectCopyId, otherProjectId);
 
+        setRole(ownerId, "admin");
         installSkill(owner, projectId, "lifecycle", "Project skill");
         installSkill(owner, null, "personal-lifecycle", "Personal skill");
         assertThat(owner.request("GET", "/api/skills/read?name=personal-lifecycle&path=SKILL.md", null)
@@ -368,7 +365,14 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list("users/" + ownerId + "/skills/")).isNotEmpty();
         assertThat(count("SELECT count(*) FROM asset_item WHERE project_id = ?", projectId)).isEqualTo(6);
         assertThat(count("SELECT count(*) FROM asset_content_update WHERE id = ?", contentUpdateId)).isEqualTo(1);
-        assertThat(count("SELECT count(*) FROM asset_stale_object WHERE asset_id = ?", textAssetId)).isEqualTo(1);
+        // 定时回收会清除无人持有的旧对象。准备与验证这条临时记录时不让回收任务抢先读到它。
+        new TransactionTemplate(bean(PlatformTransactionManager.class)).executeWithoutResult(tx -> {
+            jdbc.update("""
+                    INSERT INTO asset_stale_object (object_key, asset_id, asset_version, role, reason, created_at)
+                    VALUES (?, ?, 1, 'original', 'updated', now())
+                    """, "assets/projects/" + projectId + "/stale-metadata-only", textAssetId);
+            assertThat(count("SELECT count(*) FROM asset_stale_object WHERE asset_id = ?", textAssetId)).isEqualTo(1);
+        });
         assertThat(count("SELECT count(*) FROM skill_item WHERE project_id = ?", projectId)).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM workspace_file WHERE project_id = ?", projectId)).isEqualTo(2);
         assertThat(count("SELECT count(*) FROM workspace_file_revision WHERE project_id = ?", projectId))
@@ -691,6 +695,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isEmpty();
 
         String skillName = "victim-skill";
+        setRole(victimId, "admin");
         installSkill(victim, null, skillName, "Victim personal skill");
         String skillId = jdbc.queryForObject("""
                 SELECT id FROM skill_item WHERE scope = 'personal' AND owner_user_id = ? AND skill_name = ?
@@ -705,6 +710,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
                         "content", "---\nname: " + skillName
                                 + "\ndescription: Victim personal skill v2\n---\n\n# v2\n"));
         assertThat(skillUpdated.status()).as(skillUpdated.raw()).isEqualTo(200);
+        setRole(victimId, "user");
         assertThat(jdbc.queryForObject("SELECT revision FROM skill_item WHERE id = ?", Long.class, skillId))
                 .isEqualTo(2L);
 
@@ -716,7 +722,9 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list(victimStagingPrefix + pendingUploadId + "/")).isNotEmpty();
 
         String bystanderAssetId = upload(bystander, null, "bystander-note.txt", "text/plain", bytes("其他用户个人素材"));
+        setRole(bystanderId, "admin");
         installSkill(bystander, null, "bystander-skill", "Bystander personal skill");
+        setRole(bystanderId, "user");
         long bystanderProject = createProject(bystander, "其他用户项目");
         String bystanderProjectAssetId = upload(bystander, bystanderProject, "bystander-project.txt", "text/plain",
                 bytes("其他用户项目素材"));
@@ -793,6 +801,7 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list("assets/projects/" + sharedProject + "/" + copyId + "/")).isEmpty();
         assertThat(bystander.request("GET", "/api/asset-library/assets/" + bystanderAssetId + "/raw", null).raw())
                 .isEqualTo("其他用户个人素材");
+        setRole(bystanderId, "admin");
         assertThat(bystander.request("GET", "/api/skills/read?name=bystander-skill&path=SKILL.md", null)
                 .dataText("content")).contains("Bystander personal skill");
         assertThat(bystander.request("GET", "/api/asset-library/assets/" + bystanderProjectAssetId + "/raw", null)
@@ -833,7 +842,9 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(storage.list(ownedAssetsPrefix)).isNotEmpty();
 
         String skillName = "failure-skill";
+        setRole(victimId, "admin");
         installSkill(victim, null, skillName, "Failure cleanup skill");
+        setRole(victimId, "user");
         String victimSkillsPrefix = "users/" + victimId + "/skills/";
         assertThat(storage.list(victimSkillsPrefix)).isNotEmpty();
 
@@ -1069,6 +1080,11 @@ class StorageLifecycleIntegrationTest extends AbstractServerIntegrationTest {
 
     private static byte[] bytes(String value) {
         return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private void setRole(long userId, String role) throws Exception {
+        assertThat(admin.request("PATCH", "/api/admin/users/" + userId, Map.of("role", role)).status())
+                .isEqualTo(200);
     }
 
     private void installSkill(TestHttp actor, Long projectId, String skillName, String description) throws Exception {

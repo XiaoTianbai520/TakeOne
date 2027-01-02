@@ -36,7 +36,17 @@ export function setSession(user: AuthUser | null, announce = true) {
   if (announce && previous?.id !== user?.id) sessionChannel.postMessage("changed");
 }
 
-api.interceptors.response.use(undefined, error => {
+api.interceptors.response.use(undefined, async error => {
+  // 下载成功返回文件，接口错误仍采用与普通请求相同的 JSON 结构。
+  if (axios.isAxiosError(error) && error.response?.data instanceof Blob &&
+      error.response.data.type.includes("application/json")) {
+    const response = error.response;
+    try {
+      response.data = JSON.parse(await response.data.text());
+    } catch {
+      // 非法错误正文保留原始响应，仍按 HTTP 状态处理会话。
+    }
+  }
   // 被其他管理员降级时登录仍有效，重新读取系统角色并卸载管理面板。
   if (axios.isAxiosError(error) && error.response?.status === 403 &&
       error.response.data?.data?.code === "FORBIDDEN_ROLE" && error.config?.url !== "/api/auth/me" &&

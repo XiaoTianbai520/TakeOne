@@ -4,6 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -25,6 +26,31 @@ public class SkillRepository {
 
     public SkillRepository(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /** 助手运行在线程池内，按发起人的实时角色授权。写事务在提交前锁住账号行。 */
+    public boolean isAdministrator(long userId, boolean lock) {
+        String sql = "SELECT id FROM sys_user WHERE id = :id AND status = 'active' AND role = 'admin'";
+        return !jdbc.queryForList(lock ? sql + " FOR SHARE" : sql,
+                new MapSqlParameterSource("id", userId), Long.class).isEmpty();
+    }
+
+    public Set<String> disabledBuiltins() {
+        return Set.copyOf(jdbc.queryForList("""
+                SELECT key FROM jsonb_each((SELECT config_value FROM sys_system_config
+                    WHERE config_key = 'builtinSkills'))
+                WHERE value <> 'true'::jsonb
+                """, new MapSqlParameterSource(), String.class));
+    }
+
+    /** 只合并当前技能的开关，并发修改其他技能时保留各自结果。 */
+    public void setBuiltinEnabled(String name, boolean enabled) {
+        jdbc.update("""
+                INSERT INTO sys_system_config (config_key, config_value, updated_at)
+                VALUES ('builtinSkills', jsonb_build_object(CAST(:name AS text), CAST(:enabled AS boolean)), now())
+                ON CONFLICT (config_key) DO UPDATE
+                SET config_value = sys_system_config.config_value || excluded.config_value, updated_at = now()
+                """, new MapSqlParameterSource("name", name).addValue("enabled", enabled));
     }
 
     public record SkillItemRow(String id, String scope, Long ownerUserId, Long projectId, String skillName,

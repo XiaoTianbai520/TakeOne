@@ -9,6 +9,7 @@ import { mediaSections } from "./media";
 import { assistantSections, personalSections } from "./personal";
 import "./settings.css";
 import type { SettingsSection } from "./types";
+import { confirmDiscardSkill } from "./unsaved";
 
 const appearance: SettingsSection = { id: "appearance", label: "外观", icon: Contrast, component: Appearance };
 
@@ -20,6 +21,7 @@ export function SettingsButton({ compact = false }: { compact?: boolean }) {
   const [visitedMemory, setVisitedMemory] = useState(false);
   const [open, setOpen] = useState(false);
   const memory = useRef<HTMLElement>(null);
+  const skills = useRef<HTMLElement>(null);
   const sections = [
     appearance, ...personalSections, ...mediaSections, ...comfySections, ...assistantSections,
     ...(user.role === "admin" ? adminSections : []), help,
@@ -29,6 +31,8 @@ export function SettingsButton({ compact = false }: { compact?: boolean }) {
     if (next) {
       select(appearance.id);
       setVisitedMemory(false);
+    } else if (!confirmDiscardSkill(skills.current)) {
+      return;
     } else if (memory.current?.querySelector("[data-unsaved]") &&
         !window.confirm("个人记忆或行为准则有未保存的修改。放弃修改并关闭设置？")) {
       return;
@@ -48,6 +52,7 @@ export function SettingsButton({ compact = false }: { compact?: boolean }) {
                 variant={id === current.id ? "secondary" : "ghost"}
                 aria-current={id === current.id ? "page" : undefined}
                 fullWidth className="settings-tab" onPress={() => {
+                  if (id !== current.id && !confirmDiscardSkill(skills.current)) return;
                   if (id === "memory") setVisitedMemory(true);
                   select(id);
                 }}>
@@ -57,7 +62,8 @@ export function SettingsButton({ compact = false }: { compact?: boolean }) {
           </aside>
           {/* 切换分类保留两个文档的草稿和读取版本，仅限当前账号、本次弹窗。 */}
           {sections.filter(s => s === current || (s.id === "memory" && visitedMemory)).map(({ id, label, component: Panel }) =>
-            <section key={user.id + ":" + id} className="settings-body" ref={id === "memory" ? memory : undefined}
+            <section key={user.id + ":" + id} className="settings-body"
+              ref={id === "memory" ? memory : id === "skills" ? skills : undefined}
               style={id !== current.id ? { display: "none" } : undefined}>
               <header className="settings-head">
                 <h2>{label}</h2>

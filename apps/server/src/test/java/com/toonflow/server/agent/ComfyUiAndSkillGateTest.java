@@ -92,10 +92,10 @@ class ComfyUiAndSkillGateTest {
     @Test
     void slashSkillCommandExpandsEnabledSkillMarkdown() throws Exception {
         SkillService skillService = mock(SkillService.class);
-        when(skillService.get(7L)).thenReturn(List.of(
-                new SkillService.SkillSummary("workflow", "2.7.1", "视频制作工作流", "六步工作流", "TakeOne", "", true, "personal"),
-                new SkillService.SkillSummary("disabledSkill", "1.0.0", "禁用技能", "", "TakeOne", "", false, "personal")));
-        when(skillService.read(7L, "workflow", "SKILL.md")).thenReturn(Map.of("content", "# 六步短剧工作流\n1. 剧本\n2. 分镜"));
+        when(skillService.readEnabled(7L, null, null, "workflow", "SKILL.md")).thenReturn(
+                new SkillService.AssistantFile("builtin", "# 六步短剧工作流\n1. 剧本\n2. 分镜"));
+        when(skillService.readEnabled(7L, null, null, "disabledSkill", "SKILL.md"))
+                .thenThrow(new BusinessException(404, "技能不可用", null));
 
         AgentExecutionService service = new AgentExecutionService(
                 mock(AgentModelFactory.class),

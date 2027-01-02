@@ -13,7 +13,7 @@ server=apps/server/src/main/java/com/toonflow/server
 [[ "$source_dir" == "$(realpath "$sql")" && -n $(find "$sql" -name '*.sql' -print -quit) ]]
 inputs=(
     apps/server/src/main/resources/application.yml "$server/StartupCheck.java" "$server/ToonflowServerApplication.java"
-    "$server/service/settings" "$server/service/workspacefile" "$server/service/workspace/WorkspaceTextCodec.java"
+    "$server/service/settings" "$server/service/skill" "$server/service/workspacefile" "$server/service/workspace/WorkspaceTextCodec.java"
     "$server/media/controller/DeclarativeMediaProviderController.java" "$server/media/service/DeclarativeMediaProviderEngine.java"
     "$server/media/service/MediaInputs.java" "$server/service/asset/CanvasPlacementService.java"
     "$server/common/ModelFields.java" "$server/storage" "$server/service/asset/AssetMediaTypes.java"

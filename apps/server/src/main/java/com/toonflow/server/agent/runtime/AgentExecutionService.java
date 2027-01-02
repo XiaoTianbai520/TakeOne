@@ -548,20 +548,8 @@ public class AgentExecutionService {
         String skillName = matcher.group(1);
         String remainder = matcher.group(2) == null ? "" : matcher.group(2).trim();
         try {
-            List<SkillService.SkillSummary> allSkills = projectId == null
-                    ? skillService.get(userId)
-                    : skillService.get(userId, projectId);
-            SkillService.SkillSummary resolved = allSkills.stream()
-                    .filter(s -> s.enabled() && skillName.equals(s.name()))
-                    .findFirst().orElse(null);
-            if (resolved == null) {
-                return trimmed;
-            }
-            boolean projectScoped = projectId != null && SkillService.SCOPE_PROJECT.equals(resolved.scope());
-            Map<String, String> file = !projectScoped
-                    ? skillService.read(userId, skillName, "SKILL.md")
-                    : skillService.read(userId, projectId, null, skillName, "SKILL.md");
-            String skillContent = file == null ? null : file.get("content");
+            var file = skillService.readEnabled(userId, projectId, null, skillName, "SKILL.md");
+            String skillContent = file.content();
             if (skillContent == null || skillContent.isBlank()) {
                 return trimmed;
             }

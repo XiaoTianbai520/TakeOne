@@ -41,14 +41,30 @@ public class SkillToolkit {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper 不能为空");
     }
 
+    /** 普通账号和只读会话不向模型发布写操作或文件内容参数。 */
+    public record Reader(SkillToolkit skills) {
+        @Tool(name = "skillOperator", description = "list 列出可用技能，read 读取已启用的 SKILL.md 或参考资料。")
+        public String skillOperator(
+                @ToolParam(name = "action", description = "list / read", required = true) String action,
+                @ToolParam(name = "name", description = "读取时必填的技能名称", required = false) String name,
+                @ToolParam(name = "scope", description = "使用 list 返回的来源", required = false) String scope,
+                @ToolParam(name = "path", description = "相对技能目录的路径，默认 SKILL.md", required = false) String path
+        ) {
+            if (!"list".equals(action) && !"read".equals(action)) {
+                throw new IllegalArgumentException("仅支持 list 和 read");
+            }
+            return skills.skillOperator(action, name, scope, path, null);
+        }
+    }
+
     @Tool(
             name = "skillOperator",
-            description = "统一管理项目（workspace）、个人与内置技能（global）。list 返回技能目录；read 读取 SKILL.md 或 references 资料；create 新建技能或资料；update 修改已有文件。除 list 外必填 name，create/update 必填 content。"
+            description = "list 列出可用技能，read 读取 SKILL.md 或参考资料。仅系统管理员可用 create/update 维护个人或获准项目的自定义技能。内置技能只读。"
     )
     public String skillOperator(
             @ToolParam(name = "action", description = "操作类型：list / read / create / update", required = true) String action,
             @ToolParam(name = "name", description = "技能名称（read/create/update 必填）", required = false) String name,
-            @ToolParam(name = "scope", description = "可选：workspace（当前项目技能）或 global（个人及只读内置技能）", required = false) String scope,
+            @ToolParam(name = "scope", description = "workspace（当前项目）、global（个人及内置）、personal（个人）或 builtin（内置只读）", required = false) String scope,
             @ToolParam(name = "path", description = "可选：相对于技能目录的文件路径，默认 SKILL.md", required = false) String path,
             @ToolParam(name = "content", description = "create/update 必填：文件完整内容", required = false) String content
     ) {
@@ -61,11 +77,11 @@ public class SkillToolkit {
                 case "list" -> handleList(resolvedScope);
                 case "read" -> handleRead(requireName(name), resolvedScope, normalizeFilePath(path));
                 case "create" -> {
-                    requireWritable();
+                    requireWritable(resolvedScope);
                     yield handleCreate(requireName(name), resolvedScope, normalizeFilePath(path), requireContent(content));
                 }
                 case "update" -> {
-                    requireWritable();
+                    requireWritable(resolvedScope);
                     yield handleUpdate(requireName(name), resolvedScope, normalizeFilePath(path), requireContent(content));
                 }
                 default -> throw new IllegalArgumentException("不支持的 skillOperator action：" + action);
@@ -85,7 +101,7 @@ public class SkillToolkit {
                 || "global".equals(normalized) || "builtin".equals(normalized)) {
             return normalized;
         }
-        throw new IllegalArgumentException("不支持的 scope：" + scope + "（可选 workspace 或 global）");
+        throw new IllegalArgumentException("不支持的 scope：" + scope);
     }
 
     private String handleList(String scope) throws IOException {
@@ -111,12 +127,10 @@ public class SkillToolkit {
             }
         }
         if (includeGlobal) {
-            List<SkillService.SkillSummary> visible = skillService.get(context.userId());
+            boolean builtin = SkillService.SCOPE_BUILTIN.equals(scope);
+            List<SkillService.SkillSummary> visible = builtin ? skillService.builtins() : skillService.get(context.userId());
             for (SkillService.SkillSummary summary : visible) {
                 if (SkillService.SCOPE_PROJECT.equals(summary.scope()) || !summary.enabled()) {
-                    continue;
-                }
-                if ("builtin".equals(scope) && !SkillService.SCOPE_BUILTIN.equals(summary.scope())) {
                     continue;
                 }
                 if ("personal".equals(scope) && !SkillService.SCOPE_PERSONAL.equals(summary.scope())) {
@@ -125,10 +139,10 @@ public class SkillToolkit {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("name", summary.name());
                 item.put("description", summary.description());
-                item.put("scope", "global");
+                item.put("scope", builtin ? SkillService.SCOPE_BUILTIN : "global");
                 item.put("filePath", summary.name() + "/SKILL.md");
                 item.put("disableModelInvocation", false);
-                item.put("readOnly", false);
+                item.put("readOnly", context.readOnly() || SkillService.SCOPE_BUILTIN.equals(summary.scope()));
                 skills.add(item);
             }
         }
@@ -136,32 +150,14 @@ public class SkillToolkit {
     }
 
     private String handleRead(String name, String scope, String filePath) throws IOException {
-        boolean tryWorkspace = ("workspace".equals(scope) || "project".equals(scope) || scope == null)
-                && context.projectId() != null;
-        if (tryWorkspace) {
-            try {
-                Map<String, String> data = skillService.read(context.userId(), context.projectId(), "project", name,
-                        filePath);
-                return toJson(Map.of(
-                        "name", name,
-                        "scope", "workspace",
-                        "path", filePath,
-                        "content", data.getOrDefault("content", "")
-                ));
-            } catch (BusinessException exception) {
-                if (!isNotFound(exception) || "workspace".equals(scope) || "project".equals(scope)) {
-                    throw exception;
-                }
-            }
-        } else if ("workspace".equals(scope) || "project".equals(scope)) {
-            throw new IllegalArgumentException("当前会话没有项目上下文，无法读取工作区技能：" + name);
-        }
-        Map<String, String> data = skillService.read(context.userId(), name, filePath);
+        String source = "workspace".equals(scope) ? SkillService.SCOPE_PROJECT : scope;
+        var file = skillService.readEnabled(context.userId(), context.projectId(), source, name, filePath);
         return toJson(Map.of(
                 "name", name,
-                "scope", "global",
+                "scope", SkillService.SCOPE_PROJECT.equals(file.scope()) ? "workspace"
+                        : SkillService.SCOPE_BUILTIN.equals(source) ? source : "global",
                 "path", filePath,
-                "content", data.getOrDefault("content", "")
+                "content", file.content()
         ));
     }
 
@@ -217,11 +213,8 @@ public class SkillToolkit {
         return projectId;
     }
 
-    private static boolean isNotFound(BusinessException exception) {
-        return exception.getStatus() == 404;
-    }
-
-    private void requireWritable() {
+    private void requireWritable(String scope) {
+        if ("builtin".equals(scope)) throw new IllegalArgumentException("内置技能只读");
         if (context.readOnly()) {
             throw new IllegalStateException("当前处于只读模式，不能创建或修改技能");
         }

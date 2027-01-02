@@ -1,5 +1,6 @@
 package com.toonflow.server.controller.skill;
 
+import com.toonflow.server.auth.CurrentUser;
 import com.toonflow.server.common.ApiResponse;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.user.UserIdentity;
@@ -16,16 +17,15 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * 技能管理接口（#20）：个人技能（scope=personal，默认）与项目技能（scope=project&projectId=...）。
- * 所有操作都按当前登录用户解析身份；项目技能在服务层校验项目成员关系，卸载要求项目管理者角色。
- */
+/** 系统管理员专用的技能管理与导出。助手读取技能走独立的运行时授权。 */
 @RestController
 public class SkillController {
     private final SkillService service;
@@ -36,11 +36,16 @@ public class SkillController {
         this.identity = identity;
     }
 
-    /** 当前用户可见技能列表：默认个人 + 内置；带 projectId 时叠加项目技能（同名项目优先），并校验成员身份。 */
+    @ModelAttribute
+    void requireAdministrator(@RequestAttribute(CurrentUser.ATTRIBUTE) CurrentUser current) {
+        current.requireAdmin();
+    }
+
+    /** 指定来源时列出该来源的全部技能，包含已停用项。 */
     @GetMapping("/api/skills/get")
     public ApiResponse<List<SkillService.SkillSummary>> get(@RequestParam(required = false) Long projectId,
-            HttpServletRequest http) throws IOException {
-        return ApiResponse.success(service.get(identity.resolve(http), projectId));
+            @RequestParam(required = false) String scope, HttpServletRequest http) throws IOException {
+        return ApiResponse.success(service.managed(identity.resolve(http), projectId, scope));
     }
 
     @PostMapping("/api/skills/install")

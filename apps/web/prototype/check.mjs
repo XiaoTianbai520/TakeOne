@@ -30,12 +30,13 @@ try {
   const links = nav.getByRole("link");
   await links.first().waitFor();
   const entries = await links.evaluateAll((anchors) => anchors.map((a) => [a.innerText, a.href]));
-  assert.equal(new Set(entries.map(([label]) => label)).size, 21);
-  assert.equal(entries.length, 21);
+  assert.equal(new Set(entries.map(([label]) => label)).size, 22);
+  assert.equal(entries.length, 22);
   assert.equal(new Set(entries.map(([, href]) => new URL(href).searchParams.get("scene"))).size, entries.length);
   for (const [, href] of entries) assert.equal(new URL(href).pathname, url.pathname);
   await nav.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("dialog", { name: "设置" }).waitFor();
+  assert.equal(await page.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name: /技能/ }).count(), 0);
   await page.keyboard.press("F2");
   await nav.waitFor();
   await page.keyboard.press("Escape");
@@ -307,6 +308,7 @@ try {
     全部项目: page.getByLabel("搜索项目"),
     首页素材库: page.getByRole("main", { name: "素材库" }),
     设置: heading("外观"),
+    管理员技能管理: page.getByRole("article", { name: "workflow", exact: true }),
     使用帮助: heading("使用帮助"),
     全流程画布: heading("镜头 03 · 灯塔"),
     空白画布: button("与 AI 创作"),
@@ -379,6 +381,14 @@ try {
     async function scene(name) {
       await page.goto(url.href + "?scene=" + name + "&theme=" + theme);
     }
+    await scene("admin-skills");
+    const workflow = page.getByRole("article", { name: "workflow", exact: true });
+    await workflow.getByText("全站启用", { exact: true }).click();
+    await workflow.getByRole("switch", { checked: false }).waitFor();
+    await workflow.getByRole("button", { name: "查看" }).click();
+    assert.ok(await page.getByLabel("技能文件内容").evaluate(input => input.readOnly));
+    await button("返回技能列表").click();
+    await workflow.getByRole("switch", { checked: false }).waitFor();
     await scene("generation-retry");
     assert.equal(await button("撤回未受理请求").count(), 0);
     await button("重试").press("Enter");

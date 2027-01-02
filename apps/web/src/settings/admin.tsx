@@ -1,7 +1,7 @@
 import { Button, Input, Label, ListBox, Select, Switch, Table, Tabs } from "@heroui/react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Shield } from "lucide-react";
-import { useState } from "react";
+import { Puzzle, Shield } from "lucide-react";
+import { lazy, useState } from "react";
 import { errorText, queryClient, request, useUser } from "../session";
 import type { SettingsSection } from "./types";
 import { CompositionEnvironment } from "./compositionEnvironment";
@@ -134,4 +134,5 @@ function Admin() {
 
 export const adminSections: SettingsSection[] = [
   { id: "admin", label: "系统管理", icon: Shield, component: Admin },
+  { id: "skills", label: "技能管理", icon: Puzzle, component: lazy(() => import("./skills")) },
 ];

@@ -139,6 +139,8 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
     @Test
     @Order(7)
     void personalSkillsAreIsolated() throws Exception {
+        assertThat(userA.request("PATCH", "/api/admin/users/" + idB, Map.of("role", "admin")).status())
+                .isEqualTo(200);
         installSkill(userA, "alice-skill");
         installSkill(userB, "bob-skill");
         assertThat(userA.request("GET", "/api/skills/get", null).raw()).contains("alice-skill").doesNotContain("bob-skill");
@@ -175,6 +177,8 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
         assertThat(userA.request("GET", "/api/skills/read?name=alice-skill&path=SKILL.md", null).status())
                 .isEqualTo(404);
         assertThat(userB.request("GET", "/api/skills/read?name=bob-skill&path=SKILL.md", null).status())
+                .isEqualTo(200);
+        assertThat(userA.request("PATCH", "/api/admin/users/" + idB, Map.of("role", "user")).status())
                 .isEqualTo(200);
     }
 

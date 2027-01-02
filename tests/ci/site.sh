@@ -30,7 +30,7 @@ server="$repo/apps/server/src/main/java/com/toonflow/server"
 mkdir -p "$sql/sub" "$server/storage" "$repo/apps/web/src/settings"
 for file in "$sql/V1.sql" "$repo/apps/server/src/main/resources/application.yml" "$server/"{StartupCheck,ToonflowServerApplication}.java \
     "$repo/apps/web/src/settings/fields.json"  "$repo/apps/web/src/"{lib/canvasDocument.ts,lib/canvasText.ts,lib/workspaceFileClient.ts,canvas/files.ts,pages/workspace/canvasFile.ts} \
-    "$server/"{service/settings/SettingsService,service/workspacefile/CanvasTextBindings,service/workspacefile/WorkspaceFileKinds,service/workspace/WorkspaceTextCodec,common/ModelFields,service/asset/AssetMediaTypes,media/service/MediaInputs,media/service/DeclarativeMediaProviderEngine,media/controller/DeclarativeMediaProviderController,service/asset/CanvasPlacementService}.java; do
+    "$server/"{service/settings/SettingsService,service/skill/SkillRepository,service/workspacefile/CanvasTextBindings,service/workspacefile/WorkspaceFileKinds,service/workspace/WorkspaceTextCodec,common/ModelFields,service/asset/AssetMediaTypes,media/service/MediaInputs,media/service/DeclarativeMediaProviderEngine,media/controller/DeclarativeMediaProviderController,service/asset/CanvasPlacementService}.java; do
     mkdir -p "$(dirname "$file")"
     echo v1 > "$file"
 done
@@ -45,7 +45,7 @@ rm "$sql/sub/V2.sql"
 for file in "$repo/apps/server/src/main/resources/application.yml" "$repo/apps/web/src/settings/fields.json" \
     "$repo/apps/web/src/lib/"{canvasDocument,workspaceFileClient}.ts \
     "$server/media/"{service/DeclarativeMediaProviderEngine,controller/DeclarativeMediaProviderController}.java \
-    "$server/service/asset/CanvasPlacementService.java" "$server/service/"{settings/SettingsService,workspacefile/CanvasTextBindings,workspacefile/WorkspaceFileKinds}.java; do
+    "$server/service/asset/CanvasPlacementService.java" "$server/service/"{settings/SettingsService,skill/SkillRepository,workspacefile/CanvasTextBindings,workspacefile/WorkspaceFileKinds}.java; do
     echo v2 > "$file"
     [[ $(plan) =~ ^[0-9a-f]{64}:[0-9a-f]{64}$ ]]
     echo v1 > "$file"
