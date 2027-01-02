@@ -49,6 +49,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     private volatile java.util.concurrent.CountDownLatch together;
     private volatile boolean extraImage;
     private volatile Runnable duringGeneration;
+    private boolean failRegistration;
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
     private final List<String> images = new ArrayList<>();
 
@@ -74,7 +75,12 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         provider.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
         provider.createContext("/", exchange -> {
             try (exchange) {
-                requests.add(mapper.readTree(exchange.getRequestBody()));
+                var incoming = mapper.readTree(exchange.getRequestBody());
+                requests.add(incoming);
+                if ("海面 99".equals(incoming.path("prompt").asText())) {
+                    exchange.sendResponseHeaders(422,-1);
+                    return;
+                }
                 if (duringGeneration != null) duringGeneration.run();
                 var latch = together;
                 if (latch != null) {
@@ -122,24 +128,10 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals) {
-        return call(path, name, args, approvals, "required");
+        return call(path,name,args,approvals,"请生成指定镜头");
     }
 
-    private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode) {
-        return call(path, name, args, approvals, mode, "请生成指定镜头");
-    }
-
-    private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode, String instruction) {
-        return call(path, name, args, approvals, mode, instruction, ignored -> {});
-    }
-
-    @FunctionalInterface
-    private interface BeforeReply {
-        void run(String event) throws Exception;
-    }
-
-    private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String mode,
-                        String instruction, BeforeReply beforeReply) {
+    private String call(String path, String name, Map<String, Object> args, List<JsonNode> approvals, String instruction) {
         var bridge = new CanvasCallBridge(Duration.ofSeconds(10));
         var questions = new UserQuestionBridge(Duration.ofSeconds(10));
         String user = Long.toString(owner);
@@ -147,7 +139,6 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var files = bean(WorkspaceFileService.class);
         try (var canvas = bridge.openSession(user, workspace, event -> {
             try {
-                beforeReply.run(event.name());
                 var saved = files.readSnapshot(project, path, null, owner);
                 Object result = switch (event.name()) {
                     case "prepareComposition" -> Map.of("fileId", saved.fileId(), "revision", saved.revision());
@@ -156,14 +147,15 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                                 .containsEntry("expected", Long.toString(Long.parseLong(saved.revision()) - 1));
                         yield saved.revision();
                     }
-                    case "generationBatchSettled" -> saved.revision();
                     case "checkGeneration" -> {
                         assertThat(event.args()).containsEntry("fileId", saved.fileId()).containsEntry("revision", saved.revision());
                         yield Map.of("fileId", saved.fileId(), "revision", saved.revision());
                     }
                     default -> throw new AssertionError(event.name());
                 };
-                bridge.finishCall(user, workspace, event.callId(), result, null);
+                if (failRegistration && "canvasCommitted".equals(event.name())) {
+                    bridge.finishCall(user, workspace, event.callId(), null, "测试中断受理");
+                } else bridge.finishCall(user, workspace, event.callId(), result, null);
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
             } catch (Exception ex) {
@@ -175,7 +167,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
             questions.decideGeneration(user, workspace, "test.jsonl", event.callId(), "approve");
         }, null)) {
             var context = AgentToolContext.builder(owner, workspace).projectId(project).initialCanvasId(path)
-                    .policy(ConversationPolicy.forMessage(() -> mode, "execute", instruction,
+                    .policy(ConversationPolicy.forMessage("execute", instruction,
                             new java.util.concurrent.CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).questionSession(session).build();
             var tools = bean(AgentToolkitAssembler.class).assemble(context);
@@ -199,6 +191,14 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         return mapper.readTree(snapshot.dataText("text"));
     }
 
+    private void awaitResult(String path,String id,String type) throws Exception {
+        for (int i=0; i<120; i++) {
+            if (node(read(path),id).at("/data/outputs/" + type + "/value/resultId").isTextual()) return;
+            Thread.sleep(150);
+        }
+        throw new AssertionError("等待生成交付超时 " + id);
+    }
+
     private void empty(String path) throws Exception {
         assertThat(save(path, mapper.readTree("""
                 {"toonflowCanvas":true,"viewport":{"x":0,"y":0,"zoom":1},"nodes":[],"edges":[]}
@@ -214,29 +214,132 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         int before = requests.size();
         String answer = call("other.json", "generateStoryboard",
                 Map.of("nodeIds", List.of(board.at("/shots/0/videoNodeId").asText())),
-                null, "required", "生成第一镜的视频");
+                null, "生成第一镜的视频");
         assertThat(answer).contains("本画布").doesNotContain("镜头 01 图片");
         assertThat(requests).hasSize(before);
         assertThat(read("other.json").get("nodes")).isEmpty();
     }
 
+    private void awaitStatus(String path,String id,String expected) throws Exception {
+        String fileId = bean(WorkspaceFileService.class).stat(project,path,owner).id();
+        String url = "/api/ai/media/plans?projectId=" + project + "&fileId=" + fileId;
+        JsonNode items = null;
+        for (int i=0; i<150; i++) {
+            items = creator.request("GET",url,null).data();
+            for (var item : items) {
+                if (id.equals(item.path("nodeId").asText()) && expected.equals(item.path("status").asText())) return;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("等待计划 " + expected + " 超时 " + items);
+    }
+
     @Test
-    void onlyTheRequestedShotNumberCanRunAutonomously() throws Exception {
-        String path = "limited.json";
+    void failedRegistrationNeverLeavesAnUnconfirmedDownstreamWaitingForInput() throws Exception {
+        String path = "registration.json";
         empty(path);
-        var board = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("11"), shot("12")))));
-        var first = board.at("/shots/0/imageNodeId").asText();
-        var second = board.at("/shots/1/imageNodeId").asText();
+        var board = mapper.readTree(call(path,"arrangeStoryboard",Map.of("shots",List.of(shot("08")))));
+        String image = board.at("/shots/0/imageNodeId").asText();
+        String video = board.at("/shots/0/videoNodeId").asText();
         int before = requests.size();
-        call(path, "generateStoryboard", Map.of("nodeIds", List.of(first)), null, "autonomous", "只生成第十二镜的图片");
+        failRegistration = true;
+        try {
+            assertThat(call(path,"generateStoryboard",Map.of("nodeIds",List.of(image,video)),new ArrayList<>()))
+                    .doesNotContain("accepted");
+        } finally {
+            failRegistration = false;
+        }
+        assertThat(node(read(path),video).path("data").has("generation")).isFalse();
         assertThat(requests).hasSize(before);
-        call(path, "generateStoryboard", Map.of("nodeIds", List.of(first)), null, "autonomous",
-                "生成第十一镜的视频并生成第十二镜的图片");
-        assertThat(requests).hasSize(before);
-        var result = call(path, "generateStoryboard", Map.of("nodeIds", List.of(second)), null,
-                "autonomous", "只生成第十二镜的图片");
-        assertThat(result).contains("completed");
-        assertThat(requests).hasSize(before + 1);
+    }
+
+    @Test
+    void removedCanvasDoesNotKeepAWaitingPlanOrTargetAReplacementCanvas() throws Exception {
+        String path = "removed.json";
+        empty(path);
+        var board = mapper.readTree(call(path,"arrangeStoryboard",Map.of("shots",List.of(shot("09")))));
+        String image = board.at("/shots/0/imageNodeId").asText();
+        String video = board.at("/shots/0/videoNodeId").asText();
+        var hold = new java.util.concurrent.CountDownLatch(1);
+        var files = bean(WorkspaceFileService.class);
+        var jdbc = bean(org.springframework.jdbc.core.JdbcTemplate.class);
+        int before = requests.size();
+        try {
+            duringGeneration = () -> {
+                try { hold.await(20,java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            };
+            var result = call(path,"generateStoryboard",Map.of("nodeIds",List.of(image,video)),new ArrayList<>());
+            assertThat(result).contains("waiting");
+            awaitStatus(path,image,"running");
+            var old = files.readSnapshot(project,path,null,owner);
+            files.removeConditional(project,path,false,owner,old.revision(),old.fileId(),old.sha256());
+            empty(path);
+            String state = null;
+            for (int i=0;i<100;i++) {
+                state = jdbc.queryForObject("SELECT state FROM generation_request WHERE file_id=? AND node_id=?",
+                        String.class,old.fileId(),video);
+                if ("invalidated".equals(state)) break;
+                Thread.sleep(100);
+            }
+            assertThat(state).isEqualTo("invalidated");
+        } finally {
+            hold.countDown();
+            duringGeneration=null;
+        }
+        assertThat(requests).hasSize(before+1);
+        assertThat(read(path).path("nodes")).isEmpty();
+    }
+
+    @Test
+    void onlyTheCreatorCanCancelTheRemainingPlanWhileImageRuns() throws Exception {
+        String path = "cancel-rest.json";
+        empty(path);
+        var board = mapper.readTree(call(path,"arrangeStoryboard",Map.of("shots",List.of(shot("06")))));
+        String image = board.at("/shots/0/imageNodeId").asText();
+        String video = board.at("/shots/0/videoNodeId").asText();
+        var hold = new java.util.concurrent.CountDownLatch(1);
+        int before = requests.size();
+        try {
+            duringGeneration = () -> {
+                try { hold.await(15,java.util.concurrent.TimeUnit.SECONDS); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            };
+            var reply = mapper.readTree(call(path,"generateStoryboard",Map.of("nodeIds",List.of(image,video)),new ArrayList<>()));
+            String file = bean(WorkspaceFileService.class).stat(project,path,owner).id();
+            String url = "/api/ai/media/plans/" + reply.at("/0/planId").asText() + "/cancel";
+            var body = Map.of("projectId",project,"fileId",file);
+            var outsider = register("spectator","Spectator-Test-115!");
+            assertThat(outsider.request("POST",url,body).status()).isIn(403,404);
+            awaitStatus(path,image,"running");
+            assertThat(creator.request("POST",url,body).status()).isEqualTo(200);
+            awaitStatus(path,video,"cancelled");
+        } finally {
+            hold.countDown();
+            duringGeneration=null;
+        }
+        awaitStatus(path,image,"completed");
+        assertThat(requests).hasSize(before+1);
+        assertThat(node(read(path),video).path("data").has("generation")).isFalse();
+    }
+
+    @Test
+    void failedImageSkipsItsVideoAndStillDeliversTheOtherShot() throws Exception {
+        String path = "skip.json";
+        empty(path);
+        var board = mapper.readTree(call(path,"arrangeStoryboard",Map.of("shots",List.of(shot("99"),shot("21")))));
+        var ids = board.path("shots").findValuesAsText("imageNodeId");
+        var videos = board.path("shots").findValuesAsText("videoNodeId");
+        int before = requests.size();
+        var cards = new ArrayList<JsonNode>();
+        var result = call(path,"generateStoryboard", Map.of("nodeIds",
+                List.of(ids.getFirst(),videos.getFirst(),ids.getLast(),videos.getLast())),cards);
+        assertThat(result).contains("accepted","waiting");
+        awaitStatus(path,videos.getFirst(),"skipped");
+        awaitStatus(path,videos.getLast(),"completed");
+        assertThat(requests).hasSize(before+3);
+        assertThat(cards).hasSize(1);
+        assertThat(node(read(path),videos.getFirst()).at("/data").has("generation")).isFalse();
     }
 
     private Map<String, Object> shot(String number) {
@@ -253,7 +356,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         empty(path);
         int before = requests.size();
         var arranged = call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01"), shot("02"))),
-                null, "required", "只编排分镜");
+                null, "只编排分镜");
         assertThat(arranged).contains("imageNodeId", "videoNodeId").doesNotContain("editorId");
         var board = mapper.readTree(arranged);
         assertThat(board.at("/revision").asText()).isEqualTo("2");
@@ -285,7 +388,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
     }
 
     @Test
-    void oneApprovalDispatchesIndependentImagesInParallelAndNeverEnqueuesTheirWaitingVideo() throws Exception {
+    void oneApprovalRunsOnlySelectedDependenciesAfterClosingTheConversation() throws Exception {
         String path = "parallel.json";
         empty(path);
         var plan = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(shot("01"), shot("02")))));
@@ -300,19 +403,17 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         } finally {
             together = null;
         }
-        assertThat(result).contains("等待输入", "completed").doesNotContain("failed");
+        assertThat(result).contains("accepted", "waiting").doesNotContain("failed");
         assertThat(cards).hasSize(1);
-        assertThat(cards.getFirst().findValuesAsText("nodeId")).isEqualTo(images);
-        assertThat(cards.getFirst().findValuesAsText("count")).containsExactly("1", "1");
+        assertThat(cards.getFirst().findValuesAsText("nodeId")).containsExactly(images.getFirst(),video,images.getLast());
+        assertThat(cards.getFirst().at("/1/dependsOn/0").asText()).isEqualTo(images.getFirst());
+        awaitResult(path,video,"video");
         var doc = read(path);
         for (String id : images) {
             assertThat(node(doc, id).at("/data/outputs/image/value/resultId").asText()).isNotBlank();
             assertThat(node(doc, id).at("/data").has("generation")).isFalse();
         }
-        assertThat(node(doc, video).at("/data").has("generation")).isFalse();
-        assertThat(requests).hasSize(before + 2);
-        var clip = call(path, "generateStoryboard", Map.of("nodeIds", List.of(video)), cards);
-        assertThat(clip).contains("completed");
+        assertThat(node(doc,plan.at("/shots/1/videoNodeId").asText()).at("/data/outputs/video").isMissingNode()).isTrue();
         assertThat(requests).hasSize(before + 3);
         assertThat(requests.getLast().toString()).contains("data:image/png", "图1");
         assertThat(node(read(path), video).at("/data/outputs/video/value/durationMs").asLong()).isPositive();
@@ -349,9 +450,11 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var plan = mapper.readTree(call(path, "arrangeStoryboard", Map.of("shots", List.of(draft))));
         String image = plan.at("/shots/0/imageNodeId").asText();
         var cards = new ArrayList<JsonNode>();
-        assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("completed");
+        assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("accepted");
+        awaitStatus(path,image,"completed");
         assertThat(requests.getLast().path("prompt").asText()).isEqualTo("海风吹来 和 海风吹来");
-        assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("completed");
+        assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("accepted");
+        awaitStatus(path,image,"completed");
         var task = creator.request("GET", "/api/ai/media/tasks?projectId=" + project, null).data().get(0);
         String id = task.at("/resultAssets/0/assetId").asText();
         String history = "/api/asset-library/generation-history/" + id;
@@ -393,7 +496,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         var cards = new ArrayList<JsonNode>();
         int before = requests.size();
         String run = "generateStoryboard";
-        assertThat(call(path, run, request, cards)).contains("completed");
+        assertThat(call(path, run, request, cards)).contains("accepted");
+        awaitStatus(path,image,"completed");
         var original = node(read(path), image).at("/data/outputs");
         String fileId = bean(WorkspaceFileService.class).stat(project, path, owner).id();
         String tasks = "/api/ai/media/tasks";
@@ -408,7 +512,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         int total = creator.request("GET", history, null).data().get("total").intValue();
         try {
             extraImage = true;
-            assertThat(call(path, run, request, cards)).contains("failed");
+            assertThat(call(path, run, request, cards)).contains("accepted");
+        awaitStatus(path,image,"failed");
         } finally {
             extraImage = false;
         }
@@ -425,7 +530,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                     assertThat(cancelled.dataText("status")).as(cancelled.raw()).isEqualTo("cancelled");
                 } catch (Throwable failure) { error.set(failure); }
             };
-            assertThat(call(path, run, request, cards)).contains("cancelled");
+            assertThat(call(path, run, request, cards)).contains("accepted");
+        awaitStatus(path,image,"cancelled");
         } finally {
             duringGeneration = null;
         }
@@ -433,7 +539,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(creator.request("GET", shared, null).dataText("status")).isEqualTo("cancelled");
         assertThat(node(read(path), image).at("/data/outputs")).isEqualTo(original);
         assertThat(creator.request("GET", history, null).data().get("total").intValue()).isEqualTo(total);
-        assertThat(call(path, run, request, cards)).contains("completed");
+        assertThat(call(path, run, request, cards)).contains("accepted");
+        awaitStatus(path,image,"completed");
         assertThat(cards).hasSize(4);
         assertThat(requests).hasSize(before + 4);
         assertThat(node(read(path), image).at("/data/outputs")).isNotEqualTo(original);
@@ -466,7 +573,8 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                     restoredRevision.set(restored.dataText("revision"));
                 } catch (Throwable failure) { error.set(failure); }
             };
-            assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("completed");
+            assertThat(call(path, "generateStoryboard", Map.of("nodeIds", List.of(image)), cards)).contains("accepted");
+        awaitStatus(path,image,"completed");
         } finally {
             duringGeneration = null;
         }

@@ -99,6 +99,20 @@ try {
   await page.getByRole("textbox", { name: "消息", exact: true }).fill("补充一段镜头");
   await button("发送消息").click();
   await messages.getByText(/离线示例回复/).nth(1).waitFor();
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("请生成一张图片和一段视频");
+  await button("发送消息").click();
+  const plan = page.getByRole("region", { name: "生成确认" });
+  await plan.getByText("共 2 项").waitFor();
+  await plan.locator("summary").first().click();
+  await plan.getByText("等待「海岬灯塔」生成").waitFor();
+  await plan.screenshot({ path: ".tmp/prototype-review/plan.png", animations: "disabled" });
+  await button("仅保留编排").click();
+  await plan.waitFor({ state: "hidden" });
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("请生成图片");
+  await button("发送消息").click();
+  await plan.waitFor();
+  await button("停止执行").click();
+  await plan.waitFor({ state: "hidden" });
   await button("新建对话").click();
   await button("历史对话").click();
   await page.getByRole("menuitem", { name: /海边黄昏重逢/ }).click();
@@ -118,6 +132,14 @@ try {
   await page.getByRole("region", { name: "镜头 02 · 月台 视频提示词面板" }).waitFor();
   await button("画布管理").click();
   await button("打开助手").click();
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("生成镜头");
+  await button("发送消息").click();
+  await button("开始全部生成").click();
+  await page.getByText("后台生成 · 0/2").click();
+  await button("取消剩余任务").waitFor();
+  await page.getByRole("complementary", {name: "AI 对话"}).screenshot({ path: ".tmp/prototype-review/plan-progress.png", animations: "disabled" });
+  await button("取消剩余任务").click();
+  await page.getByText("已取消", { exact: true }).waitFor();
   await button("定位 镜头 03 · 灯塔").click();
   await page.getByRole("region", { name: "镜头 03 · 灯塔 视频提示词面板" }).waitFor();
   await page.waitForFunction(() => {

@@ -11,7 +11,6 @@
         },
         "providerId": "studio",
         "modelId": "write",
-        "approvalMode": "required",
         "operation": "arrange",
         "prompt": "只编排 01、02 两镜图片"
       }
@@ -22,7 +21,6 @@
         {
           "type": "session",
           "file": "a.jsonl",
-          "approvalMode": "required",
           "runId": "run-prepare"
         },
         {
@@ -56,7 +54,6 @@
         },
         "providerId": "studio",
         "modelId": "write",
-        "approvalMode": "required",
         "operation": "execute",
         "prompt": "生成 01、02 两镜图片"
       }
@@ -67,15 +64,14 @@
         {
           "type": "session",
           "file": "a.jsonl",
-          "approvalMode": "required",
           "runId": "run-make"
         },
         {
           "type": "question",
           "callId": "afc4b141-8225-4b27-917f-46d2951ce182",
           "toolCallId": "tool-1",
-          "title": "生成确认",
-          "question": "请核对两镜的生成内容。",
+          "title": "生成计划",
+          "question": "核对后整批提交，受理后可关闭页面。",
           "options": [
             "确认生成",
             "拒绝"

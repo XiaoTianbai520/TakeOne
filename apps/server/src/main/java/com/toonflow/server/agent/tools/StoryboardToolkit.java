@@ -50,8 +50,8 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
     }
 
     @Tool(name = "generateStoryboard", description = """
-            仅在用户明确要求执行时，读取画布上指定媒体节点的最新设置与参考，按本轮审批规则生成。
-            等待输入的镜头会返回原因，不自动补交。不得用于只编排、只改提示词或改分镜脚本。
+            仅在用户明确要求执行时，读取画布上指定媒体节点的最新设置与参考，汇总为一张卡，确认后后台执行。
+            请一次列出所有要生成的节点，包括依赖本批图片的下游视频。只执行本批明确列出的节点。不得用于只编排、只改提示词或改分镜脚本。
             """)
     public List<Map<String, Object>> generateStoryboard(
             @ToolParam(name = "nodeIds", description = "已编排的普通媒体节点 ID") List<String> nodeIds)
@@ -62,32 +62,18 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
         var doc = CanvasMedia.requireDocument(mapper.readTree(file.text()));
         var nodes = CanvasMentions.validate(doc);
         var board = new Storyboard(doc, mapper.valueToTree(models.listModels(context.userId())));
-        var results = new ArrayList<Map<String, Object>>();
         var ready = new ArrayList<Shot>();
+        var selected = new HashSet<>(nodeIds);
+        var missing = new ArrayList<Map<String, Object>>();
         for (String id : nodeIds) {
             if (!nodes.containsKey(id) || !List.of("imageNode", "videoNode", "audioNode")
                     .contains(nodes.get(id).path("type").asText())) throw new IllegalArgumentException("请选择本画布媒体节点");
-            var waiting = CanvasConnections.waiting(doc, nodes, id);
-            if (!waiting.isEmpty()) results.add(Map.of("nodeId", id, "status", "等待输入", "reasons", waiting));
-            else {
-                var shot = board.prepare(id, context.projectId(), mapper);
-                try {
-                    authorizationGate.preview(shot, file.fileId(), file.revision(), tasks);
-                    ready.add(shot);
-                } catch (com.toonflow.server.common.BusinessException failure) {
-                    if (!(failure.getData() instanceof Map<?, ?> data) || !"WAITING_FOR_INPUT".equals(data.get("code"))) throw failure;
-                    results.add(Map.of("nodeId", id, "status", "等待输入", "reasons", List.of(failure.getMessage())));
-                }
-            }
+            var reasons = CanvasConnections.waiting(doc, nodes, id, selected);
+            if (reasons.isEmpty()) ready.add(board.prepare(id, context.projectId(), mapper));
+            else missing.add(Map.of("nodeId", id, "status", "等待输入", "reasons", reasons));
         }
-        if (ready.isEmpty()) return results;
-        var submitted = authorizationGate.generatePrepared(ready, tasks, file.fileId(), file.revision());
-        for (int i = 0; i < submitted.size(); i++) {
-            var result = submitted.get(i);
-            results.add(Map.of("nodeId", ready.get(i).nodeId(), "status", result.getStatus(),
-                    "files", result.getResultFiles() == null ? List.of() : result.getResultFiles()));
-        }
-        return results;
+        if (!missing.isEmpty()) return missing;
+        return authorizationGate.generatePrepared(ready, tasks, file.fileId(), file.revision());
     }
 
     private TextSnapshotView read(List<String> nodeIds) throws IOException {

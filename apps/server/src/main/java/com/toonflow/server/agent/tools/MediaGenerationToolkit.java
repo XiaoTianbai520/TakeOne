@@ -49,7 +49,7 @@ public class MediaGenerationToolkit {
         }
     }
 
-    @Tool(name = "generateImage", description = "根据提示词和可选画布提及生成图片，保存到当前工作区并返回相对路径。providerId 与 modelId 必须来自 listMediaModels。")
+    @Tool(name = "generateImage", description = "根据提示词和可选画布提及生成图片，确认后返回后台计划受理信息，完成后自动写回画布。providerId 与 modelId 必须来自 listMediaModels。")
     public String generateImage(
             @ToolParam(name = "providerId", description = "媒体供应商 ID", required = true) String providerId,
             @ToolParam(name = "modelId", description = "媒体模型 ID", required = true) String modelId,
@@ -70,7 +70,7 @@ public class MediaGenerationToolkit {
         return callGenerate(payload);
     }
 
-    @Tool(name = "generateVideo", description = "根据提示词和可选参考图/首尾帧/视频/音频生成视频，保存到当前工作区并返回相对路径。providerId 与 modelId 必须来自 listMediaModels。")
+    @Tool(name = "generateVideo", description = "根据提示词和可选参考图/首尾帧/视频/音频生成视频，确认后返回后台计划受理信息，完成后自动写回画布。providerId 与 modelId 必须来自 listMediaModels。")
     public String generateVideo(
             @ToolParam(name = "providerId", description = "媒体供应商 ID", required = true) String providerId,
             @ToolParam(name = "modelId", description = "媒体模型 ID", required = true) String modelId,
@@ -95,7 +95,7 @@ public class MediaGenerationToolkit {
         return callGenerate(payload);
     }
 
-    @Tool(name = "generateAudio", description = "根据文本或提示词生成音频，保存到当前工作区并返回相对路径。providerId 与 modelId 必须来自 listMediaModels。")
+    @Tool(name = "generateAudio", description = "根据文本或提示词生成音频，确认后返回后台计划受理信息，完成后自动写回画布。providerId 与 modelId 必须来自 listMediaModels。")
     public String generateAudio(
             @ToolParam(name = "providerId", description = "媒体供应商 ID", required = true) String providerId,
             @ToolParam(name = "modelId", description = "媒体模型 ID", required = true) String modelId,
@@ -126,7 +126,7 @@ public class MediaGenerationToolkit {
         return callGenerate(payload);
     }
 
-    @Tool(name = "generateMediaBatch", description = "将多个镜头分别写入对应媒体节点，按对话审批模式提交，返回各节点真实结果。只编排时不要调用。")
+    @Tool(name = "generateMediaBatch", description = "将多个镜头分别写入对应媒体节点，汇成一份生成计划，由本人一次确认后后台执行，返回受理状态。只编排时不要调用。")
     public String generateMediaBatch(@ToolParam(name = "shots", description =
             "1 到 20 个镜头，每项必填 mediaType(image/video/audio)、providerId、modelId、prompt 完整原文，选填 mentions、referenceAudioTranscript、ratio、size、duration、resolution、generateAudio、voice、sampleRate、other。",
             required = true) List<Map<String, Object>> shots) {
@@ -155,14 +155,14 @@ public class MediaGenerationToolkit {
         var catalog = mediaEngine.listModels(context.userId());
         var shot = prepare(payload, catalog);
         var result = generate(List.of(shot)).getFirst();
-        return serialize("completed".equals(result.get("status")) ? result.get("files") : result);
+        return serialize(result);
     }
 
     private Shot prepare(Map<String, Object> payload, List<Map<String, Object>> catalog) {
         if (!(payload.get("prompt") instanceof String prompt) || prompt.isBlank() || prompt.length() > 100000
                 || !(payload.get("mediaType") instanceof String type)) throw new IllegalArgumentException("需要镜头完整原文和媒体类型");
         validateProposal(payload, type);
-        boolean automatic = context.policy().autonomousGeneration();
+        context.policy().requireExecution();
         var model = catalog.stream().filter(m -> type.equals(m.get("type"))
                 && Objects.equals(payload.get("modelId"), m.get("modelId"))
                 && Objects.equals(payload.get("providerId"), m.get("providerId"))).findFirst()
@@ -171,7 +171,7 @@ public class MediaGenerationToolkit {
             if (!(payload.get("mentions") instanceof List<?> mentions) || mentions.isEmpty()) {
                 throw new IllegalArgumentException("请使用有效的画布提及");
             }
-        } else if (!automatic && !"comfyui".equals(model.get("protocol"))) {
+        } else if (!"comfyui".equals(model.get("protocol"))) {
             mediaEngine.validateHttpInputs(context.userId(), type, objectMapper.valueToTree(payload));
         }
         // 私人工作流名称不随节点进入共享画布。

@@ -14,7 +14,7 @@ import org.springframework.stereotype.Repository;
 class GenerationRequestStore {
     record Row(long owner, String key, long project, String file, String path, String node, String type,
                String marker, UUID batch, String initial, String input, String settings, int attempt, String state,
-               String task, String revision, boolean active, boolean expired, boolean discarded) {
+               String task, String revision, boolean active, boolean expired, boolean discarded, List<String> dependencies) {
         Canvas canvas(String version) { return new Canvas(project, path, file, version); }
         boolean finished() { return task != null || state.equals("invalidated") || state.equals("expired"); }
     }
@@ -35,7 +35,8 @@ class GenerationRequestStore {
                 rs.getString("media_type"), rs.getString("marker_id"), rs.getObject("batch_id", UUID.class),
                 rs.getString("initial_digest"), rs.getString("input_digest"), rs.getString("settings_digest"), rs.getInt("attempt"),
                 rs.getString("state"), rs.getString("task_id"), rs.getString("revision"),
-                rs.getBoolean("active"), rs.getBoolean("expired"), rs.getBoolean("discarded"));
+                rs.getBoolean("active"), rs.getBoolean("expired"), rs.getBoolean("discarded"),
+                rs.getArray("plan_dependencies") == null ? List.of() : List.of((String[])rs.getArray("plan_dependencies").getArray()));
     }
 
     Row find(long owner, String key, boolean lock) {
@@ -77,12 +78,13 @@ class GenerationRequestStore {
     }
 
     Row insert(long owner, String key, Canvas canvas, String node, String type, String marker,
-               UUID batch, String initial, String input, String settings) {
+               UUID batch, String initial, String input, String settings, List<String> dependencies) {
         int updated = db.update("""
                 INSERT INTO generation_request(owner_id,request_key,project_id,file_id,node_id,media_type,
-                    marker_id,batch_id,initial_digest,input_digest,settings_digest)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,request_key) DO NOTHING
-                """, owner,key,canvas.projectId(),canvas.fileId(),node,type,marker,batch,initial,input,settings);
+                    marker_id,batch_id,initial_digest,input_digest,settings_digest,plan_dependencies)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(owner_id,request_key) DO NOTHING
+                """, owner,key,canvas.projectId(),canvas.fileId(),node,type,marker,batch,initial,input,settings,
+                dependencies.isEmpty() ? null : dependencies.toArray(String[]::new));
         if (updated != 1) throw conflict();
         return find(owner,key,false);
     }
@@ -104,6 +106,102 @@ class GenerationRequestStore {
                  WHERE owner_id=? AND request_key=? AND attempt=? AND marker_id=?
                    AND state='submitting' AND protected_until>clock_timestamp()
                 """, task,row.owner(),row.key(),row.attempt(),row.marker()));
+    }
+
+    void waitFor(Row row) {
+        requireOne(db.update("""
+                UPDATE generation_request SET state='waiting', plan_approved_at=transaction_timestamp(),
+                    inspect_at=clock_timestamp()
+                WHERE owner_id=? AND request_key=? AND marker_id=? AND state='submitting'
+                    AND protected_until>clock_timestamp()
+                """, row.owner(),row.key(),row.marker()));
+    }
+
+    void confirm(Row first) {
+        db.update("""
+                UPDATE generation_request SET plan_approved_at=transaction_timestamp()
+                WHERE owner_id=? AND batch_id=? AND state='accepted'
+                """,first.owner(),first.batch());
+    }
+
+    boolean active(long owner) {
+        return !db.queryForList("SELECT id FROM sys_user WHERE id=? AND status='active' FOR SHARE",
+                Long.class,owner).isEmpty();
+    }
+
+    boolean confirmed(long owner,String task) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM generation_request
+                    WHERE owner_id=? AND task_id=? AND plan_approved_at IS NOT NULL)
+                """,Boolean.class,owner,task));
+    }
+
+    List<GenerationPlan.Item> plans(long owner,long project,String file) {
+        return db.query("""
+                WITH plans AS (
+                    SELECT r.batch_id,r.node_id,r.media_type,r.plan_note,r.plan_approved_at,
+                        coalesce(t.status,CASE WHEN r.state='waiting' THEN 'waiting' WHEN r.plan_note='cancelled' THEN 'cancelled' ELSE 'skipped' END) AS status
+                    FROM generation_request r LEFT JOIN media_generation_task t
+                      ON t.id=r.task_id AND t.user_id=r.owner_id AND t.project_id=r.project_id
+                    WHERE r.owner_id=? AND r.project_id=? AND r.file_id=? AND r.plan_approved_at IS NOT NULL)
+                SELECT * FROM plans WHERE batch_id IN (
+                    SELECT batch_id FROM plans WHERE status NOT IN ('completed','failed','cancelled','skipped')
+                    UNION (SELECT batch_id FROM plans ORDER BY plan_approved_at DESC LIMIT 1))
+                ORDER BY plan_approved_at DESC,node_id
+                """,(rs,i) -> new GenerationPlan.Item(rs.getObject("batch_id",UUID.class),rs.getString("node_id"),
+                rs.getString("media_type"),rs.getString("status"),"cancelled".equals(rs.getString("status")) ? null : rs.getString("plan_note")),owner,project,file);
+    }
+
+    List<Row> plan(long owner,long project,String file,UUID plan) {
+        return db.query(SELECT + """
+                WHERE r.owner_id=? AND r.project_id=? AND r.file_id=? AND r.batch_id=?
+                    AND plan_approved_at IS NOT NULL ORDER BY node_id
+                """, this::map,owner,project,file,plan);
+    }
+
+    // 删除保留历史文件版本。不能通过同名路径重建来恢复原文件上的计划。
+    void closeRemovedCanvases() {
+        db.update("""
+                UPDATE generation_request r SET state='invalidated', plan_note='画布已删除'
+                FROM workspace_file f WHERE r.state='waiting' AND r.file_id=f.id
+                  AND r.project_id=f.project_id AND f.deleted_at IS NOT NULL
+                """);
+    }
+
+    List<Row> waiting() {
+        return db.query(SELECT + """
+                WHERE r.state='waiting' AND inspect_at<=clock_timestamp()
+                ORDER BY inspect_at LIMIT 32
+                """,this::map);
+    }
+
+    record Dependency(String node, String state, String resultId, String version) {}
+
+    List<Dependency> dependencies(Row row) {
+        return db.query("""
+                SELECT source.id, coalesce(t.status,CASE WHEN p.state='waiting' THEN 'waiting' ELSE 'skipped' END),
+                    t.generation_snapshot #>> '{delivery,resultId}', t.generation_snapshot #>> '{delivery,version}'
+                FROM generation_request r CROSS JOIN LATERAL unnest(r.plan_dependencies) AS source(id)
+                LEFT JOIN generation_request p ON p.batch_id=r.batch_id AND p.owner_id=r.owner_id
+                    AND p.file_id=r.file_id AND p.project_id=r.project_id AND p.node_id=source.id
+                LEFT JOIN media_generation_task t ON t.id=p.task_id AND t.user_id=p.owner_id AND t.project_id=p.project_id
+                WHERE r.owner_id=? AND r.request_key=?
+                """, (rs,i) -> new Dependency(rs.getString(1),rs.getString(2),rs.getString(3),rs.getString(4)),
+                row.owner(),row.key());
+    }
+
+    void delay(Row row) {
+        db.update("""
+                UPDATE generation_request SET inspect_at=clock_timestamp()+interval '2 seconds'
+                WHERE owner_id=? AND request_key=? AND state='waiting'
+                """,row.owner(),row.key());
+    }
+
+    void finishWaiting(Row row, String task, String note) {
+        requireOne(db.update("""
+                UPDATE generation_request SET state=?, task_id=?, plan_note=?
+                WHERE owner_id=? AND request_key=? AND marker_id=? AND state='waiting'
+                """, task==null ? "invalidated" : "accepted",task,note,row.owner(),row.key(),row.marker()));
     }
 
     Row rotate(Row row) {

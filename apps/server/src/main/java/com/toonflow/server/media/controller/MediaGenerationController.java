@@ -206,6 +206,24 @@ public class MediaGenerationController {
                 access.userId(), access.projectId(), mediaType, body, idempotencyKey));
     }
 
+    @GetMapping("/api/ai/media/plans")
+    public ApiResponse<?> plans(@RequestParam long projectId, @RequestParam String fileId, HttpServletRequest request) {
+        if (fileId.isBlank() || fileId.length() > 36) throw new BusinessException(400, "画布标识无效", null);
+        return ApiResponse.success(generation.plans(workspaceGuard.requireCanvas(projectId, request), fileId));
+    }
+
+    @PostMapping("/api/ai/media/plans/{id}/cancel")
+    public ApiResponse<?> cancelRemaining(@PathVariable java.util.UUID id, HttpServletRequest request) throws IOException {
+        var body = requests.object(requests.body(request,2048));
+        String file = body.path("fileId").textValue();
+        if (body.size()!=2 || file==null || file.isBlank() || file.length()>36) {
+            throw new BusinessException(400,"请指定本次计划所在的画布",null);
+        }
+        var access = workspaceGuard.requireCanvas(ProxyRequests.projectId(body),request);
+        generation.cancelRemaining(access,file,id);
+        return ApiResponse.success(true);
+    }
+
     @GetMapping("/api/ai/media/requests/{id}")
     public ApiResponse<?> generationRequest(@PathVariable String id, @RequestParam long projectId, HttpServletRequest request) {
         return ApiResponse.success(generation.status(workspaceGuard.requireCanvas(projectId, request), id));

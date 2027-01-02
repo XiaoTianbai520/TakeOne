@@ -192,6 +192,6 @@ class MultiAgentOrchestrationTest {
                 null, "openai", "gpt-4o", "openai", 128000, 4096);
         return new OrchestrationScope(
                 1L, 10L, "/ws/demo", "parent-1.jsonl", model, "medium", true, "画布1.json", List.of(),
-                new com.toonflow.server.agent.tools.ConversationPolicy(() -> "required"), emitter);
+                new com.toonflow.server.agent.tools.ConversationPolicy(), emitter);
     }
 }

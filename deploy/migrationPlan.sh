@@ -25,6 +25,9 @@ if [[ -f "$sql/V128__generation_request.sql" ]]; then
     inputs+=("$server"/media/service/{GenerationContent,GenerationRequests,GenerationRequestStore,GenerationInputs}.java
         apps/web/src/canvas/generationRecovery.ts)
 fi
+if [[ -f "$sql/V129__confirmed_generation.sql" ]]; then
+    inputs+=("$server"/media/service/{GenerationPlan,PlanRunner}.java "$server/agent/tools/GenerationAuthorizationGate.java")
+fi
 for path in "${inputs[@]}"; do [[ -e "$path" ]] || exit 1; done
 new=$(
     find "$sql" "${inputs[@]}" -type f \( -name '*.sql' -o -name '*.java' -o -name '*.ts' -o -name '*.tsx' -o -name '*.json' -o -name '*.yml' \) -print0 |

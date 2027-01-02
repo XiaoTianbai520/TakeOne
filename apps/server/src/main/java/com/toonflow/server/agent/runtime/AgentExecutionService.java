@@ -209,10 +209,9 @@ public class AgentExecutionService {
         if (active.putIfAbsent(key, run) != null) {
             throw new BusinessException(409, "本对话正在执行，请先停止或等待结束", null);
         }
-        String mode;
         AgentNdjsonEmitter emitter;
         try {
-            mode = sessionService.approvalMode(userId, projectId, resolvedSessionFile, request.approvalMode());
+            sessionService.requireMainSession(userId, projectId, resolvedSessionFile);
             emitter = AgentNdjsonEmitter.forResponse(response, objectMapper, cancelAll);
         } catch (RuntimeException | IOException ex) {
             active.remove(key, run);
@@ -226,7 +225,7 @@ public class AgentExecutionService {
         StreamAccumulator accumulator = new StreamAccumulator(emitter, objectMapper, resolvedModel.contextWindow());
 
         try {
-            emitter.emitSession(resolvedSessionFile, mode, runId);
+            emitter.emitSession(resolvedSessionFile, runId);
             emitter.emitAccepted();
             if (cancelled.isDone()) {
                 finalStatus = "cancelled";
@@ -274,9 +273,7 @@ public class AgentExecutionService {
                     cancelAll);
             questionSessionRef.set(questionSession);
 
-            var policy = ConversationPolicy.forMessage(() ->
-                    sessionService.approvalMode(userId, projectId, resolvedSessionFile, null),
-                    request.operation(), instruction, cancelled, emitter::sendHeartbeat, previousGeneration(history, instruction));
+            var policy = ConversationPolicy.forMessage(request.operation(), instruction, cancelled, emitter::sendHeartbeat);
             AgentToolContext toolContext = AgentToolContext.builder(userId, workspaceDir)
                     .policy(policy)
                     .projectId(projectId)
@@ -577,32 +574,6 @@ public class AgentExecutionService {
             LOG.debug("event=slash_skill_expand_skipped skill={} errorType={}",
                     skillName, ex.getClass().getSimpleName());
             return trimmed;
-        }
-    }
-
-    private java.util.Set<String> previousGeneration(List<AgentMessage> history, String instruction) {
-        if (history.isEmpty()) return java.util.Set.of();
-        var last = history.getLast();
-        var types = new java.util.HashSet<String>();
-        collectTypes(last, types);
-        if (types.isEmpty() && instruction != null && instruction.contains("委派")) {
-            history.reversed().stream().filter(item -> "user".equals(item.getRole())).findFirst()
-                    .ifPresent(user -> sessionService.delegatedMessages(user).forEach(message -> collectTypes(message, types)));
-        }
-        return types;
-    }
-
-    private static void collectTypes(AgentMessage last, java.util.Set<String> types) {
-        if ("assistant".equals(last.getRole()) && last.getParts() != null) {
-            for (var part : last.getParts()) {
-                switch (part.at("/tool/name").asText()) {
-                    case "generateImage" -> types.add("image");
-                    case "generateVideo" -> types.add("video");
-                    case "generateAudio" -> types.add("audio");
-                    case "generateMediaBatch" -> part.at("/tool/args/shots")
-                            .forEach(shot -> types.add(shot.path("mediaType").asText()));
-                }
-            }
         }
     }
 
@@ -1162,7 +1133,6 @@ public class AgentExecutionService {
             JsonNode attachments,
             JsonNode mentions,
             JsonNode canvas,
-            String approvalMode,
             String operation) {
     }
 }

@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
 import static com.toonflow.server.agent.GenerationFixture.approved;
+import static com.toonflow.server.agent.GenerationFixture.awaitFiles;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.common.BusinessException;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
@@ -664,7 +665,7 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
                 instanceId, "customVoiceClone", "@音 你好，这是助手发起的克隆配音测试台词。",
                 List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), "原始参考台词",
                 null, null, null, null, null, "wav", 24000, null);
-        JsonNode audioFiles = mapper.readTree(audioJsonWithText);
+        JsonNode audioFiles = awaitFiles(bean(MediaTaskService.class), ctx, audioJsonWithText);
         assertThat(audioFiles.size()).isEqualTo(1);
         assertThat(audioFiles.get(0).asText()).startsWith("assets/canvas-media/");
         assertThat(logicalWorkspaceExists(projectAId, adminUserId, audioFiles.get(0).asText())).isTrue();
@@ -674,10 +675,13 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(graphWithText.path("9").path("inputs").path("format").asText()).isEqualTo("flac");
 
         // 3. AgentScope 调用声音克隆（无 transcript -> 保留 Whisper 节点 3 并连线 ["3", 1]）
-        toolkit.generateAudio(
+        toolkit = new MediaGenerationToolkit(ctx, bean(DeclarativeMediaProviderEngine.class), bean(MediaTaskService.class),
+                approved(AgentToolContext.builder(ctx.userId(),ctx.workspaceDir()).projectId(ctx.projectId()).build(), bean(WorkspaceFileService.class), admin, buildWavBytes(2.0)), bean(ObjectMapper.class));
+        String second = toolkit.generateAudio(
                 instanceId, "customVoiceClone", "@音 第二段台词",
                 List.of(Map.of("sourceId", "voice", "start", 0, "end", 2)), null,
                 null, null, null, null, null, "mp3", 24000, null);
+        awaitFiles(bean(MediaTaskService.class),ctx,second);
         JsonNode graphWithoutText = submittedPrompts.get(submittedPrompts.size() - 1).path("prompt");
         assertThat(graphWithoutText.has("3")).isTrue();
         assertThat(graphWithoutText.path("4").path("inputs").path("reference_text").get(0).asText()).isEqualTo("3");
@@ -685,7 +689,8 @@ class ComfyUiDynamicBindingsIntegrationTest extends AbstractServerIntegrationTes
         assertThat(graphWithoutText.path("9").path("inputs").path("format").asText()).isEqualTo("mp3");
 
         // 4. AgentScope 调用自定义多参考视频，缺少必填参考图/视频时抛出 BusinessException
-        assertThatThrownBy(() -> toolkit.generateVideo(
+        var videoToolkit = toolkit;
+        assertThatThrownBy(() -> videoToolkit.generateVideo(
                 instanceId, "customMultiRefVideo", "无参考素材",
                 null,
                 "16:9", "352p", 5, true, null, Map.of("profile", "official")))

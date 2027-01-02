@@ -5,11 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.BridgeModels.QuestionRequest;
 import com.toonflow.server.service.workspacefile.CanvasMentions;
+import com.toonflow.server.service.workspacefile.CanvasMedia;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.MediaTaskService;
-import com.toonflow.server.media.entity.MediaGenerationTask;
+import com.toonflow.server.media.service.GenerationPlan;
 import com.toonflow.server.common.BusinessException;
-import com.toonflow.server.media.service.AutonomousSelection;
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -19,29 +19,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 授权只对这组已经写入画布的具体请求有效，后续请求重新读取主对话的选择。 */
+/** 一次确认只覆盖卡片列出的节点和依赖。受理后不再持有对话和浏览器连接。 */
 public final class GenerationAuthorizationGate {
     private final AgentToolContext context;
     private final WorkspaceFileService files;
     private final ObjectMapper mapper;
     private final ProjectAccessService projects;
-    private final AutonomousSelection selection;
 
     public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper) {
-        this(context, files, mapper, null, null);
+        this(context, files, mapper, null);
     }
 
     public GenerationAuthorizationGate(AgentToolContext context, WorkspaceFileService files, ObjectMapper mapper,
-            ProjectAccessService projects, AutonomousSelection selection) {
+            ProjectAccessService projects) {
         this.context = context;
         this.files = files;
         this.mapper = mapper;
         this.projects = projects;
-        this.selection = selection;
     }
 
     GenerationAuthorizationGate forCall(AgentToolContext bound) {
-        return new GenerationAuthorizationGate(bound, files, mapper, projects, selection);
+        return new GenerationAuthorizationGate(bound, files, mapper, projects);
     }
 
     public record Shot(String nodeId, String key, String type, String modelLabel, Map<String, Object> payload) {
@@ -63,7 +61,6 @@ public final class GenerationAuthorizationGate {
         boolean references = false;
         for (var shot : shots) {
             var payload = shot.payload();
-            context.policy().requireNotDeclined(shot.type(), (String) payload.get("prompt"));
             boolean paths = List.of("images", "videos", "audios", "firstFrame", "lastFrame")
                     .stream().anyMatch(key -> populated(payload.get(key)));
             if (paths) throw new IllegalStateException("请使用画布参考，不能直接提交文件路径");
@@ -73,7 +70,7 @@ public final class GenerationAuthorizationGate {
         return references;
     }
 
-    // 需审批模式不经过自主选模，写入待确认节点前也要排除画布外引用。
+    // 写入待确认节点前排除画布外引用。
     private void requireCurrentSources(List<Shot> shots) {
         var sources = new HashSet<String>();
         for (var shot : shots) {
@@ -106,129 +103,91 @@ public final class GenerationAuthorizationGate {
 
     public List<Map<String, Object>> generate(List<Shot> shots, MediaTaskService tasks) {
         requireEditable(shots);
-        boolean automatic = context.policy().autonomousGeneration();
-        if (checkReferences(shots) && !automatic) requireCurrentSources(shots);
-        var accepted = new ArrayList<Shot>();
-        var results = new LinkedHashMap<String, Map<String, Object>>();
-        var ready = new ArrayList<Shot>();
-        for (var shot : shots) {
-            var selected = shot;
-            if (automatic) {
-                context.policy().requireGeneration(shot.type(), "");
-                if (selection == null) throw new IllegalStateException("无法核对可用模型");
-                var chosen = selection.choose(context.userId(), context.projectId(), context.initialCanvasId(), shot.nodeId(),
-                                shot.type(), mapper.valueToTree(shot.payload()));
-                if (chosen.request() == null) {
-                    results.put(shot.key(), Map.of("status", "未提交", "reasons", List.of(chosen.problem())));
-                    continue;
-                }
-                var payload = mapper.convertValue(chosen.request(), new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
-                var label = chosen.label().isEmpty() ? shot.modelLabel() : chosen.label();
-                selected = new Shot(shot.nodeId(), shot.key(), shot.type(), label, Map.copyOf(payload));
-                if (!chosen.problem().isEmpty()) {
-                    results.put(shot.key(), Map.of("nodeId", shot.nodeId(), "status", "未提交", "reasons", List.of(chosen.problem())));
-                }
-            }
-            accepted.add(selected);
-            if (!results.containsKey(shot.key())) ready.add(selected);
-        }
-        if (accepted.isEmpty()) return List.copyOf(results.values());
-        requireEditable(accepted);
-        var cards = accepted.stream().map(Shot::card).toList();
-        JsonNode saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration", Map.of("shots", cards)));
-        if (!ready.isEmpty()) {
-            var submitted = generatePrepared(ready, tasks, saved.path("fileId").textValue(), saved.path("revision").textValue());
-            var ids = ready.stream().collect(java.util.stream.Collectors.toMap(Shot::key, Shot::nodeId));
-            for (var task : submitted) {
-                String key = task.getIdempotencyKey();
-                results.put(key, Map.of("nodeId", ids.get(key), "status", task.getStatus(),
-                        "files", task.getResultFiles() == null ? List.of() : task.getResultFiles()));
-            }
-        }
-        return shots.stream().map(shot -> results.get(shot.key())).toList();
+        context.policy().requireExecution();
+        if (checkReferences(shots)) requireCurrentSources(shots);
+        var saved = mapper.valueToTree(context.canvasSession().call("prepareGeneration",
+                Map.of("shots", shots.stream().map(Shot::card).toList())));
+        return generatePrepared(shots, tasks, saved.path("fileId").textValue(), saved.path("revision").textValue());
     }
 
-    public List<MediaGenerationTask> generatePrepared(List<Shot> shots, MediaTaskService tasks,
-            String fileId, String revision) {
+    public List<Map<String, Object>> generatePrepared(List<Shot> shots, MediaTaskService tasks,
+                                                       String fileId, String revision) {
         context.policy().requireExecution();
         requireEditable(shots);
-        boolean manual = !context.policy().autonomousGeneration();
         boolean references = checkReferences(shots);
         String path = context.initialCanvasId();
         var confirmed = verify(shots, fileId, revision, null, tasks);
-        var submissions = new ArrayList<Shot>();
+        var nodes = CanvasMentions.validate(confirmed);
+        var links = GenerationPlan.dependencies(nodes, shots.stream().map(Shot::nodeId).toList());
+        var batch = new ArrayList<MediaTaskService.AgentRequest>();
         var cards = new ArrayList<Map<String, Object>>();
         for (var shot : shots) {
-            if (!manual) {
-                String number = files.shotNumber(context.projectId(), path, context.userId(), fileId, revision, shot.nodeId());
-                context.policy().requireGeneration(shot.type(), number);
-            }
-            var preview = preview(shot, fileId, revision, tasks);
+            var dependencies = links.get(shot.nodeId());
             var card = new LinkedHashMap<>(shot.card());
-            var refs = java.util.stream.Stream.of(preview.images(), preview.videos(), preview.audios())
-                    .flatMap(List::stream).map(ref -> ref.name() + " · " + ref.role()).toList();
-            if (!refs.isEmpty()) card.put("references", refs);
-            var payload = payload(shot, fileId, revision);
-            preview.fields().properties().forEach(field -> payload.put(field.getKey(), mapper.convertValue(field.getValue(), Object.class)));
-            submissions.add(new Shot(shot.nodeId(), shot.key(), shot.type(), shot.modelLabel(), Map.copyOf(payload)));
+            card.put("name", CanvasMedia.label(nodes.get(shot.nodeId())));
+            var request = (ObjectNode) mapper.valueToTree(payload(shot, fileId, revision));
+            if (dependencies.isEmpty()) {
+                var preview = tasks.preview(context.userId(), context.projectId(), shot.type(), request);
+                var refs = java.util.stream.Stream.of(preview.images(), preview.videos(), preview.audios())
+                        .flatMap(List::stream).map(ref -> ref.name() + " · " + ref.role()).toList();
+                if (!refs.isEmpty()) card.put("references", refs);
+                request.setAll(preview.fields());
+            } else {
+                card.put("dependsOn", dependencies);
+                var names = new java.util.LinkedHashSet<String>();
+                for (var mention : nodes.get(shot.nodeId()).at("/data/mentions")) {
+                    String id = mention.path("sourceId").textValue();
+                    if (dependencies.contains(id)) continue;
+                    var source = nodes.get(id);
+                    String kind = switch (CanvasMentions.outputOf(source)) {
+                        case "image" -> "参考图";
+                        case "video" -> "参考视频";
+                        case "audio" -> "参考音频";
+                        default -> "参考文本";
+                    };
+                    names.add(CanvasMedia.label(source) + " · " + kind);
+                }
+                if (!names.isEmpty()) card.put("references", List.copyOf(names));
+                request.put("revision", tasks.modelRevision(context.userId(), shot.type(), request));
+                request.put("planDigest", GenerationPlan.deferredDigest(files, context.userId(), context.projectId(),
+                        nodes, shot.nodeId(), dependencies, request.path("revision").asText()));
+            }
             cards.add(card);
+            var target = new MediaTaskService.CanvasTarget(path, fileId, Long.parseLong(revision), shot.nodeId());
+            batch.add(new MediaTaskService.AgentRequest(shot.type(), request, shot.key(), target));
         }
-        if (manual) {
-            String toolId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
-            var answer = context.questionSession().ask(toolId, new QuestionRequest(
-                    "生成确认", "请核对本次生成内容。", List.of("确认生成", "拒绝"), null, cards));
-            if (Boolean.TRUE.equals(answer.skipped()) || !"确认生成".equals(answer.answer())) {
-                shots.forEach(shot -> context.policy().decline(shot.type(), (String) shot.payload().get("prompt")));
-                throw new IllegalStateException("用户未授权，已保留设置，请勿重试");
-            }
-            requireEditable(shots);
-            checkReferences(shots);
-            verify(shots, fileId, revision, null, tasks);
+        context.policy().proposePlan();
+        String toolId = context.activeToolCallIdSupplier() == null ? null : context.activeToolCallIdSupplier().get();
+        var answer = context.questionSession().ask(toolId, new QuestionRequest(
+                "生成计划", "核对后整批提交，受理后可关闭页面。", List.of("确认生成", "拒绝"), null, cards));
+        if (Boolean.TRUE.equals(answer.skipped()) || !"确认生成".equals(answer.answer())) {
+            throw new IllegalStateException("用户未授权，已保留设置，请勿重试");
         }
-        for (int i = 0; i < shots.size(); i++) {
-            var current = preview(shots.get(i), fileId, revision, tasks);
-            var prepared = mapper.valueToTree(submissions.get(i).payload());
-            for (var field : current.fields().properties()) {
-                if (!field.getValue().equals(prepared.path(field.getKey()))) throw changed();
-            }
-        }
-        var jobs = submissions.stream().map(shot -> Map.of("nodeId", shot.nodeId(), "key", shot.key())).toList();
         Runnable check = () -> {
-            context.policy().requireExecution();
             requireEditable(shots);
             if (references && projects != null) projects.authorizeCanvas(context.projectId(), context.userId());
-            if (!manual && !context.policy().autonomousGeneration()) throw changed();
             context.policy().checkConnection();
         };
         check.run();
+        verify(shots, fileId, revision, confirmed, tasks);
+        for (var item : batch) {
+            if (!item.payload().has("planDigest")) {
+                var preview = tasks.preview(context.userId(), context.projectId(), item.type(), item.payload());
+                preview.verify(item.payload());
+            }
+        }
+        var jobs = shots.stream().map(shot -> Map.of("nodeId", shot.nodeId(), "key", shot.key())).toList();
         JsonNode saved = mapper.valueToTree(context.canvasSession().call("checkGeneration",
                 Map.of("fileId", fileId, "revision", revision, "jobs", jobs)));
-        if (!fileId.equals(saved.path("fileId").textValue())) throw changed();
-        if (!revision.equals(saved.path("revision").textValue())) throw changed();
+        if (!fileId.equals(saved.path("fileId").textValue()) || !revision.equals(saved.path("revision").textValue())) {
+            throw changed();
+        }
         verify(shots, fileId, revision, confirmed, tasks);
-        var batch = new ArrayList<MediaTaskService.AgentRequest>();
-        for (var shot : submissions) {
-            ObjectNode payload = mapper.valueToTree(shot.payload());
-            payload.withObjectProperty("canvasInput").put("revision", revision);
-            var target = new MediaTaskService.CanvasTarget(path, fileId, Long.parseLong(revision), shot.nodeId());
-            batch.add(new MediaTaskService.AgentRequest(shot.type(), payload, shot.key(), target));
-        }
-        var submitted = tasks.submitAgentBatch(context.userId(), context.projectId(), batch, check,
+        var plan = tasks.submitAgentBatch(context.userId(), context.projectId(), batch, check,
                 committed -> context.canvasSession().call("canvasCommitted",
-                        Map.of("expected", revision, "committed", committed, "generation", true)), () -> {
-            try {
-                if (!fileId.equals(files.stat(context.projectId(), path, context.userId()).id())) throw changed();
-                check.run();
-            } catch (IllegalStateException | IOException ex) {
-                throw new BusinessException(499, "对话已停止或本次授权已失效，未提交生成", null);
-            }
-        });
-        for (var task : submitted) {
-            if (task.getServiceKey() != null) context.policy().onStop(() -> tasks.cancelQueuedAgent(context.userId(), task));
-        }
-        var results = submitted.stream().map(task -> tasks.awaitAgentTask(context.userId(), task.getId())).toList();
-        context.canvasSession().call("generationBatchSettled", Map.of("nodeIds", shots.stream().map(Shot::nodeId).toList()));
-        return results;
+                        Map.of("expected", revision, "committed", committed, "generation", true)));
+        return shots.stream().map(shot -> Map.<String,Object>of("nodeId", shot.nodeId(), "planId", plan,
+                "status", links.get(shot.nodeId()).isEmpty() ? "accepted" : "waiting")).toList();
     }
 
     private Map<String, Object> payload(Shot shot, String fileId, String revision) {
@@ -237,10 +196,6 @@ public final class GenerationAuthorizationGate {
         payload.put("canvasInput", Map.of("path", context.initialCanvasId(), "fileId", fileId,
                 "revision", revision, "nodeId", shot.nodeId()));
         return payload;
-    }
-
-    com.toonflow.server.media.service.CanvasPreview preview(Shot shot, String fileId, String revision, MediaTaskService tasks) {
-        return tasks.preview(context.userId(), context.projectId(), shot.type(), mapper.valueToTree(payload(shot, fileId, revision)));
     }
 
     private JsonNode verify(List<Shot> shots, String fileId, String revision, JsonNode original, MediaTaskService tasks) {

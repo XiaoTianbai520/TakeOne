@@ -41,7 +41,7 @@ it("在发送前提示超限图片，视频附件不套用对话图片的限制"
   expect(localFile(clip).kind).toBe("media");
 });
 
-describe("Conversation 对话内审批切换、子助手确认与停止交互", () => {
+describe("Conversation 生成计划、子助手确认与停止交互", () => {
   beforeEach(() => {
     // jsdom 缺少 ResizeObserver / matchMedia 时提供最小垫片供虚拟列表与 Ant Design X 挂载。
     if (!globalThis.ResizeObserver) {
@@ -76,14 +76,10 @@ describe("Conversation 对话内审批切换、子助手确认与停止交互", 
     vi.restoreAllMocks();
   });
 
-  it("输入框旁展示审批模式切换，切换自主模式提示费用且不自动批准待确认卡，且不存在旧自主任务界面", async () => {
+  it("不展示审批模式开关，子助手生成仍绑定主对话确认", async () => {
     const requests: { method?: string; url?: string; data?: unknown }[] = [];
     vi.spyOn(api, "request").mockImplementation(async config => {
       requests.push({ method: config.method, url: config.url, data: config.data });
-      if (config.url === "/api/agent/approval-mode" && config.method === "PATCH") {
-        const body = config.data as { approvalMode: string };
-        return ok({ approvalMode: body.approvalMode });
-      }
       if (config.url === "/api/agent/answer" && config.method === "POST") {
         return ok({ answer: "确认生成" });
       }
@@ -95,7 +91,6 @@ describe("Conversation 对话内审批切换、子助手确认与停止交互", 
     assistant.update("main.jsonl", {
       file: "main.jsonl",
       name: "分镜对话",
-      approvalMode: "required",
       running: true,
       runId: "run-999",
       subAgents: [{ file: "sub.jsonl", parentFile: "main.jsonl", name: "分镜子助手", task: "出图", status: "inputRequired" }],
@@ -186,39 +181,20 @@ describe("Conversation 对话内审批切换、子助手确认与停止交互", 
       expect(screen.queryByText(/仅授权本次任务|启动自主任务|追加并继续|停止自主任务/)).toBeNull();
       expect(screen.queryByLabelText("图片次数")).toBeNull();
 
-      // 输入框旁存在审批模式切换器，默认「需审批」
-      const switcher = screen.getByRole("button", { name: "切换审批模式" });
-      expect(switcher.textContent).toContain("需审批");
+      expect(screen.queryByRole("button", { name: "切换审批模式" })).toBeNull();
 
       // 子助手的待确认卡在主对话中内联可见
       const cards = screen.getAllByRole("region", { name: "生成确认" });
       expect(cards.some(card => card.textContent?.includes("子助手 · 分镜子助手"))).toBe(true);
 
-      // 打开菜单检查两种模式说明（含费用、切回/停止、删除与私人分享仍需确认）
-      fireEvent.click(switcher);
-      const autonomousOption = await screen.findByRole("menuitemradio", { name: /自主模式/ });
-      expect(autonomousOption.textContent).toContain("费用");
-      expect(autonomousOption.textContent).toContain("删除");
-      expect(autonomousOption.textContent).toContain("分享");
-
-      // 切换到自主模式：仅调用 PATCH，绝不自动批准待确认卡，也不发起 POST /api/agent
-      fireEvent.click(autonomousOption);
-      await waitFor(() => {
-        expect(switcher.textContent).toContain("自主模式");
-      });
-      expect(requests).toEqual([{
-        method: "PATCH",
-        url: "/api/agent/approval-mode",
-        data: { projectId: 15, sessionFile: "main.jsonl", approvalMode: "autonomous" },
-      }]);
+      expect(requests).toEqual([]);
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(assistant.store.getState().answers["call-main-1"]).toBeUndefined();
       expect(assistant.store.getState().answers["call-sub-2"]).toBeUndefined();
-      expect(screen.getByText(/持续生成可能产生供应商费用/)).toBeTruthy();
 
-      // 点击子助手确认卡的「确认生成」时仍携带主对话 sessionFile
+      // 点击子助手确认卡的「开始全部生成」时仍携带主对话 sessionFile
       const subCard = screen.getAllByRole("region", { name: "生成确认" }).find(c => c.textContent?.includes("分镜子助手"))!;
-      const approveSub = Array.from(subCard.querySelectorAll("button")).find(b => b.textContent?.includes("确认生成"))!;
+      const approveSub = Array.from(subCard.querySelectorAll("button")).find(b => b.textContent?.includes("开始全部生成"))!;
       fireEvent.click(approveSub);
       await waitFor(() => {
         expect(requests.some(r => r.url === "/api/agent/answer")).toBe(true);
@@ -247,11 +223,11 @@ describe("Conversation 对话内审批切换、子助手确认与停止交互", 
     }
   });
 
-  it("新建对话重置审批模式为默认需审批，切入运行中的子对话仍可直接停止执行", async () => {
+  it("新建对话不再选择模式，切入运行中的子对话仍可直接停止执行", async () => {
     const stopPayloads: unknown[] = [];
     vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/create") {
-        return ok({ file: "fresh.jsonl", name: "新对话", messages: [], approvalMode: "required" });
+        return ok({ file: "fresh.jsonl", name: "新对话", messages: [] });
       }
       if (config.url === "/api/agent/stop" && config.method === "POST") {
         stopPayloads.push(config.data);
@@ -264,7 +240,6 @@ describe("Conversation 对话内审批切换、子助手确认与停止交互", 
     assistant.update("main.jsonl", {
       file: "main.jsonl",
       name: "自主对话",
-      approvalMode: "autonomous",
       running: true,
       runId: "run-parent-7",
       subAgents: [{ file: "sub.jsonl", parentFile: "main.jsonl", name: "编剧", task: "写戏", status: "running" }],
@@ -296,10 +271,11 @@ describe("Conversation 对话内审批切换、子助手确认与停止交互", 
         expect(stopPayloads).toEqual([{ projectId: 15, sessionFile: "main.jsonl", runId: "run-parent-7" }]);
       });
 
-      // 新建对话后回到默认需审批
+      // 新建对话后仍无审批开关
       fireEvent.click(screen.getByRole("button", { name: "新建对话" }));
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: "切换审批模式" }).textContent).toContain("需审批");
+        expect(assistant.store.getState().active).toBe("fresh.jsonl");
+        expect(screen.queryByRole("button", { name: "切换审批模式" })).toBeNull();
       });
       expect(screen.queryByRole("button", { name: "本次选材" })).toBeNull();
     } finally {

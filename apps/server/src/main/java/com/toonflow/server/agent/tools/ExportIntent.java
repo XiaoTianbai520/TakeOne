@@ -22,20 +22,7 @@ final class ExportIntent {
                     + "(?:the\\s+|this\\s+|a\\s+)?(?:current\\s+|final\\s+)?"
                     + "(?:movie|videos?|cut|edit)(?: to (?:the )?canvas)?[.!\\s]*$)");
 
-    private static final Pattern EXPORT = Pattern.compile("拼接|导出|合成|(?i:\\b(?:export|compose|splice|composition)\\b)");
-
     private ExportIntent() {}
-
-    /** “重试导出视频”中的视频不是生成目标。“生成图片并导出视频”仍然只生成图片。 */
-    static String generationClause(String clause) {
-        var action = ACTION.matcher(clause);
-        String before = action.find() ? clause.substring(0, action.start()) : clause;
-        return mentionsExport(before) ? "" : before;
-    }
-
-    static boolean mentionsExport(String text) {
-        return EXPORT.matcher(text).find();
-    }
 
     static boolean requested(String text) {
         text = NO_GENERATION.matcher(text).replaceFirst("");

@@ -11,11 +11,23 @@ import type { AgentAttachment, AgentMessage, AgentToolCall } from "@/lib/agentTy
 import { readCanvasText, type PrivateMarkdownRef } from "@/lib/canvasText";
 import { TextTransferDialog } from "../markdown/transferDialog";
 import { errorText } from "../session";
-import { ApprovalModePicker } from "./approvalMode";
 import { ModelPicker, useTextModels } from "./modelPicker";
+import { PlanProgress } from "./planProgress";
 import { Delivery } from "./delivery";
 import { Question } from "./question";
-import { normalizeApprovalMode, type Assistant, type Thread } from "./runtime";
+import { type Assistant, type Thread } from "./runtime";
+
+function acceptedPlan(result?: string) {
+  if (!result) return false;
+  try {
+    // AgentScope 对返回字符串的工具再包一层 JSON。
+    const value = JSON.parse(result);
+    const data = typeof value === "string" ? JSON.parse(value) : value;
+    const items = Array.isArray(data) ? data : [data];
+    return items.length > 0 && items.every(item => typeof item?.planId === "string"
+      && typeof item.nodeId === "string" && ["accepted", "waiting"].includes(item.status));
+  } catch { return false; }
+}
 
 function HistoryMenu({ assistant }: { assistant: Assistant }) {
   const history = useStore(assistant.store, state => state.history);
@@ -26,7 +38,6 @@ function HistoryMenu({ assistant }: { assistant: Assistant }) {
         {history.map(item => <Dropdown.Item key={item.file} id={item.file} textValue={item.name}
           onAction={() => void assistant.select(item.file)}>
           <span className="truncate">{item.name}</span>
-          {item.approvalMode === "autonomous" && <span className="rounded px-1 text-[10px] text-[var(--warning)]">自主</span>}
           <span className="ml-auto text-xs text-muted">{item.messageCount} 条</span>
         </Dropdown.Item>)}
       </Dropdown.Menu>
@@ -129,6 +140,9 @@ const Message = memo(function Message({ message, assistant, sessionFile }: {
             if (status === "running" && tool.question) {
               return <Question key={tool.question.callId} assistant={assistant} prompt={tool.question} sessionFile={sessionFile} />;
             }
+            if (status === "success" && tool.name.startsWith("generate") && acceptedPlan(tool.result)) {
+              return <p key={part.id} role="status" className="text-sm">生成计划已受理，可关闭页面。进度和结果会保存在画布中。</p>;
+            }
             return <div key={part.id} className="space-y-2"><details className="rounded-xl border border-border p-3 text-sm" open={status === "error"}>
               <summary className="cursor-pointer">{tool.name === "askUser" ? "追问" : tool.name} · {{
                 running: "执行中", success: "已完成", interrupted: "已中断", error: "失败",
@@ -210,7 +224,6 @@ function latestSubAgentTool(child?: Thread) {
 function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread }) {
   const models = useTextModels();
   const model = thread.modelId ? models.find(item => item.modelId === thread.modelId && item.providerId === thread.providerId) : models[0];
-  const approvalMode = normalizeApprovalMode(thread.approvalMode);
   const prompt = thread.draft ?? "";
   const enclosures = thread.enclosures ?? [];
   const files = useAttachments(assistant.projectId, enclosures, next => assistant.update(thread.file, { enclosures: next }),
@@ -224,23 +237,14 @@ function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread 
       providerId: model.providerId,
       modelId: model.modelId,
       thinkingLevel: thread.thinkingLevel,
-      approvalMode,
     });
   };
   return <section {...files.handlers} className="p-4 pt-1">
     {thread.problem && <p role="alert" className="mb-1 text-xs text-danger">{thread.problem}</p>}
-    {approvalMode === "autonomous" && <p className="mb-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-surface)] px-2.5 py-1.5 text-xs text-muted">
-      自主模式：持续生成可能产生供应商费用，可随时切回「需审批」或停止；永久删除与私人分享仍须本人确认。
-    </p>}
     {thread.preparing ? <div className="flex items-center justify-between">
       <span role="status" className="text-xs text-muted">正在准备附件…</span>
       <Button variant="ghost" size="sm" onPress={assistant.cancelAttachments}>取消发送</Button>
     </div> : <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-      <ApprovalModePicker
-        mode={approvalMode}
-        disabled={thread.switchingMode || thread.preparing}
-        onChange={next => void assistant.setApprovalMode(thread.file, next)}
-      />
       <ModelPicker model={model} models={models} disabled={thread.running} choose={choice => assistant.update(thread.file, choice)} />
       {thread.running && <span role="status" className="ml-auto">{thread.recovering || "正在执行…"}</span>}
     </div>}
@@ -262,6 +266,7 @@ export function Conversation({ assistant, close, focusRequest }: { focusRequest?
   const { active, threads, busy, error } = useStore(assistant.store);
   const thread = threads[active];
   const handled = useRef(0);
+  const editor = useContext(EditorContext);
   useLayoutEffect(() => {
     if (busy || thread.preparing || !focusRequest || handled.current === focusRequest) return;
     if (thread.parentFile) {
@@ -283,12 +288,13 @@ export function Conversation({ assistant, close, focusRequest }: { focusRequest?
   } }}>
     <header className="ws-side-head"><Sparkles size={15} />
       <h2 className="mr-auto truncate font-medium">{thread.file ? thread.name : "TakeOne 助手"}</h2>
-      <span title="新建对话（审批模式将重置为「需审批」）">
+      <span title="新建对话">
         <Button variant="ghost" isDisabled={busy || thread.preparing} isIconOnly aria-label="新建对话" onPress={() => void assistant.select()}><Plus size={17} /></Button>
       </span>
       {!thread.preparing && <HistoryMenu assistant={assistant} />}
       <Button variant="ghost" isIconOnly aria-label="收起助手" onPress={close}><X size={16} /></Button>
     </header>
+    {editor?.fileId && <PlanProgress key={editor.fileId} owner={assistant.userId} />}
     {error && <p role="alert" className="m-3 text-danger">{error}<Button onPress={() => void assistant.start()}>重试</Button></p>}
     {busy ? <p role="status" className="p-4 text-muted">正在加载对话…</p> : <>
       <Messages assistant={assistant} thread={thread} key={active} />

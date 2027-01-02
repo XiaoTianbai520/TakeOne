@@ -121,11 +121,10 @@ public class AgentNdjsonEmitter implements AutoCloseable {
         return writeFrame(payload, true);
     }
 
-    public void emitSession(String sessionFile, String approvalMode, String runId) {
+    public void emitSession(String sessionFile, String runId) {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("type", "session");
         event.put("file", sessionFile);
-        event.put("approvalMode", approvalMode);
         event.put("runId", runId);
         emit(event);
     }

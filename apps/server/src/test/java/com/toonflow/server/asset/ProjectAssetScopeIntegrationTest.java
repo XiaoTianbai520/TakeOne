@@ -119,13 +119,11 @@ class ProjectAssetScopeIntegrationTest extends AbstractServerIntegrationTest {
         assertThat(account.request("PUT", "/api/settings/save", settings).status()).isEqualTo(400);
         assertThat(account.request("GET", "/api/settings/get", null).data().at("/personalization/assetSearch")
                 .isMissingNode()).isTrue();
-        for (String mode : List.of("required", "autonomous")) {
-            var message = Map.of("projectId", project, "prompt", "从库里找一张图片", "providerId", "test",
-                    "modelId", "demo", "approvalMode", mode, "searchGrant", Map.of("uploads", "all"));
-            var rejected = account.request("POST", "/api/agent", message);
-            assertThat(rejected.status()).isEqualTo(400);
-            assertThat(rejected.raw()).contains("searchGrant");
-        }
+        var message = Map.of("projectId", project, "prompt", "从库里找一张图片", "providerId", "test",
+                "modelId", "demo", "searchGrant", Map.of("uploads", "all"));
+        var rejected = account.request("POST", "/api/agent", message);
+        assertThat(rejected.status()).isEqualTo(400);
+        assertThat(rejected.raw()).contains("searchGrant");
     }
 
     @Test

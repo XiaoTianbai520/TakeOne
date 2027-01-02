@@ -106,7 +106,7 @@ public class GenerationRequests {
             if (concurrent != null) return replay(access,id,initial,concurrent);
             throw failure;
         }
-        execute(work,false,() -> {},revisionId -> {},null);
+        execute(work,false,() -> {},revisionId -> {});
         return status(access,id);
     }
 
@@ -116,17 +116,60 @@ public class GenerationRequests {
         return status(access,id);
     }
 
-    List<MediaGenerationTask> agent(long user,long project,List<AgentRequest> batch,Runnable verify,java.util.function.Consumer<String> registered,Runnable dispatch) {
+    UUID agent(long user,long project,List<AgentRequest> batch,Runnable verify,java.util.function.Consumer<String> registered) {
         verify.run();
         var ref = batch.getFirst().target();
         var target = new Canvas(project,ref.path(),ref.fileId(),Long.toString(ref.revision()));
-        return execute(register(user,target,batch,true),true,verify,registered,dispatch);
+        var work = register(user,target,batch,true);
+        execute(work,true,verify,registered);
+        return work.getFirst().row().batch();
+    }
+
+    void requireActive(long owner) {
+        if (!store.active(owner)) throw new BusinessException(403, "账号已停用", null);
+    }
+
+    boolean confirmed(MediaGenerationTask task) {
+        return store.confirmed(task.getUserId(), task.getId());
+    }
+
+    public List<GenerationPlan.Item> plans(ProjectAccess access, String fileId) {
+        return store.plans(access.userId(), access.projectId(), fileId);
+    }
+
+    public void cancelRemaining(ProjectAccess access, String fileId, UUID planId) {
+        tx.executeWithoutResult(status -> {
+            var plan = store.plan(access.userId(),access.projectId(),fileId,planId);
+            if (plan.isEmpty()) throw new BusinessException(404,"未找到生成计划",null);
+            var locked = files.lockGeneration(plan.getFirst().canvas(null),access.userId());
+            boolean changed = false;
+            for (var seen : plan) {
+                var row = store.find(access.userId(),seen.key(),true);
+                if ("waiting".equals(row.state())) {
+                    changed |= finishWithoutTask(locked,row,"cancelled");
+                } else if (row.task()!=null) {
+                    tasks.cancelPendingPlanItem(access.userId(),row.task());
+                }
+            }
+            if (changed) files.saveGeneration(locked,access.userId());
+        });
+    }
+
+    boolean finishWithoutTask(LockedCanvas canvas, Row row, String reason) {
+        boolean attached = bound(canvas,row);
+        if (attached) {
+            var data = (ObjectNode) CanvasMentions.validate(canvas.document()).get(row.node()).get("data");
+            data.remove("generation");
+        }
+        store.finishWaiting(row,null,reason);
+        return attached;
     }
 
     private List<Work> register(long owner,Canvas target,List<AgentRequest> batch,boolean agent) {
         return tx.execute(ignored -> {
             var locked = files.lockGeneration(target,owner);
             var nodes = CanvasMentions.validate(locked.document());
+            var links = GenerationPlan.dependencies(nodes,batch.stream().map(r -> r.target().nodeId()).toList());
             var inputs = new ArrayList<String>();
             for (String id : batch.stream().map(AgentRequest::key).sorted().toList()) {
                 store.reserve(owner,key(id));
@@ -138,10 +181,15 @@ public class GenerationRequests {
                         || ref.revision()!=Long.parseLong(target.revision())) throw conflict();
                 var node = nodes.get(ref.nodeId());
                 if (node == null) throw conflict();
-                var input = CanvasInput.resolve(files,json,owner,target.projectId(),request.type(),request.payload());
-                var preview = tasks.preview(owner,target.projectId(),request.type(),request.payload(),input);
-                preview.verify(request.payload());
-                inputs.add(GenerationContent.fingerprint(input,preview));
+                if (agent && !links.get(ref.nodeId()).isEmpty()) {
+                    if (!request.payload().path("planDigest").isTextual()) throw conflict();
+                    inputs.add(request.payload().get("planDigest").textValue());
+                } else {
+                    var input = CanvasInput.resolve(files,json,owner,target.projectId(),request.type(),request.payload());
+                    var preview = tasks.preview(owner,target.projectId(),request.type(),request.payload(),input);
+                    preview.verify(request.payload());
+                    inputs.add(GenerationContent.fingerprint(input,preview));
+                }
                 var data = (ObjectNode)node.get("data");
                 if (data.has("generation")) {
                     try {
@@ -157,7 +205,7 @@ public class GenerationRequests {
                 var node = request.target().nodeId();
                 var row = store.insert(owner,request.key(),target,node,request.type(),media.markerId(target.fileId(),node),
                         group,GenerationContent.digest(request.payload()),inputs.get(work.size()),
-                        GenerationContent.settings(nodes.get(node)));
+                        GenerationContent.settings(nodes.get(node)),links.get(node));
                 ObjectNode payload = request.payload().deepCopy();
                 payload.withObjectProperty("canvasInput").put("revision",revision);
                 work.add(new Work(row,payload));
@@ -166,7 +214,7 @@ public class GenerationRequests {
         });
     }
 
-    private List<MediaGenerationTask> execute(List<Work> work,boolean agent,Runnable verify,java.util.function.Consumer<String> registered,Runnable dispatch) {
+    private void execute(List<Work> work,boolean agent,Runnable verify,java.util.function.Consumer<String> registered) {
         var first = work.getFirst().row();
         var heartbeatTask = heartbeat.scheduleAtFixedRate(() -> {
             try { store.renew(first); }
@@ -176,22 +224,33 @@ public class GenerationRequests {
         },20,20,TimeUnit.SECONDS);
         try {
             registered.accept(first.revision());
-            return tx.execute(ignored -> {
+            tx.executeWithoutResult(ignored -> {
                 verify.run();
+                if (agent) requireActive(first.owner());
                 var locked = files.lockGeneration(first.canvas(first.revision()),first.owner());
                 var requests = new ArrayList<AgentRequest>();
+                var nodes = CanvasMentions.validate(locked.document());
+                var ready = new ArrayList<Row>();
                 for (var item : work) {
                     var r = item.row();
                     if (!bound(locked,r) || !settingsMatch(locked,r)) throw conflict();
+                    if (agent && !r.dependencies().isEmpty()) {
+                        String revision = tasks.modelRevision(r.owner(),r.type(),item.payload());
+                        if (!r.input().equals(GenerationPlan.deferredDigest(files,r.owner(),r.project(),
+                                nodes,r.node(),r.dependencies(),revision))) throw conflict();
+                        store.waitFor(r);
+                        continue;
+                    }
+                    ready.add(r);
                     var input = CanvasInput.resolve(files,json,r.owner(),r.project(),r.type(),item.payload());
                     var preview = tasks.preview(r.owner(),r.project(),r.type(),item.payload(),input);
                     if (!r.input().equals(GenerationContent.fingerprint(input,preview))) throw conflict();
                     requests.add(new AgentRequest(r.type(),item.payload(),r.key(),
                             new CanvasTarget(r.path(),r.file(),Long.parseLong(r.revision()),r.node())));
                 }
-                var result = tasks.submitRegistered(first.owner(),first.project(),requests,agent,verify,dispatch);
-                for (int i=0;i<work.size();i++) store.accept(work.get(i).row(),result.get(i).getId());
-                return result;
+                var result = tasks.submitRegistered(first.owner(),first.project(),requests,agent,verify);
+                for (int i=0;i<ready.size();i++) store.accept(ready.get(i),result.get(i).getId());
+                if (agent) store.confirm(first);
             });
         } catch (RuntimeException failure) {
             boolean interrupted = Thread.interrupted();
@@ -213,7 +272,7 @@ public class GenerationRequests {
         } finally { heartbeatTask.cancel(false); }
     }
 
-    private boolean bound(LockedCanvas locked, Row row) {
+    boolean bound(LockedCanvas locked, Row row) {
         var node = CanvasMentions.validate(locked.document()).get(row.node());
         return node != null && row.type().equals(CanvasMentions.outputOf(node))
                 && row.owner()==node.at("/data/generation/owner").asLong()
@@ -221,13 +280,31 @@ public class GenerationRequests {
                 && row.marker().equals(media.markerId(row.file(),row.node()));
     }
 
-    private boolean settingsMatch(LockedCanvas locked, Row row) {
+    boolean settingsMatch(LockedCanvas locked, Row row) {
         var node = CanvasMentions.validate(locked.document()).get(row.node());
         return row.settings().equals(GenerationContent.settings(node));
     }
 
     private ObjectNode rebuild(Row row, LockedCanvas locked) {
         if (!settingsMatch(locked,row)) return null;
+        var body = draft(row,locked);
+        if (body == null) return null;
+        var target = locked.identity();
+        var input = CanvasInput.expand(files,row.owner(),row.project(),row.file(),target.revision(),
+                locked.document(),row.node(),row.type());
+        var preview = tasks.preview(row.owner(),row.project(),row.type(),body,input);
+        if (!row.input().equals(GenerationContent.fingerprint(input,preview))) return null;
+        media.verifySources(row.file(),input.sources());
+        for (var group : List.of(preview.images(),preview.videos(),preview.audios())) {
+            for (var ref : group) {
+                var file = ref.file();
+                media.resolve(row.project(),row.file(),ref.sourceId(),file.resultId(),file.version());
+            }
+        }
+        return body.setAll(preview.fields());
+    }
+
+    ObjectNode draft(Row row, LockedCanvas locked) {
         var target = locked.identity();
         var node = CanvasMentions.validate(locked.document()).get(row.node());
         var data = node.get("data");
@@ -239,19 +316,7 @@ public class GenerationRequests {
         body.putObject("canvasInput").put("path",target.path()).put("fileId",row.file())
                 .put("revision",target.revision()).put("nodeId",row.node());
         if (!data.has("providerId") || data.path("prompt").asText().isBlank()) return null;
-        var input = CanvasInput.expand(files,row.owner(),row.project(),row.file(),target.revision(),
-                locked.document(),row.node(),row.type());
-        var preview = tasks.preview(row.owner(),row.project(),row.type(),body,input);
-        if (!row.input().equals(GenerationContent.fingerprint(input,preview))) return null;
-        // 绑定匹配还不能证明原件可读。暂时读不到时不要轮换尝试。
-        media.verifySources(row.file(),input.sources());
-        for (var group : List.of(preview.images(),preview.videos(),preview.audios())) {
-            for (var ref : group) {
-                var file = ref.file();
-                media.resolve(row.project(),row.file(),ref.sourceId(),file.resultId(),file.version());
-            }
-        }
-        return body.setAll(preview.fields());
+        return body;
     }
 
     public View retry(ProjectAccess access,String id,JsonNode body) {
@@ -271,7 +336,7 @@ public class GenerationRequests {
             store.postpone(seen);
             return status(access,id);
         }
-        if (work!=null) execute(List.of(work),false,() -> {},revisionId -> {},null);
+        if (work!=null) execute(List.of(work),false,() -> {},revisionId -> {});
         return status(access,id);
     }
 
@@ -313,11 +378,12 @@ public class GenerationRequests {
             long writer = store.inspectionWriter(seen);
             var locked = files.lockGeneration(seen.canvas(null),writer);
             var row = store.find(seen.owner(),seen.key(),true);
-            if (row.finished() || row.attempt()!=seen.attempt() || !row.marker().equals(seen.marker())
+            if (row.finished() || "waiting".equals(row.state()) || row.attempt()!=seen.attempt() || !row.marker().equals(seen.marker())
                     || row.active() && !stopped) return;
             // 已受理关联和任务原子提交。出现孤立任务时停止清理，避免重复派发。
             if (store.hasTask(row.owner(),row.key())) throw conflict();
-            if (discard || row.discarded() || writer!=row.owner() || row.expired() || !bound(locked,row) || rebuild(row,locked)==null) {
+            // 下游缺少本批作品，受理失败后不能降级成允许单独重试的普通请求。
+            if (discard || !row.dependencies().isEmpty() || row.discarded() || writer!=row.owner() || row.expired() || !bound(locked,row) || rebuild(row,locked)==null) {
                 clear(locked,row,writer);
             } else store.finishInspection(row,"retryable");
         });

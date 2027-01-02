@@ -140,26 +140,33 @@ public class MediaTaskService {
 
     public record AgentRequest(String type, JsonNode payload, String key, CanvasTarget target) {}
 
-    public List<MediaGenerationTask> submitAgentBatch(long user, long project, List<AgentRequest> batch,
-                                                     Runnable verify, java.util.function.Consumer<String> registered, Runnable beforeDispatch) {
-        return recovery.getObject().agent(user, project, batch, verify, registered, beforeDispatch);
+    public java.util.UUID submitAgentBatch(long user, long project, List<AgentRequest> batch,
+            Runnable verify, java.util.function.Consumer<String> registered) {
+        return recovery.getObject().agent(user, project, batch, verify, registered);
+    }
+
+    public String modelRevision(long user, String type, JsonNode request) {
+        var target = workflow(user, type, request);
+        return target == null ? providerEngine.revision(user, request.path("providerId").asText())
+                : target.version().getId();
     }
 
     /** 一次批准的各镜先在同一版本锁内冻结。提交事务成功后才并行派发，首个回执不能使同批其他镜头过期。 */
     @org.springframework.transaction.annotation.Transactional
     public List<MediaGenerationTask> submitRegistered(long userId, long projectId, List<AgentRequest> requests, boolean agent,
-                                                     Runnable verify, Runnable beforeDispatch) {
+                                                     Runnable verify) {
         List<CreatedTask> created = new ArrayList<>();
         for (var request : requests) {
             validateTypeAndModel(request.type(), request.payload());
             created.add(createTaskRow(userId, projectId, request.type(), request.payload(), request.key(),
                     agent ? SOURCE_AGENT : SOURCE_CANVAS, request.target(), verify));
         }
-        verify.run();
         org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                 new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override public void beforeCommit(boolean readOnly) { verify.run(); }
+
                     @Override public void afterCommit() {
-                        for (var item : created) dispatch(item, beforeDispatch);
+                        for (var item : created) dispatch(item, dispatchCheck(item.task()));
                     }
                 });
         return created.stream().map(CreatedTask::task).toList();
@@ -186,6 +193,18 @@ public class MediaTaskService {
                 cleanSource, target, verifyInputs);
         dispatch(created, beforeDispatch);
         return created.task();
+    }
+
+    private Runnable dispatchCheck(MediaGenerationTask task) {
+        if (!SOURCE_AGENT.equals(task.getTaskSource())) return null;
+        return () -> {
+            recovery.getObject().requireActive(task.getUserId());
+            delivery.authorize(task);
+            String revision = modelRevision(task.getUserId(), task.getMediaType(), task.getRequestPayload());
+            if (!revision.equals(task.getRequestPayload().path("revision").textValue())) {
+                throw new BusinessException(409, "模型设置已更新，请重新确认", null);
+            }
+        };
     }
 
     private void dispatch(CreatedTask created, Runnable beforeDispatch) {
@@ -351,27 +370,6 @@ public class MediaTaskService {
 
     public boolean canRetry(long user, long project, String path, String fileId, String nodeId) throws IOException {
         return delivery.retryable(user, project, path, fileId, nodeId);
-    }
-
-    public void cancelQueuedAgent(long userId, MediaGenerationTask task) {
-        if (task.getUserId() == userId && SOURCE_AGENT.equals(task.getTaskSource())
-                && queueManager.tryCancelQueued(task.getServiceKey(), task.getId())) {
-            casCancelPendingTask(task.getId(), userId, task.getProgress(), "对话已停止，未提交至 ComfyUI");
-        }
-    }
-
-    /** 助手只等待已经幂等入队的任务。对话中断后仍可用原键恢复，不重发生成请求。 */
-    public MediaGenerationTask awaitAgentTask(long userId, String taskId) {
-        while (true) {
-            MediaGenerationTask task = getTask(userId, taskId);
-            if (isTerminalStatus(task.getStatus())) return task;
-            try {
-                Thread.sleep(350);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                throw new BusinessException(499, "已停止等待，请在对应媒体节点查看结果", null);
-            }
-        }
     }
 
     /** 查询单个任务状态与结果（严格按 userId 隔离，非本人任务一律 404）。 */
@@ -577,7 +575,7 @@ public class MediaTaskService {
      * <ul>
      *   <li>{@code submitting}（崩溃在提交至 ComfyUI 与落库 prompt_id 之间）：直接标记 failed，严禁自动重复提交；</li>
      *   <li>{@code running}（已落库 external_task_id）：优先插队到对应 service_key 串行队列执行 /history 与 /queue 对账；</li>
-     *   <li>{@code pending}（尚未提交）：对话授权随流结束，其他任务按创建时间重新入队。</li>
+     *   <li>{@code pending}（尚未提交）：仅恢复普通任务和已完整受理的生成计划。</li>
      * </ul>
      */
     @EventListener(ApplicationReadyEvent.class)
@@ -623,7 +621,7 @@ public class MediaTaskService {
                     runningToRecover.add(each);
                 }
             } else if ("pending".equals(status)) {
-                if (SOURCE_AGENT.equals(each.getTaskSource())) {
+                if (SOURCE_AGENT.equals(each.getTaskSource()) && !recovery.getObject().confirmed(each)) {
                     updateTerminalIfActive(each.getId(), each.getUserId(), "cancelled", null, null, null,
                             "对话已结束，未提交生成", "confirmed", null);
                 } else {
@@ -640,7 +638,7 @@ public class MediaTaskService {
                     handle -> reconcileRunningComfyUiTask(taskId, userId, handle));
         }
         for (MediaGenerationTask each : pendingToRecover) {
-            enqueueComfyUiPendingTask(each, null);
+            enqueueComfyUiPendingTask(each, dispatchCheck(each));
         }
     }
 
@@ -1487,6 +1485,20 @@ public class MediaTaskService {
             if (wasInterrupted) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    // 只取消尚未出队的任务。队列取出时会再次核对状态，事务回滚也不能误删队列项。
+    void cancelPendingPlanItem(long user, String taskId) {
+        var task = getTaskOrNull(user,taskId);
+        if (task != null && isQueuedComfyUiTask(task) && "pending".equals(task.getStatus())
+                && casCancelPendingTask(taskId,user,0,"已取消计划中的排队任务") == 1) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() {
+                            queueManager.tryCancelQueued(task.getServiceKey(),taskId);
+                        }
+                    });
         }
     }
 

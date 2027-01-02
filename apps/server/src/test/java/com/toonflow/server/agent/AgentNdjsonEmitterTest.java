@@ -30,7 +30,7 @@ class AgentNdjsonEmitterTest {
     void emitsAllAgentEventsMatchingFrontendProtocol() throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (AgentNdjsonEmitter emitter = new AgentNdjsonEmitter(out, MAPPER, null, 0)) {
-            emitter.emitSession("sess-123.jsonl", "required", "run-1");
+            emitter.emitSession("sess-123.jsonl", "run-1");
             emitter.emitAccepted();
             emitter.emitUserMessage("u-1", "你好", List.of(Map.of("name", "a.png")), null);
             emitter.emitThinkingDelta("t-1", "思考中");

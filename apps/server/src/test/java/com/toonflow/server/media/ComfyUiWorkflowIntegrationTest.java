@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.MediaGenerationToolkit;
 import static com.toonflow.server.agent.GenerationFixture.approved;
+import static com.toonflow.server.agent.GenerationFixture.awaitFiles;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
 import com.toonflow.server.media.service.MediaTaskService;
@@ -486,7 +487,7 @@ class ComfyUiWorkflowIntegrationTest extends AbstractServerIntegrationTest {
         String toolkitResultJson = toolkit.generateImage(
                 publicInstanceId, "sdxlAnime", "助手调用生成雨夜街景",
                 "16:9", "1K", null, null, Map.of("steps", 33, "samplerName", "euler"));
-        JsonNode toolkitFiles = objectMapper.readTree(toolkitResultJson);
+        JsonNode toolkitFiles = awaitFiles(bean(MediaTaskService.class), toolContext, toolkitResultJson);
         assertThat(toolkitFiles.size()).isEqualTo(1);
         String agentSavedPath = toolkitFiles.get(0).asText();
         assertThat(agentSavedPath).startsWith("assets/canvas-media/");

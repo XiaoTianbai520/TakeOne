@@ -87,7 +87,7 @@ bun run test:gate
 
 - arrangeStoryboard 在已绑定画布上准备普通节点。shots 每项传 `{shotNumber,imageNodeId?,videoNodeId?,image?,video?}`，shotNumber 为字符串。image 和 video 可分别提供，结构均为 `{providerId,modelId,prompt,parameters?,mentions?}`。续编按节点 ID 校验，不按名称查找，不收 editorId。返回 `{shots,revision}`，每项含 shotNumber、实际的 imageNodeId 或 videoNodeId 及 status。
 - 服务端条件写入成功后通过 canvasCall 通知 canvasCommitted，取代 subjectCommitted。args 的 expected 与 committed 分别是写入前后的画布 revision 字符串。arrange 在独立分支从 "9" 写至 "10"，前端核对原画布后加载该版本，按同一 callId 经 POST /api/agent/canvasResult 回传版本或错误再继续流。只编排不发审批卡、媒体任务或合成。generationFailed 不写入画布。
-- execute 仍须明确授权。generateStoryboard 传 nodeIds，逐个预检。required 按主会话 callId 一次确认整批，每节点展示 count=1，只有 approve 有效。autonomous 仅跳过获准范围的生成卡。独立就绪节点可并行，每项单独恢复，替代逐镜等待。未就绪不补交。审批后内容改变需重新核对。停止按 sessionFile 和 runId 约束主子助手，未派发项停止，已派发项仍可查。[助手选材](113-approval.md#助手选材)仅限当前画布。私人附件分享及永久删除另行确认。
+- execute 仍须明确授权。generateStoryboard 一次传入计划内全部 nodeIds，按主会话 callId 整批确认，每个节点 count=1，只有 approve 有效。就绪节点可以并行，依赖本批作品的节点在上游成功后由服务端核对并接续。未获准节点不补交。确认后内容改变需重新核对。停止按 sessionFile 和 runId 约束对话，不撤回已受理计划。[助手选材](113-approval.md#助手选材)仅限当前画布。私人附件分享及永久删除另行确认。
 
 ## 拼接 · #128 / #129
 

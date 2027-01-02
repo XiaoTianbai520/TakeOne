@@ -12,7 +12,7 @@ import { AccountSettings } from "@/settings/appearance";
 import { projectsUrl, type ListedProject as Project } from "@/projects";
 import type { Settings } from "@/settings/store";
 import { offlineLibrary } from "./library";
-import { assistantRequest, previewReply } from "./assistant";
+import { assistantRequest, previewReply, previewPlan } from "./assistant";
 import Workspace from "@/canvas/workspace";
 import { Login } from "@/login";
 import { personalSections } from "@/settings/personal";
@@ -114,6 +114,7 @@ function memberNames(project: Project): string[] {
 function mock(method: string, path: string, payload: any, args: any) {
   if (path.startsWith("/api/workspaces/text/")) return textRequest(path, payload);
   if (path.startsWith("/api/agent/")) return assistantRequest(path, method === "get" ? args : payload);
+  if (path.startsWith("/api/ai/media/plans")) return previewPlan(path, method === "get" ? args : payload);
   if (path === "/api/ai/media/models")
     return [
       {
@@ -309,7 +310,7 @@ const fetchLocal = window.fetch.bind(window);
 window.fetch = Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
   const url = input instanceof Request ? input.url : String(input);
   if (url === "/api/agent" && init?.method === "POST" && typeof init.body === "string")
-    return Promise.resolve(previewReply(init.body));
+    return Promise.resolve(previewReply(init.body, init.signal));
   if (/^(blob:|data:)/.test(url)) return fetchLocal(input, init);
   return Promise.reject(new Error("离线原型不发送网络请求"));
 }, window.fetch);

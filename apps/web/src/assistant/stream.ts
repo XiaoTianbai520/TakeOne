@@ -36,7 +36,7 @@ function partFor(event: Extract<AgentEvent, { type: "text" | "thinking" | "tool"
 
 export function receive(session: AgentConversation, event: AgentEvent): AgentConversation {
   if (event.type === "session") {
-    return event.approvalMode ? { ...session, approvalMode: event.approvalMode } : session;
+    return session;
   }
   const messages = session.messages.slice();
   const tail = messages.at(-1);

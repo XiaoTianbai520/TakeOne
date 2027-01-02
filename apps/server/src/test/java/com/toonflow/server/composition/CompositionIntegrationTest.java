@@ -781,7 +781,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                 throw new UncheckedIOException(error);
             }
         })) {
-            var auth = ConversationPolicy.forMessage(() -> "required", "execute", "请把这两段视频拼接成片",
+            var auth = ConversationPolicy.forMessage("execute", "请把这两段视频拼接成片",
                     new CompletableFuture<>(), () -> {});
             var context = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(auth)
                     .initialCanvasId(source.path()).canvasSession(session).build();
@@ -795,7 +795,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
             var args = new LinkedHashMap<String, Object>(Map.of("canvasFileId", source.fileId(),
                     "canvasRevision", source.revision(), "clips", JSON.convertValue(source.request().get("clips"), List.class),
                     "aspectRatio", "16:9", "keepOriginalAudio", true));
-            var waiting = ConversationPolicy.forMessage(() -> "autonomous", "execute", "等我确认后再拼接视频",
+            var waiting = ConversationPolicy.forMessage("execute", "等我确认后再拼接视频",
                     new CompletableFuture<>(), () -> {});
             var pending = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(waiting)
                     .initialCanvasId(source.path()).canvasSession(session).build();
@@ -863,7 +863,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                     "提示词写成「导出成片」", "暂时别导出", "请不要合成视频", "Don't export the cut",
                     "请导出图片", "导出 Markdown", "导出字幕文件", "重试导出音频", "把对白导出", "导出视频的首帧",
                     "导出视频设置", "把“导出成片”写到文案中", "仅整理时间轴", "导出 照片")) {
-                var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", instruction,
+                var policy = ConversationPolicy.forMessage("execute", instruction,
                         new CompletableFuture<>(), () -> {});
                 var denied = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(policy)
                         .initialCanvasId(source.path()).canvasSession(session).build();
@@ -871,7 +871,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                         .as(instruction).isFalse();
             }
             var stopped = new CompletableFuture<Void>();
-            var policy = ConversationPolicy.forMessage(() -> "autonomous", "execute", "导出成片", stopped, () -> {});
+            var policy = ConversationPolicy.forMessage("execute", "导出成片", stopped, () -> {});
             var active = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(policy)
                     .initialCanvasId(source.path()).canvasSession(session).build();
             stopped.complete(null);

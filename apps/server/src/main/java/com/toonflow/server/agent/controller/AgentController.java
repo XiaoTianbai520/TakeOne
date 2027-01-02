@@ -46,7 +46,7 @@ public class AgentController {
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
     private static final Set<String> VALID_THINKING_LEVELS = Set.of("off", "low", "medium", "high");
     private static final Set<String> CHAT_FIELDS = Set.of("projectId", "prompt", "providerId", "modelId", "thinkingLevel",
-            "sessionFile", "resendFrom", "attachments", "mentions", "canvas", "approvalMode", "operation");
+            "sessionFile", "resendFrom", "attachments", "mentions", "canvas", "operation");
 
     private final WorkspaceGuard workspaceGuard;
     private final ProxyRequests requests;
@@ -139,28 +139,9 @@ public class AgentController {
                 hasAttachments ? attachments : null,
                 hasMentions ? mentions : null,
                 canvas != null && canvas.isObject() ? canvas : null,
-                body.has("approvalMode") ? approvalMode(body) : null,
                 operation);
 
         executionService.execute(access, chatRequest, response);
-    }
-
-    @PatchMapping("/api/agent/approval-mode")
-    public ApiResponse<Map<String, String>> changeApprovalMode(HttpServletRequest request) throws IOException {
-        JsonNode body = requests.object(requests.body(request, 2048));
-        ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
-        if (body.size() != 3) throw new BusinessException(400, "审批模式参数无效", null);
-        String mode = sessionService.approvalMode(access.userId(), access.projectId(),
-                requireNonBlankText(body, "sessionFile"), approvalMode(body));
-        return ApiResponse.success(Map.of("approvalMode", mode));
-    }
-
-    private static String approvalMode(JsonNode body) {
-        String mode = body.path("approvalMode").textValue();
-        if (!"required".equals(mode) && !"autonomous".equals(mode)) {
-            throw new BusinessException(400, "审批模式无效", null);
-        }
-        return mode;
     }
 
     @PostMapping("/api/agent/stop")
@@ -172,7 +153,7 @@ public class AgentController {
         if (body.size() != 3 || !runId.matches("run-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) {
             throw new BusinessException(400, "停止参数无效", null);
         }
-        sessionService.approvalMode(access.userId(), access.projectId(), sessionFile, null);
+        sessionService.requireMainSession(access.userId(), access.projectId(), sessionFile);
         return ApiResponse.success(Map.of("stopped", executionService.stop(access, sessionFile, runId)));
     }
 
@@ -258,7 +239,7 @@ public class AgentController {
                 throw new BusinessException(400, "生成确认参数无效", null);
             }
             String sessionFile = requireNonBlankText(body, "sessionFile");
-            sessionService.approvalMode(access.userId(), access.projectId(), sessionFile, null);
+            sessionService.requireMainSession(access.userId(), access.projectId(), sessionFile);
             return ApiResponse.success(questionBridge.decideGeneration(Long.toString(access.userId()),
                     access.workspaceRef(), sessionFile, callId, body.get("decision").textValue()));
         }

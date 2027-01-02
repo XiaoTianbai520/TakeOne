@@ -1,10 +1,9 @@
 import { createServer } from "node:http";
 import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
-import { switchApprovalMode } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
-test("两种审批模式下主助手和子助手只看当前画布，手动放入的节点可被引用", async ({ page }) => {
+test("主助手和子助手只看当前画布，手动放入的节点可被引用", async ({ page }) => {
   test.setTimeout(90000);
   const results: string[] = [];
   const catalogs: string[][] = [];
@@ -59,7 +58,7 @@ test("两种审批模式下主助手和子助手只看当前画布，手动放�
     const extra = await uploadFixture(page, await project("外项目"), "列车.png");
     await page.goto("/#/workspace?projectId=" + id);
     await button("打开助手").click();
-    await expect(button("切换审批模式")).toBeVisible();
+    await expect(button("切换审批模式")).toHaveCount(0);
     await expect(button("本次选材")).toHaveCount(0);
     const message = page.getByRole("textbox", { name: "消息", exact: true });
     for (const [index, prompt] of ["查找列车", "委派查找列车", "查找画布", "委派查找画布"].entries()) {
@@ -69,7 +68,6 @@ test("两种审批模式下主助手和子助手只看当前画布，手动放�
         await button("查看 列车.png").click();
         await button("添加到画布").click();
         await expect(page.getByRole("img", { name: "列车", exact: true })).toBeVisible();
-        await switchApprovalMode(page, "自主模式");
       }
       await message.fill(prompt);
       const sending = page.waitForRequest(req => req.url().endsWith("/api/agent") && req.method() === "POST");

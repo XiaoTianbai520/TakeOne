@@ -33,7 +33,7 @@ public record AgentToolContext(
             UserQuestionBridge.QuestionSession questionSession
     ) {
         this(userId, projectId, workspaceDir, readOnly, memoryEnabled, initialCanvasId,
-                canvasSession, questionSession, null, new ConversationPolicy(() -> "required"));
+                canvasSession, questionSession, null, new ConversationPolicy());
     }
 
     public AgentToolContext {
@@ -60,7 +60,7 @@ public record AgentToolContext(
         private boolean readOnly;
         private boolean memoryEnabled = true;
         private String initialCanvasId;
-        private ConversationPolicy policy = new ConversationPolicy(() -> "required");
+        private ConversationPolicy policy = new ConversationPolicy();
 
         public Builder policy(ConversationPolicy policy) {
             this.policy = Objects.requireNonNull(policy);

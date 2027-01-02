@@ -52,7 +52,7 @@
 
 ## 4. 触发生成前核对当前能力
 
-用 `listMediaModels` 确认模型、比例、分辨率、模式、时长和声音。用户只要求文稿时不生成。单项用 `generateVideo`，独立镜头可用 `generateMediaBatch({shots})`，选择「需审批」时同批合并确认。片段依赖上段输出或本地显存有限时逐项生成。
+用 `listMediaModels` 确认模型、比例、分辨率、模式、时长和声音。用户只要求文稿时不生成。单项用 `generateVideo`，独立镜头可用 `generateMediaBatch({shots})`，汇总为一份计划确认。片段依赖本批上游时先编排，再用 `generateStoryboard` 一起提交。由服务端处理顺序和排队。
 
 ## 5. 回读结果
 

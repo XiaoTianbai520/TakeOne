@@ -26,20 +26,18 @@ test("助手流已有完整回复帧但缺少结束标记时报告断线，不�
   await expect(stream.next()).rejects.toThrow("连接已中断");
 });
 
-test("session 帧同步当前对话审批模式，不修改已有消息", () => {
-  const base: AgentConversation = { file: "a.jsonl", name: "测试对话", messages: [], approvalMode: "required" };
+test("session 帧不修改已有消息", () => {
+  const base: AgentConversation = { file: "a.jsonl", name: "测试对话", messages: [] };
   const next = receive(base, {
     type: "session",
     file: "a.jsonl",
     runId: "run-123",
-    approvalMode: "autonomous",
   });
-  expect(next.approvalMode).toBe("autonomous");
   expect(next.messages).toEqual([]);
 });
 
 test("question 帧将生成确认卡绑定到对应工具，done 帧结束未完成工具", () => {
-  const base: AgentConversation = { file: "a.jsonl", name: "测试对话", messages: [], approvalMode: "required" };
+  const base: AgentConversation = { file: "a.jsonl", name: "测试对话", messages: [] };
   const withTool = receive(base, {
     type: "tool",
     blockId: "tool-1",

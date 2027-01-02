@@ -21,6 +21,24 @@ import java.util.UUID;
 
 /** 受控客户端写入项目画布，按真实问题 ID 同意。 */
 public final class GenerationFixture {
+    /** 真实工具只返回受理回执。测试通过任务服务独立等待实际文件。 */
+    public static com.fasterxml.jackson.databind.JsonNode awaitFiles(
+            com.toonflow.server.media.service.MediaTaskService tasks, AgentToolContext context, String receipt) throws Exception {
+        var mapper = new ObjectMapper();
+        var item = mapper.readTree(receipt);
+        org.assertj.core.api.Assertions.assertThat(item.path("status").asText()).isEqualTo("accepted");
+        for (int i=0;i<200;i++) {
+            for (var task : tasks.listTasks(context.userId(),context.projectId(),50)) {
+                var snapshot = task.getGenerationSnapshot();
+                if (snapshot == null || !item.get("nodeId").equals(snapshot.at("/canvasTarget/nodeId"))) continue;
+                if ("completed".equals(task.getStatus())) return mapper.valueToTree(task.getResultFiles());
+                if ("failed".equals(task.getStatus())) throw new AssertionError("媒体任务失败");
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("等待任务交付超时");
+    }
+
     public static GenerationAuthorizationGate approved(AgentToolContext context, WorkspaceFileService files) {
         return approved(context, files, UUID.randomUUID() + ".json");
     }

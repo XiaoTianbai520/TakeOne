@@ -44,7 +44,7 @@
 ## 本人确认
 
 1. `/share/prepare` 接收与 `/copy` 同形的请求，source 可为 P 或 S。返回 `{token,expiresAt,projectName,members,source,text,canvas,label,position}`。成员数组包含 `{userId,username,role,joinedAt}`。显示目标项目、成员、实际标签和本次共享的正文。令牌五分钟有效。
-2. 本人确认后向 `/share/confirm` 发送 `{token,confirm:true}`。只返回新项目副本的 S。接口不接受追加来源、选段、目标或审批模式。无论审批模式都必须确认。
+2. 本人确认后向 `/share/confirm` 发送 `{token,confirm:true}`。只返回新项目副本的 S。接口不接受追加来源、选段、目标或审批模式。生成授权不能替代分享确认。
 3. 取消用 `/share/cancel`，仅发送 `{token}`。取消、过期、成员变化、来源或目标变化后需重新预检。项目副本不含私人原件路径、私人会话或其他章节。
 
 例如在双人项目中向 `/share/prepare` 发送 `{source:{...P,range:{start:7,end:17}},canvas:C,label:"尾声",position:{x:100,y:200}}`。预检返回两名成员及 `text:"# 终章\n归来🌙\n"`。本人确认后，另一成员对结果引用调用 `/read` 只能读到该章，直接用 P 读取原件返回 404。无权访问项目返回 403，确认过期或重复使用返回 `409 SHARE_CONFIRMATION_REQUIRED`。拒绝格式返回 `400 MARKDOWN_REQUIRED`。

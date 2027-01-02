@@ -3,7 +3,6 @@ import axios from "axios";
 import { createStore } from "zustand";
 import type {
   AgentApprovalDecision,
-  AgentApprovalMode,
   AgentAttachment,
   AgentConversation,
   AgentEvent,
@@ -21,7 +20,6 @@ export type Submission = ModelChoice & {
   enclosures?: Enclosure[];
   attachments?: AgentAttachment[];
   mentions?: AgentMention[];
-  approvalMode?: AgentApprovalMode;
   operation?: "execute" | "arrange";
 };
 export type Thread = AgentConversation & {
@@ -30,7 +28,6 @@ export type Thread = AgentConversation & {
   preparing?: boolean;
   problem?: string;
   recovering?: string;
-  switchingMode?: boolean;
   runId?: string;
 };
 type ActiveRun = {
@@ -55,10 +52,6 @@ const decisionLabels: Record<AgentApprovalDecision, string> = {
   skip: "已跳过",
 };
 
-export function normalizeApprovalMode(mode?: string): AgentApprovalMode {
-  return mode === "autonomous" ? "autonomous" : "required";
-}
-
 // 每个项目实例只拥有自己的流。选中项和正在读取的流相互独立，切换画布或收起面板都不结束请求。
 export function createAssistant(userId: number, projectId: number, current?: () => CanvasEditor | null) {
   const owner = new AbortController();
@@ -69,7 +62,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
   const store = createStore<State>(() => ({
     active: "",
     answers: {},
-    threads: { "": { file: "", name: "新对话", messages: [], approvalMode: "required" } },
+    threads: { "": { file: "", name: "新对话", messages: [] } },
     history: [],
     busy: false,
     error: "",
@@ -98,7 +91,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       queryFn: () => request<AgentHistory[]>({ url: "/api/agent/list", params: { projectId }, signal }),
     });
     checkOwner();
-    setState({ history: items.map(item => ({ ...item, approvalMode: normalizeApprovalMode(item.approvalMode) })) });
+    setState({ history: items });
     return items;
   }
 
@@ -121,7 +114,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
         const missing = !stopped && (saved.messages.length <= expectedCount || saved.messages.at(-1)?.role === "user");
         update(file, {
           ...saved,
-          approvalMode: normalizeApprovalMode(saved.approvalMode),
           runId: undefined,
           recovering: "",
           problem: missing ? "连接已中断，未找到完整回复，请核对历史后再发送。" : "",
@@ -134,7 +126,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       }
       update(file, {
         running: true,
-        approvalMode: normalizeApprovalMode(saved.approvalMode),
         recovering: stopped ? "正在停止…" : "等待回复完成…",
       });
     } catch (reason) {
@@ -156,12 +147,8 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       const live = file && thread(file)?.running;
       const loaded = file && live ? thread(file) : await detail(file);
       checkOwner();
-      const normalized: Thread = {
-        ...loaded,
-        approvalMode: normalizeApprovalMode(loaded.approvalMode),
-      };
+      const normalized = loaded;
       update(normalized.file, normalized);
-      if (!file) update("", { approvalMode: "required" });
       if (!live && normalized.running) {
         update(normalized.file, { recovering: "等待回复完成…" });
         void recover(normalized.file, 0);
@@ -186,36 +173,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       if (file) await select(file);
     } catch (reason) {
       setState({ busy: false, error: errorText(reason) });
-    }
-  }
-
-  // 切换审批模式只更新本对话设置，绝不发起生成、不消费待确认卡、不改变已提交任务状态。
-  async function setApprovalMode(file: string, approvalMode: AgentApprovalMode) {
-    const mainFile = mainSessionOf(file);
-    const target = thread(mainFile);
-    const previous = normalizeApprovalMode(target?.approvalMode);
-    if (previous === approvalMode || target?.switchingMode) return;
-    if (!mainFile) {
-      update("", { approvalMode, problem: "" });
-      return;
-    }
-    update(mainFile, { switchingMode: true, problem: "" });
-    try {
-      checkOwner();
-      const result = await request<{ approvalMode: AgentApprovalMode }>({
-        method: "PATCH",
-        url: "/api/agent/approval-mode",
-        data: { projectId, sessionFile: mainFile, approvalMode },
-        signal,
-      });
-      checkOwner();
-      const confirmed = normalizeApprovalMode(result?.approvalMode ?? approvalMode);
-      update(mainFile, { approvalMode: confirmed, switchingMode: false });
-      setState(state => ({
-        history: state.history.map(item => item.file === mainFile ? { ...item, approvalMode: confirmed } : item),
-      }));
-    } catch (reason) {
-      update(mainFile, { approvalMode: previous, switchingMode: false, problem: errorText(reason) });
     }
   }
 
@@ -289,7 +246,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const { active, busy } = getState();
     if (busy || preparing || thread(active).running || thread(active).parentFile) return;
     const editor = current?.();
-    const requestedMode = input.approvalMode ?? normalizeApprovalMode(thread(active).approvalMode);
     const { prompt, providerId, modelId, thinkingLevel, enclosures } = input;
     // 和 ConversationPolicy.PLAN_ONLY 同步，只识别本次用户原文，服务端仍须独立核对授权。
     const planOnly = /(?:只|仅)(?:做|需|要|进行)?(?:编排|排版|改|调整|修改|编辑|写)|arrange only/i.test(prompt);
@@ -331,7 +287,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const original = thread(file);
     update(file, {
       ...choice,
-      approvalMode: requestedMode,
       runId: undefined,
       draft: "",
       enclosures: undefined,
@@ -351,7 +306,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
           mentions,
           sessionFile: file,
           projectId,
-          approvalMode: requestedMode,
           ...(operation ? { operation } : {}),
           canvas: editor ? { id: editor.path } : undefined,
         }),
@@ -385,11 +339,8 @@ export function createAssistant(userId: number, projectId: number, current?: () 
               runEntry.runId = event.runId;
               update(file, {
                 runId: event.runId,
-                ...(event.approvalMode ? { approvalMode: normalizeApprovalMode(event.approvalMode) } : {}),
               });
               if (runEntry.stopped) void stopRun(file, event.runId);
-            } else if (event.approvalMode) {
-              update(file, { approvalMode: normalizeApprovalMode(event.approvalMode) });
             }
             continue;
           }
@@ -410,6 +361,9 @@ export function createAssistant(userId: number, projectId: number, current?: () 
             }
           } else {
             flush();
+            if (nested.type === "tool" && nested.tool.name.startsWith("generate") && nested.tool.status !== "running") {
+              void queryClient.invalidateQueries({ queryKey: ["generationPlans", userId, projectId, editor?.fileId] });
+            }
             deliver(file, event);
           }
         }
@@ -459,7 +413,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
         data: { projectId, sessionFile: mainFile, callId, decision },
         signal,
       });
-      mark({ result: reply?.answer || decisionLabels[decision] });
+      mark({ result: decision === "approve" ? "正在提交，显示已受理后即可离开" : reply?.answer || decisionLabels[decision] });
     } catch (reason) {
       mark({ error: errorText(reason) });
     }
@@ -476,6 +430,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
 
   return {
     store,
+    userId,
     projectId,
     start,
     select,
@@ -483,7 +438,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     update,
     answer,
     decide,
-    setApprovalMode,
     switchRelated,
     refresh: () => history().catch(reason => setState({ error: errorText(reason) })),
     cancelAttachments: () => preparing?.abort(),

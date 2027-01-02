@@ -7,7 +7,7 @@ import { errorText, queryClient, request, type AuthUser } from "../session";
 
 type View = {
   requestId:string; projectId:number; fileId:string; nodeId:string; canvasRevision:string;
-  state:"submitting"|"checking"|"retryable"|"accepted"|"invalidated"|"expired";
+  state:"waiting"|"submitting"|"checking"|"retryable"|"accepted"|"invalidated"|"expired";
   taskId?:string; attempt:number;
 };
 type Input = Record<string, unknown>;
@@ -151,7 +151,7 @@ export function useGenerationRecovery(node:CanvasNode, owner:number) {
   const allowed = !sending && revision && !lookup.isError && !lookup.isPaused &&
     (packet ? view?.state==="absent" && revision===packet.revision :
       view?.state==="retryable" && revision===view.canvasRevision);
-  return {job,key,submit,sending,message,setMessage,retry:allowed ? retry : undefined,
+  return {job,key,waiting:view?.state==="waiting",submit,sending,message,setMessage,retry:allowed ? retry : undefined,
     recheck:key && lookup.isError && !sending ? () => void lookup.refetch() : undefined,
     reconnecting:lookup.isError || lookup.isPaused, taskId:view?.state==="accepted" ? view.taskId : undefined};
 }

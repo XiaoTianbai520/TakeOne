@@ -2,12 +2,11 @@ import { createServer } from "node:http";
 import { expect, test } from "../browserTest";
 import { placeFixtures, uploadFixture } from "./placement";
 import { configuredMember } from "./account";
-import { switchApprovalMode } from "./modelInput";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const prompt = "  @夏禾，停在月台前。\n远景  ".repeat(18);
 
-test("助手需审批模式确认完整原文，切换模式不自动批准，拒绝和取消不提交，同意和重放共提交一次", async ({ page, browser }) => {
+test("助手生成计划确认完整原文，拒绝和取消不提交，同意和重放共提交一次", async ({ page, browser }) => {
   test.setTimeout(120000);
   const peer = await browser.newPage();
   const sent: unknown[] = [];
@@ -84,9 +83,9 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
       })).status();
       await route.continue();
     }, { times: 1 });
-    for (const [action, decision] of [["拒绝", "reject"], ["取消", "cancel"], ["确认生成", "approve"]] as const) {
+    for (const [action, decision] of [["仅保留编排", "reject"], ["取消", "cancel"], ["开始全部生成", "approve"]] as const) {
       await page.getByRole("textbox", { name: "消息", exact: true }).fill("私人指令不要公开，画月台");
-      if (action === "拒绝") {
+      if (action === "仅保留编排") {
         await expect(button("选择文本模型")).toContainText("测试助手");
         try {
           await expect(button("发送消息")).toBeDisabled({ timeout: 1500 });
@@ -99,24 +98,20 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
       for (const label of ["图片", "1 张", "绘图", "16:9", "2K"]) await expect(card).toContainText(label);
       await expect(card).not.toContainText(/报价|预计消耗|CNY/);
       await expect(card.getByLabel("提示词原文")).toHaveJSProperty("textContent", prompt);
-      if (action === "拒绝") {
-        // 切换审批模式绝不自动批准待确认卡，也不发起生成。
-        await switchApprovalMode(page, "自主模式");
-        await switchApprovalMode(page, "需审批");
-      }
+      await expect(button("切换审批模式")).toHaveCount(0);
       expect(sent).toHaveLength(0);
       const answer = page.waitForRequest(req => req.url().endsWith("/api/agent/answer"));
       await card.getByRole("button", { name: action, exact: true }).click();
       const payload = (await answer).postDataJSON();
       expect(payload).toMatchObject({ projectId, sessionFile: expect.any(String), callId: expect.any(String), decision });
-      if (action === "拒绝") await expect.poll(() => peerStatus).toBe(404);
+      if (action === "仅保留编排") await expect.poll(() => peerStatus).toBe(404);
       await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
-      if (action === "确认生成") {
+      if (action === "开始全部生成") {
         expect((await page.request.post("/api/agent/answer", { data: payload })).status()).toBe(404);
       } else expect(sent).toHaveLength(0);
-      if (action !== "确认生成") await button("新建对话").click();
+      if (action !== "开始全部生成") await button("新建对话").click();
     }
-    expect(sent).toEqual([{ prompt, n: 1, size: "2K", ratio: "16:9" }]);
+    await expect.poll(() => sent).toEqual([{ prompt, n: 1, size: "2K", ratio: "16:9" }]);
     await button("收起助手").click();
     await expect(page.getByRole("img", { name: /^图片/ })).toBeVisible();
     await expect(page.getByText("已保存", { exact: true })).toBeVisible();
@@ -145,7 +140,7 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
     const batch = await send();
     for (const label of ["图片 · 请求 1 张", "视频 · 请求 1 段", "音频 · 请求 1 段"]) await expect(batch).toContainText(label);
     await button("添加文本节点").click();
-    await button("确认生成").click();
+    await button("开始全部生成").click();
     await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
     expect(sent).toHaveLength(1);
     const original = "  @夏禾\n@夏禾";
@@ -153,9 +148,9 @@ test("助手需审批模式确认完整原文，切换模式不自动批准，�
       mentions: [{ sourceId, start: 2, end: 5 }, { sourceId, start: 6, end: 9 }] } };
     const bound = await send();
     await expect(bound.getByLabel("提示词原文")).toHaveJSProperty("textContent", original);
-    await button("确认生成").click();
+    await button("开始全部生成").click();
     await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
-    expect(sent).toHaveLength(2);
+    await expect.poll(() => sent.length).toBe(2);
     expect(sent[1]).toEqual({ prompt: "  图1\n图1", image: expect.stringMatching(/^data:image\/png;base64,/) });
     const doc = await (await page.request.get("/api/workspaces/files/read", { params: { projectId, path: "镜头.json" } })).json();
     expect(doc.nodes.at(-1).data.prompt).toBe(original);

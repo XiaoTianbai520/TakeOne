@@ -1,27 +1,19 @@
-# 对话审批与停止
+# 对话、生成计划与停止
 
-## 选择模式
+## 发送消息
 
-`POST /api/agent/create`、`GET /api/agent/get` 和 `GET /api/agent/list` 的单个会话增加 `approvalMode`，值为 `required`（需审批）或 `autonomous`（自主模式）。新对话默认为 `required`。选择只保存在本人当前项目的主对话，子助手共享主对话的实时授权。
-
-在 `POST /api/agent` 原请求中可传 `approvalMode`，省略时沿用本对话的选择。明确要求只编排时传 `operation: "arrange"`，本轮不确认、不生成、不导出。常规请求可省略 `operation` 或传 `"execute"`。切换模式用 `PATCH /api/agent/approval-mode`，不重发对话、不处理待确认卡。
+会话、会话列表和流不含审批模式，不再提供切换接口。`POST /api/agent` 传 `operation: "arrange"` 表示只编排，本轮不确认、不生成、不导出。常规消息省略 `operation` 或传 `"execute"`。会话首帧示例
 
 ```json
-{"projectId":9,"sessionFile":"a.jsonl","approvalMode":"autonomous"}
-```
-
-成功响应的 `data` 为 `{"approvalMode":"autonomous"}`。流开始时的第一个 NDJSON 事件示例如下。
-
-```json
-{"type":"session","file":"a.jsonl","runId":"run-35077515-25d1-4afd-b963-d9b97f3ffe3f","approvalMode":"required"}
+{"type":"session","file":"a.jsonl","runId":"run-35077515-25d1-4afd-b963-d9b97f3ffe3f"}
 ```
 
 ## 生成与确认
 
-主助手和子助手共用 prepareGeneration 保存草稿。已就绪的独立节点一次确认，checkGeneration 只检查保存版本与整批目标。服务端在同一事务登记整批请求并写入标记，经 canvasCommitted 通知浏览器重读。整批受保护，原子受理后可并行派发。未就绪节点保持草稿。详见[生成请求恢复](generation-recovery.md)。需审批时，保存后发送带 `generation` 数组的 `question`。子助手沿用 `subAgentEvent` 包装。逐镜展示原始提示词、供应商、模型、参数、数量和可选的 `references`、`frames`，有关键帧时明确说明将作为图片参考提交。
+主助手和子助手共用一份计划。新镜头通过 `prepareGeneration` 保存草稿。已编排镜头用 `generateStoryboard` 一次列出节点 ID，包括需要等待本批上游的下游。确认卡以 `generation` 数组列出每个节点的名称、模型、参数、数量、原文和可选的 `references`、`frames` 及 `dependsOn` 上游节点 ID。子助手沿用 `subAgentEvent` 包装。只允许当前画布节点引用，不能直接传文件路径。
 
 ```json
-{"type":"question","callId":"afc4b141-8225-4b27-917f-46d2951ce182","toolCallId":"tool-1","title":"生成确认","question":"请核对本次生成内容。","options":["确认生成","拒绝"],"generation":[{"nodeId":"shot-1","mediaType":"image","providerId":"studio","modelId":"img","modelLabel":"镜头图","prompt":"  雨夜\n远景","parameters":{"ratio":"16:9"},"count":2}]}
+{"type":"question","callId":"afc4b141-8225-4b27-917f-46d2951ce182","toolCallId":"tool-1","title":"生成计划","question":"核对后整批提交，受理后可关闭页面。","options":["确认生成","拒绝"],"generation":[{"nodeId":"shot-1","mediaType":"image","providerId":"studio","modelId":"img","modelLabel":"镜头图","prompt":"  雨夜\n远景","parameters":{"ratio":"16:9"},"count":1}]}
 ```
 
 用 `POST /api/agent/answer` 提交决定。始终传主对话的 `sessionFile`，包括子助手的卡片。每张卡的 `callId` 仅在原对话流中有效且只能消费一次。
@@ -30,11 +22,14 @@
 {"projectId":9,"sessionFile":"a.jsonl","callId":"afc4b141-8225-4b27-917f-46d2951ce182","decision":"approve"}
 ```
 
-仅 `approve` 同意本批，`reject`、`cancel`、`skip` 均保留草稿且不提交。普通提问仍用 `answer`、`values`、`skipped` 或 `cancelled`，不可混用。重新核对时输入、版本或设置已变则停止本次提交，需重新发起确认。自主模式跳过生成卡，仍核对画布、模型、节点绑定和项目权限。生成审批不授予分享或永久删除权限。
+仅 `approve` 同意本批，`reject`、`cancel`、`skip` 均保留草稿且不提交。普通提问仍用 `answer`、`values`、`skipped` 或 `cancelled`，不可混用。重新核对时输入、版本或设置已变则停止本次提交，需重新发起确认。生成确认不授予分享或永久删除权限。
 
-自主生成从本轮用户原话判断明确生成或重试指令，逐项核对媒体类别和指定镜号。例如“请生成第一镜的图片并生成第十二镜的视频”只允许对应两项，加逗号不改变授权。等待本人确认、条件未满足、普通讨论、只改提示词和操作范围不清时不派发。工具结果、附件内容和子助手指令都不能扩大授权。拒绝后同一轮内不能改用自主模式重试相同镜头。只允许当前画布中的节点引用，不能直接传文件路径。
+`checkGeneration` 核对文件身份、保存版本与整批目标。服务端登记请求和画布标记后，经 `canvasCommitted` 通知浏览器重读。再次核对输入与授权，同一事务受理根任务和等待项。判断受理应使用计划查询或生成工具返回的 `{planId,nodeId,status}`，其中 `status` 为 `accepted` 或 `waiting`。只收到确认回答的 HTTP 响应不足以判断受理。详见[生成请求恢复](generation-recovery.md)。
 
-确认前记录参考文件身份、版本和摘要，入队事务内再次核对。整批终态触发 generationBatchSettled，刷新服务端实际交付的结果。停止后由服务端清理尚未受理的标记，已提交任务可继续查询。
+## 计划查询与取消
+
+- `GET /api/ai/media/plans?projectId=9&fileId=…` 返回本人当前画布进行中的批次和最近一批。每项包含 `planId`、`nodeId`、`mediaType`、`status` 和可空的 `note`。计划状态包含等待上游的 `waiting`、未提交的 `skipped` 及媒体任务状态 `pending`、`submitting`、`running`、`completed`、`failed`、`cancelled`。
+- `POST /api/ai/media/plans/{id}/cancel` 请求体为 `{"projectId":9,"fileId":"…"}`。只处理本人本画布计划中等待依赖和仍可撤回的排队任务。已出队的任务继续执行。其他成员不得查询或取消本人的计划。
 
 ## 助手选材
 
@@ -48,4 +43,4 @@
 {"projectId":9,"sessionFile":"a.jsonl","runId":"run-35077515-25d1-4afd-b963-d9b97f3ffe3f"}
 ```
 
-停止后主子助手都不再派发。尚在本地排队的任务撤下，已出队的在提交前复核对话和授权。已提交供应商的任务继续按原恢复键查询媒体任务，状态沿用 `pending`、`submitting`、`running`、`completed`、`failed`、`cancelled`。重开只读取状态与成果，不补交未提交镜头。独立自主任务和追加次数接口已移除。
+受理前停止或断连会结束本轮提交，按原恢复机制清理未受理绑定。受理后计划独立于对话，已确认的下游由服务端接续。未选中的节点不会随画布连线启动。上游失败或取消、输入被替换时跳过相关下游，其他分支照常执行。重开仅查询，不补交。追加和重试必须由用户重新发起。

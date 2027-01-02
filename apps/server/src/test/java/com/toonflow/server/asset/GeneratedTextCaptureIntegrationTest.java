@@ -175,32 +175,24 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         assertThat(listAssets(owner, failedProject, "artifacts").path("total").asLong()).isZero();
     }
     @Test
-    void approvalModeBelongsOnlyToTheCreatorsCurrentConversation() throws Exception {
+    void sessionHistoryHasNoPersistentGenerationGrant() throws Exception {
         stub.reset();
         long projectId = createProject(owner, "对话审批");
         addMember(owner, projectId, editorName, "editor");
         var project = Map.of("projectId", projectId);
         var created = owner.request("POST", "/api/agent/create", project);
-        assertThat(created.dataText("approvalMode")).isEqualTo("required");
+        assertThat(created.data().has("approvalMode")).isFalse();
         var session = created.dataText("file");
         var request = agentBody(projectId, "讨论剧本", session, null);
-        request.put("approvalMode", "autonomous");
-        assertThat(parseNdjson(owner.request("POST", "/api/agent", request).raw()).getFirst()
-                .path("approvalMode").asText()).isEqualTo("autonomous");
-        var followUp = agentBody(projectId, "补充背景", session, null);
-        assertThat(parseNdjson(owner.request("POST", "/api/agent", followUp).raw()).getFirst()
-                .path("approvalMode").asText()).isEqualTo("autonomous");
-        var change = Map.of("projectId", projectId, "sessionFile", session, "approvalMode", "required");
-        assertThat(editor.request("PATCH", "/api/agent/approval-mode", change).status()).isIn(403, 404);
-        assertThat(owner.request("GET", "/api/agent/get?projectId=" + projectId + "&sessionFile=" + session, null)
-                .dataText("approvalMode")).isEqualTo("autonomous");
-        assertThat(owner.request("POST", "/api/agent/create", project).dataText("approvalMode")).isEqualTo("required");
-        assertThat(owner.request("PATCH", "/api/agent/approval-mode", change).dataText("approvalMode")).isEqualTo("required");
-        assertThat(owner.request("GET", "/api/agent/list?projectId=" + projectId, null).data())
-                .allMatch(item -> "required".equals(item.path("approvalMode").asText()));
-        request.put("approvalMode", "auto");
-        assertThat(owner.request("POST", "/api/agent", request).status()).isEqualTo(400);
-        assertThat(stub.calls.get()).isEqualTo(2);
+        assertThat(parseNdjson(owner.request("POST","/api/agent",request).raw()).getFirst().has("approvalMode")).isFalse();
+        request.put("approvalMode","autonomous");
+        assertThat(owner.request("POST","/api/agent",request).status()).isEqualTo(400);
+        var url = "/api/agent/get?projectId=" + projectId + "&sessionFile=" + session;
+        assertThat(owner.request("GET",url,null).data().has("approvalMode")).isFalse();
+        assertThat(editor.request("GET",url,null).status()).isIn(403,404);
+        assertThat(owner.request("GET","/api/agent/list?projectId=" + projectId,null).data())
+                .noneMatch(item -> item.has("approvalMode"));
+        assertThat(stub.calls.get()).isEqualTo(1);
     }
 
     @Test

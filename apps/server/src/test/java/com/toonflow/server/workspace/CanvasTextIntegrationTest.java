@@ -224,7 +224,7 @@ class CanvasTextIntegrationTest extends AbstractServerIntegrationTest {
         selected.putObject("range").put("start", 0).put("end", 2);
         var stopped = new CompletableFuture<Void>();
         var context = AgentToolContext.builder(userId(author), "projects/" + project + "/workspace")
-                .projectId(project).policy(ConversationPolicy.forMessage(() -> "autonomous", "execute", "改稿", stopped, () -> {})).build();
+                .projectId(project).policy(ConversationPolicy.forMessage("execute", "改稿", stopped, () -> {})).build();
         var tools = new CanvasTextToolkit(context, bean(CanvasTextService.class), JSON,
                 List.of((TextSource.Node) JSON.treeToValue(selected, TextSource.class)), null);
         var args = JSON.convertValue(selected, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
