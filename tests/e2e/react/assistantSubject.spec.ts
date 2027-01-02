@@ -25,7 +25,7 @@ async function scene(page: Page, account: string) {
   const results: string[] = [];
   const actions: (() => Action | Promise<Action>)[] = [
     () => ({name:"getCanvasNodes",args:{nodeIds:["scenario"],fields:["data"],dataKeys:["textPath"]}}),
-    () => ({name:"read",args:{path:scriptPath}}),
+    () => ({name:"draftScript",args:{nodeId:"scenario"}}),
   ];
   let sequence = 0;
   const sent: string[] = [];
@@ -47,7 +47,8 @@ async function scene(page: Page, account: string) {
     }
     const last = JSON.parse(body).messages.at(-1);
     if (last.role === "tool") results.push(JSON.stringify(last.content).replaceAll("\\", ""));
-    const action = await actions[sequence++]?.();
+    sequence++;
+    const action = await actions.shift()?.();
     const delta = action ? {tool_calls:[{index:0,id:"call_"+sequence,type:"function",
       function:{name:action.name,arguments:JSON.stringify(action.args)}}]} : {content:"本轮结束"};
     res.writeHead(200, {"Content-Type":"text/event-stream"});
@@ -91,107 +92,35 @@ async function scene(page: Page, account: string) {
     close:()=>{model.closeAllConnections();model.close();}};
 }
 
-for (const reload of [false, true]) {
-  test("助手按剧本编排后编辑并一次确认并行生成"+(reload?"后刷新页面":"后留在对话")+"，每节点仅一份结果",async ({page})=>{
-    test.setTimeout(90000);
-    const run = await scene(page,reload?"plan_refresh126":"plan_review126");
-    let release!:()=>void;
-    run.delays.set("/image",new Promise<void>(resolve=>{release=resolve;}));
-    try {
-      const shots = ["01","02"].map(shotNumber=>({shotNumber,image:{
-        providerId:"studio",modelId:"photo",prompt:"海面 "+shotNumber,parameters:{},
-      }}));
-      run.actions.push(()=>({name:"arrangeStoryboard",args:{shots}}));
-      const ack = page.waitForRequest(req=>req.url().endsWith("/api/agent/canvasResult") && typeof req.postDataJSON().result==="string");
-      await run.start();
-      await expect(run.button("停止执行")).toBeHidden({timeout:30000});
-      const receipt = (await ack).postDataJSON();
-      expect(receipt).toMatchObject({projectId:run.projectId,callId:expect.any(String),result:expect.stringMatching(/^\d+$/)});
-      const doc = await run.read();
-      const images = doc.nodes.slice(-2);
-      expect(images).toMatchObject(shots.map(shot=>({type:"imageNode",data:shot.image})));
-      expect(run.sent).toEqual([]);
-      await expect(page.getByRole("region",{name:"生成确认"})).toHaveCount(0);
-      await run.button("收起助手").click();
-      await run.button("适应画布").click();
-      await page.getByRole("heading",{name:images[1].data.label,exact:true}).click();
-      const prompt = page.getByRole("textbox",{name:"创作提示词"});
-      await prompt.fill("海面 02 月夜");
-      await prompt.press("Escape");
-      await expect.poll(async()=> (await run.read()).nodes.at(-1).data.prompt).toBe("海面 02 月夜");
-      await run.button("打开助手").click();
-      // 第一轮最终回复已消费一个序号，第二轮单独请求执行已检查的节点。
-      run.actions[4]=()=>({name:"generateStoryboard",args:{nodeIds:images.map((n:{id:string})=>n.id)}});
-      await page.getByRole("textbox",{name:"消息",exact:true}).fill("请生成这两个镜头的图片");
-      await run.button("发送消息").click();
-      const card = page.getByRole("region",{name:"生成确认"});
-      {
-        await expect(card).toHaveCount(1);
-        await card.locator("summary").first().click();
-        await expect(card).toContainText("海面 02 月夜");
-        await expect(card.getByText("图片 · 请求 1 张",{exact:true})).toHaveCount(2);
-        expect(run.sent).toEqual([]);
-        await run.button("开始全部生成").click();
-      }
-      await expect.poll(()=>run.sent,{timeout:30000}).toEqual(["/image","/image"]);
-      expect((await run.read()).nodes.slice(-2).map((node:{data:{generation:{key:string}}})=>node.data.generation.key))
-        .toEqual([expect.any(String),expect.any(String)]);
-      await expect(run.button("停止执行")).toBeHidden({timeout:30000});
-      await expect(page.getByText(/生成计划已受理/)).toBeVisible();
-      await expect(page.getByText("后台生成 · 0/2")).toBeVisible();
-      if (reload) {
-        await page.reload();
-        await run.button("打开助手").click();
-        await expect(page.getByText("后台生成 · 0/2")).toBeVisible();
-      }
-      release();
-      await expect(page.getByText("计划已结束 · 2/2")).toBeVisible({timeout:30000});
-      const result = await run.read();
-      expect(result.nodes.slice(0,-2)).toEqual(doc.nodes.slice(0,-2));
-      for(const node of result.nodes.slice(-2)) {
-        expect(node.data.outputs.image.value.resultId).toBeTruthy();
-        expect(node.data.generation).toBeUndefined();
-      }
-      expect(run.sent).toHaveLength(2);
-    } finally {release();run.close();}
-  });
-}
-
-for (const cancel of [false, true]) {
-  test("助手生成计划一次确认后" + (cancel ? "取消剩余任务，已派发图片继续" : "离开页面，图片完成后自动生成视频"), async ({page}) => {
-    test.setTimeout(90_000);
-    const run = await scene(page, cancel ? "plan_cancel" : "plan_leave");
-    let release!: () => void;
-    run.delays.set("/image", new Promise<void>(resolve => { release = resolve; }));
-    try {
-      run.actions.push(() => ({name: "arrangeStoryboard", args: {shots: [{
-        shotNumber: "01", image: { providerId: "studio", modelId: "photo", prompt: "海面" },
-        video: { providerId: "studio", modelId: "clip", prompt: "推近海面" },
-      }]}}), async () => ({name: "generateStoryboard", args: {
-        nodeIds: (await run.read()).nodes.slice(-2).map((node: {id: string}) => node.id),
-      }}));
-      await run.start("按剧本生成一张海面图片，再用它生成视频");
-      const plan = page.getByRole("region", { name: "生成确认" });
-      await expect(plan).toContainText("1 项将在对应上游成功后自动生成", {timeout: 30000});
-      await expect(plan).toHaveCount(1);
-      expect(run.sent).toEqual([]);
-      await run.button("开始全部生成").click();
-      await expect.poll(() => run.sent).toEqual(["/image"]);
-      await expect(page.getByText("后台生成 · 0/2")).toBeVisible();
-      if (cancel) {
-        await page.getByText("后台生成 · 0/2").click();
-        await run.button("取消剩余任务").click();
-        await expect(page.getByText("已取消", {exact: true})).toBeVisible();
-      }
-      await page.goto("about:blank");
-      release();
-      await expect.poll(async () => (await run.read()).nodes.slice(-2)
-        .every((node: {data: {generation?: unknown}}) => !node.data.generation), {timeout: 30000}).toBe(true);
-      const [image, video] = (await run.read()).nodes.slice(-2);
-      expect(image.data.outputs.image.value.resultId).toBeTruthy();
-      if (cancel) expect(video.data.outputs?.video).toBeUndefined();
-      else expect(video.data.outputs.video.value.resultId).toBeTruthy();
-      expect(run.sent).toEqual(cancel ? ["/image"] : ["/image", "/video"]);
-    } finally { release(); run.close(); }
-  });
-}
+for (const stale of [false,true])
+  test("分镜确认绑定原画布版本 " + (stale?"冲突保留人工修改":"按需编排音频"),async ({page})=>{
+  const run = await scene(page,stale?"board_stale":"board_voice");
+  try {
+    await run.start("拆分夏日剧本");
+    await expect(run.button("确认剧本")).toBeEnabled({timeout:30000});
+    run.actions.push(() => ({name:"draftStoryboard",args:{shots:[{description:story,duration:5}]}}));
+    await run.button("确认剧本").click();
+    const confirm = run.button("确认编排");
+    await expect(confirm).toBeEnabled({timeout:30000});
+    const original = await run.read();
+    if (stale) {
+      const {doc,write} = await editableCanvas(page,run.projectId,path);
+      doc.nodes[0].position.x += 99;
+      await write(doc);
+    }
+    run.actions.push(()=>({name:"arrangeStoryboard",args:{shots:[{
+      audio:{providerId:"studio",modelId:"speech",prompt:story},
+    }]}}));
+    await confirm.click();
+    await expect(run.button("停止执行")).toBeHidden({timeout:30000});
+    const after = await run.read();
+    expect(run.results.length).toBeGreaterThanOrEqual(3);
+    if (stale) {
+      expect(after.nodes).toHaveLength(original.nodes.length);
+      expect(after.nodes[0].position.x).toEqual(original.nodes[0].position.x+99);
+    } else {
+      expect(after.nodes.at(-1)).toMatchObject({type:"audioNode",data:{prompt:story}});
+    }
+    expect(run.sent).toEqual([]);
+  } finally {run.close();}
+});

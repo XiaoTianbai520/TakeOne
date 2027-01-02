@@ -3,7 +3,6 @@ package com.toonflow.server.asset;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
@@ -64,10 +63,6 @@ class AssetDeleteAssistantIntegrationTest extends AbstractServerIntegrationTest 
         var context = AgentToolContext.builder(aliceId, "logical://project/" + project + "/workspace")
                 .projectId(project).initialCanvasId("scene.json").build();
         assertThat(assembler.assemble(context).getToolNames()).doesNotContain("deleteLibraryAsset");
-        for (var role : SpecialistRole.values()) {
-            assertThat(assembler.assembleForRole(context, List.of(), role, null).getToolNames())
-                    .doesNotContain("deleteLibraryAsset");
-        }
         String item = ASSETS + "/" + id;
         assertThat(bob.request("POST", item + "/delete-confirmation", null).status()).isEqualTo(404);
         var confirmation = alice.request("POST", item + "/delete-confirmation", null);

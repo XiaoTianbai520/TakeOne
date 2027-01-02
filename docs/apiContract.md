@@ -110,7 +110,7 @@ export interface ApiResponse<T = unknown> {
 
 ### 1.4 文件身份与版本
 
-`GET /api/workspaces/files/read?snapshot=true&projectId=…&path=…` 返回 `{fileId,text,encoding,revision,sha256}`。逻辑文件的 `revision` 为十进制字符串，`sha256` 为原始字节摘要。`fileId` 对应目录条目中的 `id`，可发现同名重建。项目文件与个人记忆、供应商模板分别使用各自的修订号。
+`GET /api/workspaces/files/read?snapshot=true&projectId=…&path=…` 返回 `{fileId,text,encoding,revision,sha256}`。逻辑文件的 `revision` 为十进制字符串，`sha256` 为原始字节摘要。`fileId` 对应目录条目中的 `id`，可发现同名重建。项目文件与供应商模板分别使用各自的修订号。
 
 - 快照、二进制和 Range 读取可携带 `expectedFileId` 和 `expectedRevision`。覆盖写和删除必须同时携带两者。版本为十进制版本号或小写 SHA-256 摘要，路径不能代替身份。
 - 身份或版本冲突按 `409 FILE_VERSION_CONFLICT` 处理。保留用户改动，重新读取并核对，禁止静默重试覆盖。`exclusive=true` 用于独占新建。
@@ -122,7 +122,7 @@ export interface ApiResponse<T = unknown> {
 
 1. **HTTP 连接断开级联取消**：
    - 客户端断开请求时，服务端须停止关联的流式推理、工具等待、同步媒体轮询或 FFmpeg 进程，释放会话锁与订阅。长连接按用户登记至 `UserStreamRegistry`，管理员禁用或删除账号时关闭该用户的活跃流。
-   - 已提交的媒体任务按 3.6.15–3.6.18 管理。停止、离页或断连不会中止已受理的生成计划。见[生成计划与恢复](api/113-approval.md)。
+   - 已提交的媒体任务按 3.6.15–3.6.18 管理。停止、离页或断连不会中止已受理的生成计划。仅对切换前已受理记录保留[历史处理规则](api/113-approval.md)。
 2. **显式控制指令取消**：
    - **FFmpeg 下载取消**：调用 `POST /api/ffmpeg/cancel` 终止当前正在进行的二进制包下载。
    - **FFmpeg 任务取消**：调用 `POST /api/ffmpeg/execute` 且 `operation.method === "cancel"`，传入需要取消的 `requestId`，服务端终止对应 FFmpeg 进程并清理临时资源。
@@ -130,18 +130,9 @@ export interface ApiResponse<T = unknown> {
 
 ---
 
-### 1.6 助手生成计划与确认
+### 1.6 分镜审核与编排
 
-主助手和子助手一轮共用一次确认，只有发起人可批准。普通提问 `askUser` 的回答不能授权生成。分享私人对话附件与永久删除仍须本人单独确认。见 [ADR 0017](adr/0017-confirmed-generation.md) 和[生成计划契约](api/113-approval.md)。
-
-1. `POST /api/agent` 的 `canvas.id` 绑定本次发送时的画布相对路径。生成工具通过 `canvasCall` 的 `prepareGeneration` 写入各镜头节点和完整原文，网站保存后经 `POST /api/agent/canvasResult` 返回画布身份与版本。服务端按发起人的项目权限重新读取并核对。
-2. `question` 帧的 `generation` 数组逐镜头包含 `nodeId`、`mediaType`、`providerId`、`modelId`、`modelLabel`、`parameters`、`count` 与 `prompt`，可附 `name` 和 `dependsOn` 标识批内依赖。卡片由服务端生成。图片按请求张数计，视频和音频每段计一次。次数仅表示规模。
-3. `POST /api/agent/answer` 的生成确认仅接收 `{projectId,sessionFile,callId,decision}`。主助手和子助手都使用主对话的 `sessionFile`。只有 `decision="approve"` 同意整批，涉及关键帧时卡片明确显示「确认使用关键帧并生成」。拒绝、取消、跳过或重放不发起新调用。版本、原文、模型、参数或参考输入变化时须重新确认。
-4. 批准后，服务端发起 checkGeneration({fileId,revision,jobs:[{nodeId,key}]})。客户端核对保存版本与目标，不写标记。服务端统一登记整批节点，经 canvasCommitted({expected,committed,generation:true}) 通知页面同步版本，复核授权和输入后原子受理并派发。
-5. `GET /api/ai/media/plans` 查询当前用户本画布任务，`POST /api/ai/media/plans/{id}/cancel` 取消剩余项。按请求键同步服务端交付的结果。停止对话后清理未受理绑定，已受理的依赖照常接续。
-
-
----
+普通轮次 draftScript 交付可编辑文本节点。用户确认正文版本后，以 operation=split 和 canvas.confirmedScript 进入拆镜轮次，draftStoryboard 返回与个人对话、画布绑定的清单。确认时向同一会话发送 operation=arrange 和 canvas.confirmedStoryboard，服务端仅在该轮提供 arrangeStoryboard。见[分镜契约](api/115-storyboard.md)。普通问答、文本指令、历史工具结果均不能授权媒体生成。本人仍须单独确认分享与永久删除。
 
 ### 1.7 画布实时双向受控桥协议（`canvasCall` Loop）
 
@@ -195,9 +186,9 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-### 3.1 第一组：个人系统设置与个性化（5 个接口，归属：Spring Boot 3）
+### 3.1 第一组：个人系统设置（3 个接口，归属：Spring Boot 3）
 
-> **鉴权与用户隔离规则（`DEC-11`）**：本组全部 5 个接口均须通过 `takeOneSession` 登录鉴权（未登录返回 `401`）；除 `GET /api/settings/systemPrompt` 返回系统内置常量模板外，其余读写操作一律从可信会话上下文提取 `currentUser.id`，严格隔离在当前用户名下（PostgreSQL `(user_id, *)` 复合主键），不同用户的设置、模型 API Key 与记忆完全独立、互不可见。
+> **鉴权与用户隔离规则（`DEC-11`）**：本组全部 3 个接口均须通过 `takeOneSession` 登录鉴权（未登录返回 `401`）；除 `GET /api/settings/systemPrompt` 返回系统内置常量模板外，其余读写操作一律从可信会话上下文提取 `currentUser.id`，严格隔离在当前用户名下（PostgreSQL `(user_id, *)` 复合主键），不同用户的设置、模型 API Key 与记忆完全独立、互不可见。
 
 #### 3.1.1 `GET /api/settings/get`
 - **服务归属**：Spring Boot 3 (`apps/server`)
@@ -265,49 +256,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   }
   ```
 
-#### 3.1.4 `GET /api/settings/personalization/get`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：从唯一权威表 `sys_personalization` 读取当前用户的个性化文档（长期记忆 `memory` 或全局行为准则 `agents`）内容及其 SHA-256 `revision`。
-- **Query 参数**：
-  | 参数名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `document` | `"memory" \| "agents"` | 是 | 当前用户的记忆或行为准则文档，按账号读取 |
-- **响应结构（`200 OK`，对应源码 [`SettingsController.java`](../apps/server/src/main/java/com/toonflow/server/controller/settings/SettingsController.java)）**：
-  ```json
-  {
-    "code": 200,
-    "data": {
-      "content": "string",
-      "revision": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    },
-    "message": "成功"
-  }
-  ```
-- **错误处理**：`400` 参数错误或底层文档内容超过 `20000` 字符上限。
-
-#### 3.1.5 `PUT /api/settings/personalization/save`
-- **服务归属**：Spring Boot 3 (`apps/server`)
-- **用途**：基于 SHA-256 乐观锁保存当前用户的个性化文档（`memory` 或 `agents`）至唯一权威表 `sys_personalization`。
-- **请求体（`application/json`）**：
-  | 字段名 | 类型 | 必填 | 校验规则与说明 |
-  | :--- | :--- | :--- | :--- |
-  | `document` | `"memory" \| "agents"` | 是 | 目标文档类型 |
-  | `content` | `string` | 是 | 最大长度 `20000` 字符（超出返回 400 `"内容不能超过 20000 字"`；服务端自动剥离 UTF-8 BOM 并统一换行符为 `\n`） |
-  | `revision` | `string` | 是 | 64 位小写十六进制 SHA-256（`/^[a-f0-9]{64}$/`） |
-- **响应结构（`200 OK`，对应源码 [`SettingsController.java`](../apps/server/src/main/java/com/toonflow/server/controller/settings/SettingsController.java)）**：
-  ```json
-  {
-    "code": 200,
-    "data": {
-      "content": "string (normalized content)",
-      "revision": "string (new 64-char sha256)"
-    },
-    "message": "保存成功"
-  }
-  ```
-- **错误处理**：`400` 参数错误；`409` `{ code: "ESTALE" }`（`"内容已被其他位置修改，请刷新后再试"`）。
-
----
+个人记忆与行为准则的 get、save 接口已停用。存量文档不删除、不加载到助手。
 
 ### 3.2 工作区、项目与多用户成员管理
 
@@ -904,12 +853,12 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-### 3.5 主助手会话与审批
+### 3.5 助手会话与分镜审核
 
 > **鉴权、会话隔离与个人算力规则（`DEC-11`）**：
 > 1. 本组接口要求登录，并校验 `projectId` 对应项目的成员身份。
 > 2. 会话及消息分别存入 `agent_session` 和 `agent_message`，按当前用户与项目隔离。`sessionFile` 使用 `<sessionId>.jsonl` 作为会话标识，不接受磁盘路径。
-> 3. 同项目不同成员可独立运行智能体。提问与画布调用须校验用户、项目和挂起的 `callId`。模型与个人记忆使用发起人的配置，技能按 3.5.10 授权，写入项目的剧本、画布和素材由项目成员共享。
+> 3. 同项目不同成员可独立运行智能体。提问与画布调用须校验用户、项目和挂起的 `callId`。模型使用发起人的配置，技能按 3.5.10 授权，写入项目的剧本、画布和素材由项目成员共享。
 
 #### 3.5.1 `POST /api/agent`
 - **服务归属**：Spring Boot 3（`apps/server`）
@@ -920,7 +869,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
   | `prompt` | `string` | 是 | 用户输入文本（当存在非空 `attachments`、非空 `mentions` 或 `resendFrom` 时允许为空字符串 `""`，否则 `trim` 后非空） |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `attachments` | `Array<object>` | 否 | 画布正文、私人 Markdown 与选段按[正文契约](api/111-text.md)提交引用，图片沿用媒体附件校验 |
-  | `operation` | `"arrange" \| "execute"` | 否 | 只编排传 `"arrange"`，禁止生成和导出 |
+  | `operation` | `"split" \| "arrange" \| "execute"` | 否 | 确认剧本传 split，确认分镜传 `"arrange"`，禁止生成和导出 |
   | `mentions` | `AgentMention[]` | 否 | 当前画布引用 `canvas`，或本人手动添加的本项目对话媒体附件 `asset` |
   | `providerId` | `string` | 是 | 语言模型供应商 ID |
   | `modelId` | `string` | 是 | 语言模型 ID |
@@ -1031,21 +980,18 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.5.7 `POST /api/agent/answer`
 - **服务归属**：Spring Boot 3（`apps/server`）
-- **用途**：提交生成确认或普通提问的回答，唤醒等待中的工具。
+- **用途**：提交普通提问的回答，唤醒等待中的工具。
 - **请求体（`application/json`）**：
   | 字段名 | 类型 | 必填 | 校验规则与说明 |
   | :--- | :--- | :--- | :--- |
   | `projectId` | `number` | 是 | 正整数项目 ID |
   | `callId` | `string (uuid)` | 是 | 对应 `question` 事件的 `callId` |
-  | `sessionFile` | `string` | 生成确认必填 | 触发本次确认的主对话文件，子助手也使用主对话文件 |
-  | `decision` | `string` | 生成确认必填 | `approve`、`reject`、`cancel` 或 `skip`。只有 `approve` 同意整批 |
   | `cancelled` | `boolean` | 否 | 用户是否取消提问 |
   | `skipped` | `boolean` | 否 | 用户是否跳过提问 |
   | `answer` | `string` | 否 | 单题简答文本，`trim` 后长度 `1..8000` |
   | `values` | `Record<string, string \| number \| boolean \| null \| string[]>` | 否 | 多题/结构化键值回答（最多 20 个键） |
-  > 生成确认只传 `projectId`、`sessionFile`、`callId` 和 `decision`。普通提问使用 `cancelled === true`、`skipped === true`、非空 `answer` 或非空 `values`，至少满足其一。两类回答不可混用。
+  > 普通提问使用 cancelled、skipped、answer 或 values，提交 decision 返回 400。
 - **响应结构（`200 OK`）**：
-  - 生成确认返回本次选择的 `data.answer`，跳过时 `data.skipped=true`。以下三项适用于普通提问。
   - 当 `cancelled: true` 时：`data: null`；
   - 当 `skipped: true` 时：`data: { answer: "用户跳过了本次提问", skipped: true }`；
   - 当正常回答时：`data: { answer: string, values?: Record<string, unknown> }`。
@@ -1085,7 +1031,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.5.10 `GET /api/agent/skills`
 - **服务归属**：Spring Boot 3（`apps/server`）
-- **用途**：获取当前项目可用的已启用技能。普通账号只有全站启用的内置技能。系统管理员按项目、本人、内置顺序解析同名技能。主助手、子助手和 `/技能名` 都按当前身份及开关读取，停用后不能再次读取正文或附件，管理页仍可排查。
+- **用途**：获取当前项目可用的已启用技能。普通账号只有全站启用的内置技能。系统管理员按项目、本人、内置顺序解析同名技能。助手和 `/技能名` 都按当前身份及开关读取，停用后不能再次读取正文或附件，管理页仍可排查。
 - 续聊时保留本人可查看的原始对话。构建新一轮模型上下文时，排除历史 `skillOperator` 调用的参数和结果。需要技能时，助手按本轮权限重新查询目录并读取文件。
 - **Query 参数**：
   | 参数名 | 类型 | 必填 | 校验规则与说明 |
@@ -1104,11 +1050,11 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 ---
 
-#### 3.5.11 选材范围与生成计划
+#### 3.5.11 选材范围与分镜清单
 
-主助手与子助手仅能引用本轮绑定的画布节点。`POST /api/agent` 不接受 `searchGrant`，保存设置不接受 `personalization.assetSearch`，二者均返回 400。用户手动添加的聊天媒体附件按本项目、本人上传和版本校验，只供对话阅读，不开放素材库访问或生成引用。单张聊天图片超过 10 MiB 返回 413，读取失败则中止发送。
+助手仅能引用本轮绑定的画布节点。`POST /api/agent` 不接受 `searchGrant`，保存设置不接受 `personalization.assetSearch`，二者均返回 400。用户手动添加的聊天媒体附件按本项目、本人上传和版本校验，只供对话阅读，不开放素材库访问或生成引用。单张聊天图片超过 10 MiB 返回 413，读取失败则中止发送。
 
-`POST /api/agent` 和会话返回均无审批模式。每批生成必须确认，请求字段、停止与恢复见[生成计划契约](api/113-approval.md)。
+发送和会话返回不提供审批模式。单节点生成和拼接分别由创作者主动提交。
 
 ### 3.6 多模态生成、声明式媒体供应商与异步任务
 
@@ -1174,7 +1120,7 @@ Web 经 `/api/*` 调用 Java 服务。账号、个人设置、项目、技能、
 
 #### 3.6.4 生成授权
 
-助手的生成授权见第 1.6 节与 [ADR 0017](adr/0017-confirmed-generation.md)。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询和订阅仍独立可用。
+助手无媒体生成权限。详见 [ADR 0019](adr/0019-script-fixed-batch.md) 与[固定批次启动、查询和取消](api/115-storyboard.md#生成)。生成前不提供报价接口。供应商模板和模型定义不接受生成价格或金额预算，余额查询和订阅仍独立可用。
 
 #### 3.6.5 `POST /api/ai/media/balance`
 - **服务归属**：Spring Boot 3（`apps/server`）

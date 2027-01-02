@@ -137,19 +137,24 @@ class GenerationRequestStore {
     }
 
     List<GenerationPlan.Item> plans(long owner,long project,String file) {
+        return plans(owner, project, file, null);
+    }
+
+    List<GenerationPlan.Item> plans(long owner,long project,String file,UUID batch) {
         return db.query("""
                 WITH plans AS (
                     SELECT r.batch_id,r.node_id,r.media_type,r.plan_note,r.plan_approved_at,
                         coalesce(t.status,CASE WHEN r.state='waiting' THEN 'waiting' WHEN r.plan_note='cancelled' THEN 'cancelled' ELSE 'skipped' END) AS status
                     FROM generation_request r LEFT JOIN media_generation_task t
                       ON t.id=r.task_id AND t.user_id=r.owner_id AND t.project_id=r.project_id
-                    WHERE r.owner_id=? AND r.project_id=? AND r.file_id=? AND r.plan_approved_at IS NOT NULL)
+                    WHERE r.owner_id=? AND r.project_id=? AND r.file_id=? AND r.plan_approved_at IS NOT NULL
+                      AND (CAST(? AS uuid) IS NULL OR r.batch_id=?))
                 SELECT * FROM plans WHERE batch_id IN (
                     SELECT batch_id FROM plans WHERE status NOT IN ('completed','failed','cancelled','skipped')
                     UNION (SELECT batch_id FROM plans ORDER BY plan_approved_at DESC LIMIT 1))
                 ORDER BY plan_approved_at DESC,node_id
                 """,(rs,i) -> new GenerationPlan.Item(rs.getObject("batch_id",UUID.class),rs.getString("node_id"),
-                rs.getString("media_type"),rs.getString("status"),"cancelled".equals(rs.getString("status")) ? null : rs.getString("plan_note")),owner,project,file);
+                rs.getString("media_type"),rs.getString("status"),"cancelled".equals(rs.getString("status")) ? null : rs.getString("plan_note")),owner,project,file,batch,batch);
     }
 
     List<Row> plan(long owner,long project,String file,UUID plan) {

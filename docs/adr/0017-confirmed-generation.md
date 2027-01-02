@@ -1,5 +1,9 @@
 # 0017 一次确认生成计划，受理后由后台执行
 
+> 二次修订见 [0019](0019-script-fixed-batch.md)。下文保留当时的决定。
+
+> 历史记录。新对话由 [ADR 0018](../adr/0018-storyboard-review.md) 取代本流程。以下仅用于核对切换前已受理项和恢复规则。
+
 已决。取代 [0013](0013-assistant-approval-mode.md) 的审批模式、授权和停止规则，补充 [0012](0012-canvas-text-and-storyboards.md) 的等待输入和 [0016](0016-generation-request-recovery.md) 的批次恢复。
 
 ## 决策

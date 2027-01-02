@@ -273,7 +273,8 @@ class GeneratedTextCaptureIntegrationTest extends AbstractServerIntegrationTest 
         follow.remove("attachments");
         assertThat(owner.request("POST", "/api/agent", follow).status()).isEqualTo(200);
         var ordinary = MAPPER.readTree(stub.bodies.getLast());
-        assertThat(ordinary.path("tools").toString()).contains("subAgent");
+        assertThat(ordinary.path("tools").toString()).contains("skillOperator", "askUser")
+                .doesNotContain("subAgent", "runPipeline", "writeCanvasText", "draftStoryboard");
         assertThat(ordinary.path("messages").toString()).doesNotContain("私稿讨论专属回复");
     }
 

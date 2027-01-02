@@ -317,15 +317,32 @@ test("未受理生成请求按本人键查询，按尝试序号重试", () => {
   assert.deepEqual(exchange(retry,"POST",url+"/retry"),{...view,state:"accepted",attempt:2,taskId:"t1"});
 });
 
-test("#122 只编排无审批事件，授权按会话和原卡片一次确认独立节点", () => {
-  const { arrange, execute, answer, stop } = samples("agent");
-  for (const sample of [arrange, execute]) {
-    assert.equal(sample.request.url, "/api/agent");
-    assert.equal(sample.request.method, "POST");
-    assert.equal(sample.response.status, 200);
-    assert.equal(sample.response.events[0].type, "session");
-    assert.equal(sample.response.events.at(-1).type, "done");
-  }
+test("#122 剧本确认引用已编辑正文版本，启动批次不能携带额外工作", () => {
+  const { script, split, batch, start } = samples("agent");
+  assert.equal(script.name, "draftScript");
+  assert.equal(split.request.body.operation, "split");
+  assert.deepEqual(split.request.body.canvas.confirmedScript, { id: script.result.id, revision: "2" });
+  assert.equal(start.request.url, "/api/ai/media/plans/" + batch.id + "/start");
+  assert.deepEqual(start.request.body, { projectId: 8, sessionFile: "a.jsonl",
+    path: batch.path, fileId: batch.fileId, revision: batch.revision });
+});
+
+test("#122 原清单确认后只编排，保留修改的描述和时长，不提交媒体任务", () => {
+  const { draft, arrange, stop, execute, answer } = samples("agent");
+  assert.equal(execute, undefined);
+  assert.equal(answer, undefined);
+  assert.equal(draft.name, "draftStoryboard");
+  assert.deepEqual(draft.result.shots, draft.args.shots);
+  assert.equal(arrange.request.url, "/api/agent");
+  assert.equal(arrange.request.method, "POST");
+  assert.equal(arrange.response.status, 200);
+  const [session] = arrange.response.events;
+  assert.equal(session.type, "session");
+  assert.equal(arrange.response.events.at(-1).type, "done");
+  const { id, confirmedStoryboard } = arrange.request.body.canvas;
+  assert.equal(id, draft.result.path);
+  assert.equal(confirmedStoryboard.id, draft.result.id);
+  assert.deepEqual(confirmedStoryboard.shots, [draft.result.shots[0], { description: "少女撑红伞等车", duration: 6 }]);
   assert.equal(arrange.request.body.operation, "arrange");
   assert.equal(arrange.response.events.some(event => event.type === "question"), false);
   const calls = arrange.response.events.filter(event => event.type === "canvasCall");
@@ -333,14 +350,9 @@ test("#122 只编排无审批事件，授权按会话和原卡片一次确认独
   assert.match(calls[0].callId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
   assert.equal(calls[0].name, "canvasCommitted");
   assert.deepEqual(calls[0].args, { expected: "9", committed: "10" });
-  assert.equal(execute.request.body.operation, "execute");
-  const [session, question] = execute.response.events;
+  assert.equal(calls[0].args.expected, draft.result.revision);
   assert.equal("approvalMode" in session, false);
-  assert.equal("approvalMode" in execute.request.body, false);
-  assert.equal(question.type, "question");
-  assert.deepEqual(question.generation.map(item => [item.nodeId, item.count]), [["i1", 1], ["i2", 1]]);
-  assert.deepEqual(answer.request.body, { projectId: 8, sessionFile: session.file, callId: question.callId, decision: "approve" });
-  exchange(answer, "POST", "/api/agent/answer");
+  assert.equal("approvalMode" in arrange.request.body, false);
   assert.deepEqual(stop.request.body, { projectId: 8, sessionFile: session.file, runId: session.runId });
   assert.deepEqual(exchange(stop, "POST", "/api/agent/stop"), { stopped: true });
 });

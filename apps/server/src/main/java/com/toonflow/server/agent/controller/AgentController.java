@@ -119,7 +119,7 @@ public class AgentController {
         }
         JsonNode canvas = body.get("canvas");
         String operation = body.has("operation") ? body.get("operation").textValue() : "execute";
-        if (!"execute".equals(operation) && !"arrange".equals(operation)) {
+        if (!"execute".equals(operation) && !"arrange".equals(operation) && !"split".equals(operation)) {
             throw new BusinessException(400, "对话操作范围无效", null);
         }
 
@@ -234,15 +234,7 @@ public class AgentController {
         ProjectAccess access = workspaceGuard.requireProject(ProxyRequests.projectId(body), request);
         String callId = requireUuid(body, "callId");
 
-        if (body.has("decision")) {
-            if (body.size() != 4 || !body.path("decision").isTextual()) {
-                throw new BusinessException(400, "生成确认参数无效", null);
-            }
-            String sessionFile = requireNonBlankText(body, "sessionFile");
-            sessionService.requireMainSession(access.userId(), access.projectId(), sessionFile);
-            return ApiResponse.success(questionBridge.decideGeneration(Long.toString(access.userId()),
-                    access.workspaceRef(), sessionFile, callId, body.get("decision").textValue()));
-        }
+        if (body.has("decision")) throw new BusinessException(400, "请在媒体节点手动生成", null);
 
         Boolean cancelled = body.has("cancelled") && body.get("cancelled").isBoolean()
                 ? body.get("cancelled").booleanValue() : null;

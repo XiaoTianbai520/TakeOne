@@ -47,22 +47,13 @@ class PersonalSpaceIsolationRegressionTest extends AbstractServerIntegrationTest
 
     @Test
     @Order(2)
-    void personalizationIsolatedWithOptimisticLock() throws Exception {
-        String emptyRevision = com.toonflow.server.common.RevisionUtils.sha256("");
-        TestHttp.Response savedA = userA.request("PUT", "/api/settings/personalization/save",
-                Map.of("document", "memory", "content", "Alice 的记忆", "revision", emptyRevision));
-        assertThat(savedA.status()).isEqualTo(200);
-        String revisionA = savedA.dataText("revision");
-        assertThat(userB.request("PUT", "/api/settings/personalization/save",
-                Map.of("document", "memory", "content", "Bob 的记忆", "revision", emptyRevision)).status()).isEqualTo(200);
-        assertThat(userA.request("GET", "/api/settings/personalization/get?document=memory", null).dataText("content")).isEqualTo("Alice 的记忆");
-        assertThat(userB.request("GET", "/api/settings/personalization/get?document=memory", null).dataText("content")).isEqualTo("Bob 的记忆");
-        TestHttp.Response stale = userA.request("PUT", "/api/settings/personalization/save",
-                Map.of("document", "memory", "content", "覆盖", "revision", emptyRevision));
-        assertThat(stale.status()).isEqualTo(409);
-        assertThat(stale.errorCode()).isEqualTo("ESTALE");
-        assertThat(userA.request("PUT", "/api/settings/personalization/save",
-                Map.of("document", "memory", "content", "Alice 的记忆 v2", "revision", revisionA)).status()).isEqualTo(200);
+    void memoryManagementIsRetiredForBothAccounts() throws Exception {
+        for (var user : List.of(userA, userB)) {
+            assertThat(user.request("GET", "/api/settings/personalization/get?document=memory", null).status())
+                    .isIn(404, 405);
+            assertThat(user.request("PUT", "/api/settings/personalization/save",
+                    Map.of("document", "memory", "content", "隔离样本")).status()).isIn(404, 405);
+        }
     }
 
     @Test

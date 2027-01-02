@@ -25,10 +25,23 @@ sessionChannel.onmessage = () => {
   void refreshSession();
 };
 
+function clearReviewDrafts(user: AuthUser | null) {
+  // 刷新时保留同账号草稿；退出或切换账号后清除私人副本。
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("takeOne.review.") && (!user || !key.startsWith("takeOne.review." + user.id + "."))) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch { /* 禁用存储时仍允许登录与退出。 */ }
+}
+
 export function setSession(user: AuthUser | null, announce = true) {
   void queryClient.cancelQueries({ queryKey: sessionKey });
   const previous = queryClient.getQueryData<AuthUser | null>(sessionKey);
   if (previous?.id !== user?.id) {
+    clearReviewDrafts(user);
     queryClient.removeQueries({ predicate: query => query.queryKey[0] !== "session" });
     queryClient.getMutationCache().clear();
   }
@@ -77,9 +90,12 @@ export function useSession() {
     queryKey: sessionKey,
     queryFn: async ({ signal }) => {
       try {
-        return await request<AuthUser>({ url: "/api/auth/me", signal });
+        const user = await request<AuthUser>({ url: "/api/auth/me", signal });
+        if (!signal.aborted) clearReviewDrafts(user);
+        return user;
       } catch (error) {
         if (axios.isAxiosError(error) && error.response?.status === 401) {
+          clearReviewDrafts(null);
           queryClient.removeQueries({ predicate: query => query.queryKey[0] !== "session" });
           queryClient.getMutationCache().clear();
           return null;

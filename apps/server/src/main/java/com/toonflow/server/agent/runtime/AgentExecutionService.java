@@ -8,8 +8,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.entity.AgentMessage;
-import com.toonflow.server.agent.multi.MultiAgentOrchestrator;
-import com.toonflow.server.agent.multi.SubAgentToolkit;
+import com.toonflow.server.agent.tools.StoryboardReview;
+import com.toonflow.server.agent.tools.ReviewReceipt;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.agent.tools.CanvasToolkit;
@@ -71,7 +71,6 @@ public class AgentExecutionService {
     private final AgentModelFactory modelFactory;
     private final AgentSessionService sessionService;
     private final AgentToolkitAssembler toolkitAssembler;
-    private final MultiAgentOrchestrator multiAgentOrchestrator;
     private final CanvasCallBridge canvasBridge;
     private final UserQuestionBridge questionBridge;
     private final UserStreamRegistry streamRegistry;
@@ -97,7 +96,6 @@ public class AgentExecutionService {
             AgentModelFactory modelFactory,
             AgentSessionService sessionService,
             AgentToolkitAssembler toolkitAssembler,
-            MultiAgentOrchestrator multiAgentOrchestrator,
             CanvasCallBridge canvasBridge,
             UserQuestionBridge questionBridge,
             UserStreamRegistry streamRegistry,
@@ -110,7 +108,6 @@ public class AgentExecutionService {
         this.modelFactory = modelFactory;
         this.sessionService = sessionService;
         this.toolkitAssembler = toolkitAssembler;
-        this.multiAgentOrchestrator = multiAgentOrchestrator;
         this.canvasBridge = canvasBridge;
         this.questionBridge = questionBridge;
         this.streamRegistry = streamRegistry;
@@ -155,6 +152,30 @@ public class AgentExecutionService {
                 }
             }
         }
+        var review = StoryboardReview.confirm(request.canvas(), existingHistory, objectMapper);
+        boolean split = "split".equals(request.operation());
+        if (split != (request.canvas() != null && request.canvas().has("confirmedScript"))) {
+            throw new BusinessException(400, "请先确认剧本", null);
+        }
+        if (split) {
+            if (review != null || reading.privateDiscussion() || reading.selected() || anchor != null) {
+                throw new BusinessException(400, "请从剧本卡片确认拆分", null);
+            }
+            instruction = "已确认剧本，请仅按以下正文调用 draftStoryboard 拆分分镜。\n"
+                    + ReviewReceipt.script(request.canvas(), existingHistory, objectMapper, texts, userId, projectId);
+        }
+        if (review != null) {
+            if (reading.privateDiscussion() || reading.selected() || anchor != null || !"arrange".equals(request.operation())) {
+                throw new BusinessException(400, "请从当前分镜清单确认编排", null);
+            }
+            var summary = new StringBuilder("已确认分镜，仅编排，不生成。请按顺序保留描述原文与时长。");
+            int index = 0;
+            for (var shot : review.shots()) {
+                summary.append("\n").append(++index).append(". ").append(shot.path("duration").asInt())
+                        .append(" 秒 · ").append(shot.path("description").textValue());
+            }
+            instruction = summary.toString();
+        }
         Msg currentUserMsg = buildUserMsg(userId, projectId, instruction, attachments, mentions, reading);
         List<Msg> priorHistoryMsgs = buildHistoryMsgs(reading.history());
         if (sessionFile == null || sessionFile.isBlank()) {
@@ -170,15 +191,10 @@ public class AgentExecutionService {
         AtomicReference<ReActAgent> agentRef = new AtomicReference<>();
         AtomicReference<CanvasCallBridge.CanvasSession> canvasSessionRef = new AtomicReference<>();
         AtomicReference<UserQuestionBridge.QuestionSession> questionSessionRef = new AtomicReference<>();
-        AtomicReference<MultiAgentOrchestrator.OrchestrationScope> orchestrationScopeRef = new AtomicReference<>();
         CountDownLatch finished = new CountDownLatch(1);
 
         Runnable cancelAll = () -> {
             if (cancelled.complete(null)) {
-                MultiAgentOrchestrator.OrchestrationScope scope = orchestrationScopeRef.get();
-                if (scope != null) {
-                    scope.cancelAll();
-                }
                 Disposable disposable = subscriptionRef.getAndSet(null);
                 if (disposable != null && !disposable.isDisposed()) {
                     disposable.dispose();
@@ -241,13 +257,13 @@ public class AgentExecutionService {
             } else {
                 AgentMessage persistedUser = sessionService.appendMessage(userId, projectId, resolvedSessionFile,
                         new AgentSessionService.AppendMessageCommand(
-                                null, "user", null, request.prompt(), null,
+                                null, "user", null, instruction, null,
                                 request.attachments(), request.mentions(), null, null, null,
                                 request.providerId(), request.modelId(), request.thinkingLevel()), reading.privateDiscussion());
                 userMessageId = persistedUser.getId();
                 emitter.emitUserMessage(
                         userMessageId,
-                        request.prompt(),
+                        instruction,
                         toListOrNull(request.attachments()),
                         toListOrNull(request.mentions()));
             }
@@ -278,35 +294,18 @@ public class AgentExecutionService {
                     .policy(policy)
                     .projectId(projectId)
                     .readOnly(reading.privateDiscussion())
-                    .memoryEnabled(!reading.privateDiscussion())
+                    .memoryEnabled(false)
                     .initialCanvasId(initialCanvasId)
                     .canvasSession(canvasSession)
                     .questionSession(questionSession)
                     .build();
 
             boolean limited = reading.privateDiscussion() || reading.selected();
-            Toolkit toolkit = limited ? new Toolkit() : toolkitAssembler.assemble(toolContext, dynamicNodeTools);
+            Toolkit toolkit = limited ? new Toolkit() : split ? toolkitAssembler.splitScript(toolContext)
+                    : toolkitAssembler.assemble(toolContext, dynamicNodeTools, review);
             if (reading.selected() && !reading.privateDiscussion()) {
                 toolkit.registerTool(new CanvasTextToolkit(toolContext, texts, objectMapper, reading.nodes(), null));
             }
-            MultiAgentOrchestrator.OrchestrationScope orchestrationScope =
-                    new MultiAgentOrchestrator.OrchestrationScope(
-                            userId,
-                            projectId,
-                            workspaceDir,
-                            resolvedSessionFile,
-                            resolvedModel,
-                            request.thinkingLevel(),
-                            canvasSession != null,
-                            initialCanvasId,
-                            dynamicNodeTools,
-                            policy,
-                            emitter);
-            orchestrationScopeRef.set(orchestrationScope);
-            if (!limited) {
-                toolkit.registerTool(new SubAgentToolkit(multiAgentOrchestrator, orchestrationScope, objectMapper));
-            }
-
             // 5. 构建 ReActAgent 并注入历史消息
             String systemPrompt = reading.privateDiscussion()
                     ? "你是 TakeOne 助手。仅在本次私人讨论中阅读和回答。请由本人在附件上选择分享范围并确认，再附上项目副本继续创作。"
@@ -433,11 +432,6 @@ public class AgentExecutionService {
                 }
             }
 
-            MultiAgentOrchestrator.OrchestrationScope scope = orchestrationScopeRef.getAndSet(null);
-            if (scope != null) {
-                scope.cancelAll();
-                scope.awaitFinalStates();
-            }
             CanvasCallBridge.CanvasSession cs = canvasSessionRef.getAndSet(null);
             if (cs != null) {
                 cs.dispose();
@@ -482,7 +476,7 @@ public class AgentExecutionService {
 
     private String buildSystemPrompt(long userId, Long projectId, String workspaceDir, String activeCanvasId) {
         StringBuilder sb = new StringBuilder();
-        sb.append("你是 TakeOne 短剧与漫剧工作台的总控导演助手，协助用户规划分镜、编排画布、调用多模态生成和剪辑成片。\n");
+        sb.append("你是 TakeOne 短剧与漫剧工作台的分镜创作助手，帮助用户拆分剧本和编排画布。\n");
         sb.append("当前项目工作区目录：").append(workspaceDir).append("\n");
         if (activeCanvasId != null && !activeCanvasId.isBlank()) {
             sb.append("当前激活画布：").append(activeCanvasId).append("\n");
@@ -493,21 +487,17 @@ public class AgentExecutionService {
                 // 打开后已删除或权限已变，不能按同名文件猜测目标。
             }
         }
-        sb.append("请按本次注册的工具操作发送时的画布。文本节点通过 addNode 创建，再用 getNodeTools 和 nodeTools 写入。生成和组装工具自动建立必要连接。切勿直接修改画布 JSON 文件。\n");
-        sb.append("小说、分集规划、剧本和分镜脚本均用文本节点交付。改稿先用 readCanvasText 按指定范围读取，"
+        sb.append("请按本次注册的工具操作发送时的画布。文本节点通过 addNode 创建，再用 getNodeTools 和 nodeTools 写入。切勿直接修改画布 JSON 文件。\n");
+        sb.append("需要交付剧本正文时使用文本节点，分镜审核使用对话中的清单。改稿先用 readCanvasText 按指定范围读取，"
                 + "再用 writeCanvasText 原样提交 source。内部计划、进度和工作记录只留在本人对话。\n");
         sb.append("选材仅限本轮发送时的当前画布。用 findCanvasNodes 和 getCanvasNodes 核对节点，按节点 ID 引用。"
                 + "不能访问或管理素材库，也不能代为导入。需要画布外素材时，请用户从素材库手动添加到当前画布，或直接上传到画布后再继续。"
                 + "对话附件只供本次阅读和讨论，不可直接用作创作参考。\n");
-        sb.append("拼接时先用 getCompositionInputs 核对画布、视频结果与版本。至少选择两个已有视频，按要求排序、裁剪并保留或关闭原声。\n");
-        sb.append("【多智能体协作编排能力】\n");
-        sb.append("- 简单单步任务直接自行完成；遇到复杂多阶段制作或相互独立的并行子任务，可调用 subAgent（并行委派）或 runPipeline（串行流水线）调度专职子 Agent：\n");
-        sb.append("  1. scriptwriter（剧本分镜师）：小说改编、分集大纲与分镜拆解；\n");
-        sb.append("  2. prompt_designer（视觉提示词设计师）：角色三视图、场景光影与运镜提示词优化；\n");
-        sb.append("  3. canvas_director（画布编排执行官）：创建文本节点、编排已有节点与多模态生成；\n");
-        sb.append("  4. post_editor（剪辑后期师）负责将画布上已有的视频按顺序裁剪和拼接。\n");
-        sb.append("- 并行委派时禁止多个子 Agent 同时写同一画布。有先后依赖的工作请使用 runPipeline 顺序衔接。\n");
-        sb.append("只有明确获准时才用 composeVideo 拼接。用 getComposition 查原任务，成功后定位 canvasVideo 的原画布和视频节点。\n");
+        sb.append("收到创意、创作或拆镜需求，先用 draftScript 交付完整剧本供人工编辑。用户已有剧本则保留原文。到此停止。"
+                + "只有本轮提供 draftStoryboard 工具时才已确认剧本，按确认正文一次交付有序镜头、描述和建议秒数。"
+                + "只有本轮提供 arrangeStoryboard 工具时才已人工确认，按确认顺序与原文逐镜编排，先查 listMediaModels。"
+                + "按需选文生视频、图生视频、图片或音频，勿强制相同结构。缺少模型或参数不支持时告诉用户。"
+                + "编排后请创作者核对节点再点击「开始全部生成」，也可逐节点生成。禁止代为提交、追加、重试、导出或声称已生成。\n");
         try {
             List<SkillService.SkillSummary> skills = projectId == null
                     ? skillService.get(userId)

@@ -7,27 +7,16 @@ import { ArrowUp, FileText, History, Lock, Sparkles, X, Plus, Share2, Square } f
 import { memo, useContext, useLayoutEffect, useRef, useState } from "react";
 import { EditorContext } from "../canvas/editor";
 import { useStore } from "zustand";
-import type { AgentAttachment, AgentMessage, AgentToolCall } from "@/lib/agentTypes";
+import type { AgentAttachment, AgentMessage } from "@/lib/agentTypes";
 import { readCanvasText, type PrivateMarkdownRef } from "@/lib/canvasText";
 import { TextTransferDialog } from "../markdown/transferDialog";
 import { errorText } from "../session";
 import { ModelPicker, useTextModels } from "./modelPicker";
-import { PlanProgress } from "./planProgress";
+import { ReviewAction } from "./reviewAction";
+import { StoryboardCard } from "./storyboard";
 import { Delivery } from "./delivery";
 import { Question } from "./question";
 import { type Assistant, type Thread } from "./runtime";
-
-function acceptedPlan(result?: string) {
-  if (!result) return false;
-  try {
-    // AgentScope 对返回字符串的工具再包一层 JSON。
-    const value = JSON.parse(result);
-    const data = typeof value === "string" ? JSON.parse(value) : value;
-    const items = Array.isArray(data) ? data : [data];
-    return items.length > 0 && items.every(item => typeof item?.planId === "string"
-      && typeof item.nodeId === "string" && ["accepted", "waiting"].includes(item.status));
-  } catch { return false; }
-}
 
 function HistoryMenu({ assistant }: { assistant: Assistant }) {
   const history = useStore(assistant.store, state => state.history);
@@ -140,8 +129,11 @@ const Message = memo(function Message({ message, assistant, sessionFile }: {
             if (status === "running" && tool.question) {
               return <Question key={tool.question.callId} assistant={assistant} prompt={tool.question} sessionFile={sessionFile} />;
             }
-            if (status === "success" && tool.name.startsWith("generate") && acceptedPlan(tool.result)) {
-              return <p key={part.id} role="status" className="text-sm">生成计划已受理，可关闭页面。进度和结果会保存在画布中。</p>;
+            if (status === "success" && tool.result && (tool.name === "draftScript" || tool.name === "arrangeStoryboard")) {
+              return <ReviewAction key={part.id} assistant={assistant} file={sessionFile} result={tool.result} name={tool.name} />;
+            }
+            if (status === "success" && tool.name === "draftStoryboard" && tool.result) {
+              return <StoryboardCard key={part.id} assistant={assistant} file={sessionFile} result={tool.result} />;
             }
             return <div key={part.id} className="space-y-2"><details className="rounded-xl border border-border p-3 text-sm" open={status === "error"}>
               <summary className="cursor-pointer">{tool.name === "askUser" ? "追问" : tool.name} · {{
@@ -177,8 +169,8 @@ function Messages({ thread, assistant }: { thread: Thread; assistant: Assistant 
   useLayoutEffect(() => { if (messages.length) rows.scrollToEnd(); }, [rows]);
   return <div ref={viewport} role="region" tabIndex={0} aria-label="对话消息" className="min-h-0 flex-1 overflow-y-auto px-4">
     {!thread.messages.length && <div className="grid h-full place-content-center text-center text-sm text-muted">
-      <p className="mb-2 text-base font-medium text-foreground">从一个镜头开始</p>
-      <p>聊聊故事、角色或分镜想法</p>
+      <p className="mb-2 text-base font-medium text-foreground">从创意开始</p>
+      <p>描述你的故事，先和助手一起定稿剧本</p>
     </div>}
     <div className="relative" style={{ height: rows.getTotalSize() }}>
       {rows.getVirtualItems().map(row => <div className="absolute top-0 left-0 w-full" style={{ transform: "translateY(" + row.start + "px)" }}
@@ -187,38 +179,6 @@ function Messages({ thread, assistant }: { thread: Thread; assistant: Assistant 
       </div>)}
     </div>
   </div>;
-}
-
-function pendingSubAgentQuestions(thread: Thread, threads: Record<string, Thread>) {
-  if (thread.parentFile || !thread.subAgents?.length) return [];
-  const items: { agentName: string; prompt: NonNullable<AgentToolCall["question"]> }[] = [];
-  for (const agent of thread.subAgents) {
-    const child = threads[agent.file];
-    if (!child) continue;
-    for (const message of child.messages) {
-      if (!message.streaming) continue;
-      for (const part of message.parts ?? []) {
-        if (part.type === "tool" && part.tool.status === "running" && part.tool.question) {
-          items.push({ agentName: agent.name, prompt: part.tool.question });
-        }
-      }
-    }
-  }
-  return items;
-}
-
-function latestSubAgentTool(child?: Thread) {
-  if (!child) return "";
-  for (let i = child.messages.length - 1; i >= 0; i--) {
-    const parts = child.messages[i]?.parts ?? [];
-    for (let j = parts.length - 1; j >= 0; j--) {
-      const part = parts[j];
-      if (part?.type === "tool" && part.tool.status === "running") {
-        return part.tool.question ? "待确认" : part.tool.name;
-      }
-    }
-  }
-  return "";
 }
 
 function Composer({ assistant, thread }: { assistant: Assistant; thread: Thread }) {
@@ -266,13 +226,8 @@ export function Conversation({ assistant, close, focusRequest }: { focusRequest?
   const { active, threads, busy, error } = useStore(assistant.store);
   const thread = threads[active];
   const handled = useRef(0);
-  const editor = useContext(EditorContext);
   useLayoutEffect(() => {
     if (busy || thread.preparing || !focusRequest || handled.current === focusRequest) return;
-    if (thread.parentFile) {
-      assistant.switchRelated(thread.parentFile);
-      return;
-    }
     const frame = requestAnimationFrame(() => {
       const input = document.querySelector<HTMLTextAreaElement>('#agentPanel textarea[aria-label="消息"]');
       input?.focus();
@@ -280,8 +235,6 @@ export function Conversation({ assistant, close, focusRequest }: { focusRequest?
     });
     return () => cancelAnimationFrame(frame);
   }, [assistant, busy, thread.preparing, thread.parentFile, focusRequest]);
-  const parentThread = thread.parentFile ? threads[thread.parentFile] : undefined;
-  const subQuestions = pendingSubAgentQuestions(thread, threads);
   return <XProvider theme={{ token: {
     colorPrimary: "var(--foreground)", colorText: "var(--foreground)", colorTextPlaceholder: "var(--muted)",
     colorBorder: "var(--border)", colorBgContainer: "var(--surface)", colorFillTertiary: "var(--default)",
@@ -294,37 +247,10 @@ export function Conversation({ assistant, close, focusRequest }: { focusRequest?
       {!thread.preparing && <HistoryMenu assistant={assistant} />}
       <Button variant="ghost" isIconOnly aria-label="收起助手" onPress={close}><X size={16} /></Button>
     </header>
-    {editor?.fileId && <PlanProgress key={editor.fileId} owner={assistant.userId} />}
     {error && <p role="alert" className="m-3 text-danger">{error}<Button onPress={() => void assistant.start()}>重试</Button></p>}
     {busy ? <p role="status" className="p-4 text-muted">正在加载对话…</p> : <>
       <Messages assistant={assistant} thread={thread} key={active} />
-      {!!subQuestions.length && <div className="mx-4 my-2 space-y-2">
-        {subQuestions.map(({ agentName, prompt }) => (
-          <Question key={prompt.callId} assistant={assistant} prompt={prompt} sessionFile={thread.file} subAgentName={agentName} />
-        ))}
-      </div>}
-      {!!thread.subAgents?.length && <nav aria-label="子助手进度" className="mx-4 mb-1 flex max-h-24 flex-wrap gap-1 overflow-auto">
-        {thread.subAgents.map(agent => {
-          const activeTool = agent.status === "running" ? latestSubAgentTool(threads[agent.file]) : "";
-          const statusLabel = {
-            running: "执行中", completed: "已完成", cancelled: "已取消", error: "失败", limited: "受限", inputRequired: "待回答",
-          }[agent.status];
-          return <Button size="sm" key={agent.file} variant="secondary"
-            aria-label={"查看子对话 " + agent.name} onPress={() => assistant.switchRelated(agent.file)}>
-            {agent.name} · {statusLabel}{activeTool ? " · " + activeTool : ""}
-          </Button>;
-        })}
-      </nav>}
-      {thread.parentFile
-        ? <div className="m-4 flex items-center gap-2">
-          <Button className="flex-1" variant="secondary" onPress={() => assistant.switchRelated(thread.parentFile!)}>返回主对话</Button>
-          {parentThread?.running && !parentThread.recovering && (
-            <Button variant="secondary" aria-label="停止执行" onPress={() => void assistant.stop(thread.parentFile!)}>
-              <Square size={13} />停止
-            </Button>
-          )}
-        </div>
-        : <Composer key={"composer:" + active} assistant={assistant} thread={thread} />}
+      <Composer key={"composer:" + active} assistant={assistant} thread={thread} />
     </>}
   </XProvider>;
 }

@@ -5,9 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
-import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
-import com.toonflow.server.agent.tools.AgentToolkitAssembler;
+import com.toonflow.server.agent.tools.HistoricalTools;
 import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.service.ffmpeg.FfmpegCatalog;
 import com.toonflow.server.service.ffmpeg.FfmpegExecuteService;
@@ -87,9 +86,8 @@ class CompositionAssistantIntegrationTest extends AbstractServerIntegrationTest 
                     .policy(ConversationPolicy.forMessage("execute", instruction,
                             new CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).build();
-            var assembler = bean(AgentToolkitAssembler.class);
-            var tools = specialist ? assembler.assembleForRole(context, List.of(), SpecialistRole.POST_EDITOR, null)
-                    : assembler.assemble(context);
+            var assembler = new HistoricalTools(this::bean);
+            var tools = assembler.assemble(context);
             assertThat(tools.getToolNames()).contains(name);
             var use = ToolUseBlock.builder().id(UUID.randomUUID().toString()).name(name).input(args).build();
             var result = tools.callTool(ToolCallParam.builder().toolUseBlock(use).input(args).build())

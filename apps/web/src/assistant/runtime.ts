@@ -2,7 +2,6 @@ import { prepareAttachments, type Enclosure } from "./attachments";
 import axios from "axios";
 import { createStore } from "zustand";
 import type {
-  AgentApprovalDecision,
   AgentAttachment,
   AgentConversation,
   AgentEvent,
@@ -20,7 +19,9 @@ export type Submission = ModelChoice & {
   enclosures?: Enclosure[];
   attachments?: AgentAttachment[];
   mentions?: AgentMention[];
-  operation?: "execute" | "arrange";
+  confirmedScript?: { id: string; revision: string };
+  confirmedStoryboard?: { id: string; shots: { description: string; duration: number }[] };
+  operation?: "execute" | "arrange" | "split";
 };
 export type Thread = AgentConversation & {
   draft?: string;
@@ -43,13 +44,6 @@ type State = {
   answers: Record<string, { busy?: boolean; result?: string; error?: string }>;
   busy: boolean;
   error: string;
-};
-
-const decisionLabels: Record<AgentApprovalDecision, string> = {
-  approve: "已确认生成",
-  reject: "已拒绝",
-  cancel: "已取消",
-  skip: "已跳过",
 };
 
 // 每个项目实例只拥有自己的流。选中项和正在读取的流相互独立，切换画布或收起面板都不结束请求。
@@ -102,10 +96,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
       : { method: "POST", url: "/api/agent/create", data: { projectId }, signal });
   }
 
-  function refreshPlans(fileId?: string) {
-    if (fileId) void queryClient.invalidateQueries({ queryKey: ["generationPlans", userId, projectId, fileId] });
-  }
-
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
   // 断流或停止后只读恢复，绝不重新 POST 或把 EOF 当作成功。
   async function recover(file: string, expectedCount: number, fileId: string | undefined, stopped = false, attempt = 0) {
@@ -122,9 +112,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
           recovering: "",
           problem: missing ? "连接已中断，未找到完整回复，请核对历史后再发送。" : "",
         });
-        // 服务端可能已受理计划，但生成工具的结束帧未送达。
-        refreshPlans(fileId);
-        if (stopped && fileId) {
+        if (fileId) {
           const editor = current?.();
           if (editor?.fileId === fileId) void editor.refreshIfSaved();
         }
@@ -220,32 +208,8 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     globalThis.addEventListener("pagehide", handlePageHide);
   }
 
-  // 子助手复用父流，不为其另开推理请求。不同对话可拥有相同的 blockId。
   function deliver(file: string, event: AgentEvent) {
-    if (event.type === "subAgentEvent") {
-      if (thread(event.file)?.parentFile === file) deliver(event.file, event.event);
-      return;
-    }
-    if (event.type === "subAgent" && event.agent.parentFile === file) {
-      const child = event.agent;
-      if (child.status === "running" && !thread(child.file)) {
-        update(child.file, { file: child.file, name: child.name, parentFile: file, running: true, messages: [] });
-      } else if (thread(child.file) && child.status !== "running") {
-        update(child.file, receive(thread(child.file), { type: "done" }));
-      }
-    }
-    if (event.type === "done") {
-      for (const child of thread(file).subAgents ?? []) {
-        if (thread(child.file)?.running && thread(child.file).parentFile === file) deliver(child.file, event);
-      }
-    }
     update(file, receive(thread(file), event));
-  }
-
-  function switchRelated(file: string) {
-    if (preparing) return;
-    if (thread(file)) setState({ active: file });
-    else void select(file);
   }
 
   async function send(input: Submission) {
@@ -285,7 +249,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     const file = active || await select();
     if (!file) update(active, draft);
     if (!file || signal.aborted) return;
-    update(active, { draft: "", enclosures: undefined });
+    if (!input.confirmedStoryboard && !input.confirmedScript) update(active, { draft: "", enclosures: undefined });
     const controller = new AbortController();
     const streamSignal = AbortSignal.any([signal, controller.signal]);
     const runEntry: ActiveRun = { controller, stopped: false };
@@ -294,8 +258,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     update(file, {
       ...choice,
       runId: undefined,
-      draft: "",
-      enclosures: undefined,
+      ...(!input.confirmedStoryboard && !input.confirmedScript && { draft: "", enclosures: undefined }),
       running: true,
       problem: "",
       messages: [...original.messages, { id: crypto.randomUUID(), role: "user", content: prompt, attachments, mentions }],
@@ -313,7 +276,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
           sessionFile: file,
           projectId,
           ...(operation ? { operation } : {}),
-          canvas: editor ? { id: editor.path } : undefined,
+          canvas: editor ? { id: editor.path, confirmedScript: input.confirmedScript, confirmedStoryboard: input.confirmedStoryboard } : undefined,
         }),
       });
       if (response.status === 401) setSession(null);
@@ -321,8 +284,7 @@ export function createAssistant(userId: number, projectId: number, current?: () 
         const body = await response.json().catch(() => null);
         update(file, {
           ...original,
-          ...draft,
-          draft: thread(file).draft || prompt,
+          ...(!input.confirmedStoryboard && !input.confirmedScript && { ...draft, draft: thread(file).draft || prompt }),
           running: false,
           runId: undefined,
           problem: body?.message || "请求失败（" + response.status + "）",
@@ -350,11 +312,10 @@ export function createAssistant(userId: number, projectId: number, current?: () 
             }
             continue;
           }
-          let nested: AgentEvent = event;
-          while (nested.type === "subAgentEvent") nested = nested.event;
-          if (nested.type === "canvasCall" && editor) {
+          if (event.type === "subAgent" || event.type === "subAgentEvent") continue;
+          if (event.type === "canvasCall" && editor) {
             flush();
-            await canvasCall(editor, userId, nested, streamSignal);
+            await canvasCall(editor, userId, event, streamSignal);
             continue;
           }
           if ((event.type === "text" || event.type === "thinking") && !event.done && event.delta) {
@@ -367,9 +328,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
             }
           } else {
             flush();
-            if (nested.type === "tool" && nested.tool.name.startsWith("generate") && nested.tool.status !== "running") {
-              refreshPlans(editor?.fileId);
-            }
             deliver(file, event);
           }
         }
@@ -404,27 +362,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     }
   }
 
-  // 生成确认卡必须传主对话 sessionFile 与结构化 decision，严禁与普通提问字段混用。
-  async function decide(callId: string, decision: AgentApprovalDecision, sessionFile?: string) {
-    const previous = getState().answers[callId];
-    if (previous?.busy || previous?.result) return;
-    const mainFile = mainSessionOf(sessionFile);
-    const mark = (status: State["answers"][string]) => setState(({ answers }) => ({ answers: { ...answers, [callId]: status } }));
-    mark({ busy: true });
-    try {
-      checkOwner();
-      const reply = await request<{ answer: string } | null>({
-        method: "POST",
-        url: "/api/agent/answer",
-        data: { projectId, sessionFile: mainFile, callId, decision },
-        signal,
-      });
-      mark({ result: decision === "approve" ? "正在提交，显示已受理后即可离开" : reply?.answer || decisionLabels[decision] });
-    } catch (reason) {
-      mark({ error: errorText(reason) });
-    }
-  }
-
   async function stop(file: string) {
     const mainFile = mainSessionOf(file);
     const entry = running.get(mainFile);
@@ -443,8 +380,6 @@ export function createAssistant(userId: number, projectId: number, current?: () 
     send,
     update,
     answer,
-    decide,
-    switchRelated,
     refresh: () => history().catch(reason => setState({ error: errorText(reason) })),
     cancelAttachments: () => preparing?.abort(),
     stop,

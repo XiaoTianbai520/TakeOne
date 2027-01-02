@@ -1,61 +1,16 @@
-# 分镜编排与按节点生成
+# 剧本审核、分镜编排与固定批次
 
-适用于 [#115](https://github.com/XiaoTianbai520/TakeOne/issues/115) 与 [#116](https://github.com/XiaoTianbai520/TakeOne/issues/116)。画布仍由 `/api/workspaces/files/write` 条件保存，`/api/workspaces/files/read?snapshot=true` 返回正文、文件身份与版本。编排本身不会创建媒体任务、审批卡、合成作业或生成历史。
+以 [ADR 0019](../adr/0019-script-fixed-batch.md) 和[四节点契约](122-four-nodes.md)为准。配对样例见 [agent.json](122/agent.json)。
 
-下文中的旧剪辑器、候选和节点示例仅记录早期配对。当前编排参数、画布结构与单份作品限制见[四类节点契约](122-four-nodes.md)，生成确认与后台执行见[生成计划契约](113-approval.md)。
+1. 原画布普通对话提供 draftScript，text 创建剧本文本节点，或用 nodeId 交付已有剧本。返回 id 和 delivery，含项目、画布、节点及正文文件身份。正文编辑复用已有保存流程。未确认不注册拆镜或编排工具。
+2. 点击「确认剧本」后 POST /api/agent，沿用 projectId、sessionFile、文本模型、prompt，传 operation="split"、canvas={id:原路径,confirmedScript:{id,revision:已展示的正文版本}}。只读取同一会话成功回执对应的已保存快照。原件不符、正文变动、权限失效均阻断。该轮才提供 draftStoryboard，输入 shots 为 1 至 64 项。每项仅有 description（1 至 2000 字符，不能全为空白）与 duration（1 至 600 整数秒）。返回 {id,path,fileId,revision,shots}，保存在本人的对话工具结果中。此时不能调用 arrangeStoryboard。
+3. 前端编辑顺序、描述和时长。点击「确认编排」向 POST /api/agent 提交原 projectId、sessionFile、语言模型、prompt、operation="arrange" 和 canvas={id:原路径,confirmedStoryboard:{id,shots}}。条数保持一致。非法输入返回 400，未匹配本人原会话与画布的清单返回 409。确认消息按服务端核对的清单形成。私人附件和选段的受限阅读轮次不能同时确认。
+4. 仅该轮提供 arrangeStoryboard({shots})。同轮其余工具只允许查询画布、读取技能、列出模型，不提供正文或布局修改工具。按数组顺序从 1 编号，每镜至少含 image、video、audio 中一项。设置包含 providerId、modelId、prompt，可选 parameters、mentions。主要提示词保留已确认描述。可调时长的视频沿用清单秒数，不支持的组合须调整。无时长控件的模型在提示词中保留建议。续编用同一画布的 imageNodeId、videoNodeId、audioNodeId。新建的同镜图片和视频自动建立直接提及。
+5. 按发送时的编辑器、清单文件身份与版本重新核对，条件保存一次。失败不提交生成。成功返回 {id,path,fileId,shots,revision,nodeIds}，nodeIds 只含本次配置的媒体节点，排除只作引用的节点，id 是服务端签发的本次批次 UUID 并通过 canvasCommitted 通知编辑器重读，版本冲突或断流后先核对原画布，不自动重放。普通问答、脚本和工具不能提交生成或导出。
+6. 单节点、历史、直接引用和拼接按现有接口执行。未就绪的输入可编辑，提交缺失输入按 WAITING_FOR_INPUT 拒绝。停止对话不撤回已受理任务。
 
-## 助手工具
+## 生成
 
-分镜脚本使用普通 `textNode`。可先用 `addNode` 和 `node:setText` 起草。按镜号改稿时，使用 #111 的 `readCanvasText` 读取目标段，`writeCanvasText` 传回原 `source` 与新 `text`。选段为 UTF-16 左闭右开区间。改稿与改生成设置相互独立。
-
-先查 `listMediaModels`，再调用 `arrangeStoryboard`。下面的模型 ID 和选项仅为受控测试样例。
-
-```json
-{
-  "editorId": "cut",
-  "shots": [
-    {"shotNumber":"01","image":{"providerId":"studio","modelId":"photo","prompt":"  海面 01\n","n":4,"size":"2K"},"video":{"providerId":"studio","modelId":"clip","prompt":"推镜 01","duration":5,"resolution":"720p"}},
-    {"shotNumber":"02","image":{"providerId":"studio","modelId":"photo","prompt":"逆光","n":1},"video":{"providerId":"studio","modelId":"clip","prompt":"跟拍","duration":5,"resolution":"720p"}},
-    {"shotNumber":"03","image":{"providerId":"studio","modelId":"photo","prompt":"远帆","n":1},"video":{"providerId":"studio","modelId":"clip","prompt":"拉远","duration":5,"resolution":"720p"}}
-  ]
-}
-```
-
-- 只操作本轮绑定的可写画布。省略 `editorId` 会新建一个剪辑器，续编或修改时传回原 ID。镜号是保留前导零的字符串。新镜头需同时提供图片和视频设置。可另传 `mentions`、`fileInputs`、`ratio`、`other` 等当前模型支持的选项。
-- 整批一次保存。返回 `{editorId,revision,shots:[{shotNumber,imageNodeId,videoNodeId,status,reason?}]}`。已有镜号按该剪辑器的实际输入线和同组图片定位。仅修改第二镜视频可传 `{"editorId":"cut","shots":[{"shotNumber":"02","video":{"prompt":"向左跟拍"}}]}`。涉及提及时同步传完整原文和区间。其余镜头、正文、候选与已完成结果保留。
-- 客户端 `prepareComposition({nodeIds})` 仅刷新指定结果、保存编辑并返回 `{fileId,revision}`。`subjectCommitted({expected,committed})` 加载已提交画布并保留撤销。两者均不启动合成。版本冲突时须重读后再调整。
-- 只有明确要求执行时才调用 `generateStoryboard({"nodeIds":["i1","v1"]})`。一次列出计划内的全部媒体节点，包括依赖本批作品的下游。缺少批外输入时返回缺项列表 `[{nodeId,status:"等待输入",reasons:[...]}]`，整批不提交。本人确认且服务端受理后返回 `[{nodeId,planId,status}]`，就绪项为 `accepted`，等待本批上游的项为 `waiting`。上游成功后由服务端核对并接续，重开画布只查询原计划。工具参数不能代替本人确认。
-
-## 节点及端口
-
-```json
-{
-  "nodes": [
-    {"id":"i1","type":"imageGenerationNode","position":{"x":0,"y":0},"data":{"label":"镜头 01 图片","shotNumber":"01","model":"[\"studio\",\"photo\"]","modelLabel":"底图","prompt":"  海面 01\n","n":4,"size":"2K","mentions":[],"fileInputs":[]}},
-    {"id":"v1","type":"videoGenerationNode","position":{"x":360,"y":0},"data":{"label":"镜头 01 视频","shotNumber":"01","model":"[\"studio\",\"clip\"]","modelLabel":"短片","prompt":"推镜 01","duration":5,"resolution":"720p","mentions":[],"fileInputs":[{"sourceId":"i1","role":"参考图"}]}},
-    {"id":"cut","type":"videoEditorNode","position":{"x":720,"y":0},"data":{"label":"剪辑器"}}
-  ],
-  "edges": [
-    {"id":"e1","source":"i1","sourceHandle":"image","target":"v1","targetHandle":"in"},
-    {"id":"e2","source":"v1","sourceHandle":"video","target":"cut","targetHandle":"in"}
-  ]
-}
-```
-
-这是画布局部。完整文档另含 `toonflowCanvas:true` 与 `viewport:{x,y,zoom}`。提及按 `{sourceId,start,end}` 绑定并校验含 @ 的 UTF-16 区间。显式文件用途用 `fileInputs` 表达，不向原文补写名称。保留一份来源到目标的唯一连线，拒绝自连、跨类型、错误端口与无权引用。
-
-剪辑器左侧 `in` 接受 `videoNode` / `videoGenerationNode` 的 `video` 和 `audioNode` / `audioGenerationNode` 的 `audio`，允许未产出，按 `edges` 接入顺序排列。预览不能作为媒体输出。#117 可用 `CanvasConnections.editorInputs(document, editorId)` 取得顺序，用 `CanvasConnections.selected(node, kind)` 获取所选值，缺失时返回 `MissingNode`。据实际来源节点和连线验证版本，沿用 `CompositionCanvas.Source` 的 `(origin,id,version)`。画布持有为 `(canvas,media_id,1)`，生成结果为 `(generated,assetId,asset_item.version)`。存储键只在后端解析。剪辑草稿已采用的版本由剪辑器独立持有。
-
-## 候选、预览与提交
-
-`data.candidates` 按生成输出顺序存放 `{url,mimeType,assetId,durationMs?}`。当前选择为 `data.outputs.image={dataType:"IMAGE",value:<候选>}`，视频和音频同理。无显式选择时用第一份。保存时核对所有候选的项目、媒体类型、资产与逻辑文件摘要，提交时按所选输入再次核对并在同一事务冻结引用。尚未提交的下游跟随新选择，已提交的参考可在作品历史查看。
-
-`referenceInput.ts` 调用 `POST /api/ai/media/preview`，`generationTask.ts` 调用 `POST /api/ai/media/tasks`。两处的 `canvasInput` 都必须传入 `{path,fileId,revision,nodeId}`。缺少 `fileId` 返回 400，同名重建或版本失配返回 409。先保存恢复键，再用新画布版本、原预览的模型版本与参数提交。依赖未就绪时返回 400 和 `data.code=WAITING_FOR_INPUT`。直接提交也校验实际模型能力、绑定、所选版本与项目权限。
-
-画布独立持有已核实的每一份生成候选，含未选中的候选。删除生成历史后，既有节点依然可以读写和切换候选。不能将已删历史重新挂到另一节点或另一画布。复制整张画布时保留有效持有，撤销仅在对应节点有效。
-
-## 成片继续创作
-
-#119 成功导出时在同一事务调用 `CanvasMedia.holdComposed(fileId, objectKey, mimeType, size, sha256, durationMs)`，将返回的画布路径写入新 `videoNode` 的 `data.outputs.video.value={url,mimeType,durationMs}`，外层 `dataType="VIDEO"`，`data.origin="composed"`。从历史放入时按已验证的 `asset_item.origin='composed'` 走同一持有逻辑。V115 在 `canvas_media` 保留来源，复制和撤销仍可核对。普通视频不能自行声明成片身份。
-
-成片不回填上游提示词。#116 的 `inlinePromptComposer.tsx` 只在视频节点写入新的提示词、模型和参数。后续生成使用独立的 `videoGenerationNode` 草稿，原成片保留原输出；需要引用时按实际授权增加视频连线和对应绑定。
+- 用户点击「开始全部生成」时先保存画布，再 POST /api/ai/media/plans/{id}/start。只接受 {projectId,sessionFile,path,fileId,revision}。节点由本人原会话的编排回执确定，模型、参数、提示词和直接提及取自提交版本。禁止客户端另附节点或模型。无权、过期、缺失输入、依赖循环等返回错误，界面显示阻断原因。
+- GET /api/ai/media/plans/{id}?projectId=…&fileId=… 返回本人该批次的条目数组，未受理为空。启动成功和重放返回同样结构，每项含 planId、nodeId、mediaType、status、note。waiting 等上游，completed 已交付，failed 失败，cancelled 已取消，skipped 已跳过。处理中沿用媒体任务状态。断线只查询，禁止自动补交。
+- POST /api/ai/media/plans/{id}/cancel 只传 {projectId,fileId}，终止等待项和可撤回的排队项。已开始任务沿用单件取消规则。失败或跳过项只由用户单独重试，不续用旧批次。

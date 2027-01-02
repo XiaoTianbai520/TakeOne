@@ -5,19 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
-import com.toonflow.server.agent.mapper.AgentMemoryMapper;
-import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.AgentToolkitAssembler;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
-import com.toonflow.server.media.service.MediaTaskService;
-import com.toonflow.server.service.composition.CompositionService;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
-import io.agentscope.core.tool.Toolkit;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,12 +31,9 @@ class AgentAssetToolAuthorizationTest {
         var assembler = newAssembler();
         var context = AgentToolContext.builder(1, "logical://project/2/workspace")
                 .projectId(2L).readOnly(false).build();
-        for (var role : SpecialistRole.values()) {
-            if (!role.allows("skill")) continue;
-            var tool = assembler.assembleForRole(context, List.of(), role, null).getTool("skillOperator");
-            assertThat(tool.getDescription()).contains("list", "read").doesNotContain("create", "update");
-            assertThat(tool.getParameters().toString()).doesNotContain("create", "update", "content");
-        }
+        var tool = assembler.assemble(context).getTool("skillOperator");
+        assertThat(tool.getDescription()).contains("list", "read").doesNotContain("create", "update");
+        assertThat(tool.getParameters().toString()).doesNotContain("create", "update", "content");
     }
 
     @Test
@@ -51,17 +42,12 @@ class AgentAssetToolAuthorizationTest {
         var context = AgentToolContext.builder(1, "logical://project/2/workspace")
                 .projectId(2L).initialCanvasId("scene.json").build();
         assertThat(assembler.assemble(context).getToolNames())
-                .contains("readCanvasText", "writeCanvasText", "composeVideo")
+                .contains("readCanvasText", "writeCanvasText")
                 .doesNotContain("read", "write", "edit", "ls");
-        for (var role : SpecialistRole.values()) {
-            var names = assembler.assembleForRole(context, List.of(), role, null).getToolNames();
-            assertThat(names).as("角色 %s", role).doesNotContain("read", "write", "edit", "ls");
-            if (role.allows("workspace")) assertThat(names).contains("readCanvasText", "writeCanvasText");
-        }
     }
 
     @Test
-    void mainAndSpecialistAssistantsCannotSelectOrManageOffCanvasAssets() {
+    void assistantCannotSelectOrManageOffCanvasAssets() {
         AgentToolkitAssembler assembler = newAssembler();
         assertThatThrownBy(() -> Class.forName("com.toonflow.server.agent.tools.AssetToolkit"))
                 .as("退休的旧个人目录素材工具类不得重新出现在运行时 classpath")
@@ -74,17 +60,10 @@ class AgentAssetToolAuthorizationTest {
                 "copyLibraryAssetToProject", "deleteLibraryAsset", "assetOperator", "placeCanvasMedia",
                 "downloadImage", "ffmpeg", "ffprobe"};
         assertThat(assembler.assemble(context).getToolNames())
-                .contains("generateImage", "composeVideo").doesNotContain(outsideCanvas);
-        for (SpecialistRole role : SpecialistRole.values()) {
-            Toolkit toolkit = assembler.assembleForRole(context, List.of(), role, null);
-            assertThat(toolkit.getToolNames())
-                    .as("角色 %s 的工具清单", role)
-                    .doesNotContain(outsideCanvas);
-            if (role == SpecialistRole.PROMPT_DESIGNER || role == SpecialistRole.SCRIPTWRITER) {
-                assertThat(toolkit.getToolNames()).contains("findCanvasNodes", "getCanvasNodes")
-                        .doesNotContain("addNode", "moveNodes", "renameNodes", "nodeTools", "generateImage");
-            }
-        }
+                .contains("draftScript", "listMediaModels", "skillOperator").doesNotContain("draftStoryboard")
+                .doesNotContain("generateImage", "generateAudio", "generateVideo", "generateMediaBatch",
+                        "generateStoryboard", "composeVideo", "subAgent", "runPipeline", "memoryOperator", "memory", "arrangeStoryboard")
+                .doesNotContain(outsideCanvas);
     }
 
     @Test
@@ -130,12 +109,10 @@ class AgentAssetToolAuthorizationTest {
         assertThat(Files.readString(root.resolve("workflow/references/assets.md")))
                 .contains("手动添加到当前画布").doesNotContain("可访问的素材库", "引用素材库里的图片");
         assertThat(Files.readString(root.resolve("workflow/SKILL.md"))).contains(
-                "一轮内主助手和子助手共用一份生成计划", "一次确认", "受理后停止对话不撤回计划", "取消剩余任务",
-                "arrangeStoryboard", "generateStoryboard", "readCanvasText", "writeCanvasText");
-        assertThat(Files.readString(root.resolve("workflow/references/ffmpegAssembly.md"))).contains(
-                "getCompositionInputs", "canvasFileId", "canvasRevision", "composeVideo",
-                "getComposition", "idempotencyKey", "clips", "keepOriginalAudio", "aspectRatio")
-                .doesNotContain("getVideoEditorDraft", "updateVideoEditorDraft", "editorId");
+                "draftStoryboard", "arrangeStoryboard", "readCanvasText", "writeCanvasText")
+                .doesNotContain("generateStoryboard", "generateMediaBatch", "subAgent");
+        assertThat(Files.readString(root.resolve("workflow/references/ffmpegAssembly.md")))
+                .contains("拼接", "裁剪").doesNotContain("composeVideo");
     }
 
     private static AgentToolkitAssembler newAssembler() {
@@ -143,33 +120,13 @@ class AgentAssetToolAuthorizationTest {
                 dummy(WorkspaceFileService.class),
                 dummy(com.toonflow.server.service.workspacefile.CanvasTextService.class),
                 dummy(com.toonflow.server.service.workspace.ProjectAccessService.class),
-                dummy(CompositionService.class),
                 org.mockito.Mockito.mock(SkillService.class),
-                memoryMapper(),
                 dummy(DeclarativeMediaProviderEngine.class),
-                dummy(MediaTaskService.class),
                 new ObjectMapper());
     }
 
     private static <T> T dummy(Class<T> type) {
         return OBJENESIS.newInstance(type);
-    }
-
-    private static AgentMemoryMapper memoryMapper() {
-        return (AgentMemoryMapper) Proxy.newProxyInstance(
-                AgentMemoryMapper.class.getClassLoader(),
-                new Class<?>[] {AgentMemoryMapper.class},
-                (proxy, method, args) -> {
-                    if (method.getDeclaringClass() == Object.class) {
-                        return switch (method.getName()) {
-                            case "hashCode" -> System.identityHashCode(proxy);
-                            case "equals" -> proxy == (args == null ? null : args[0]);
-                            case "toString" -> "AgentMemoryMapperTestStub";
-                            default -> null;
-                        };
-                    }
-                    return null;
-                });
     }
 
     private static Path findRepoRoot() {

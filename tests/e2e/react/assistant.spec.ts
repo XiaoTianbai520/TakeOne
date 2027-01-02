@@ -291,7 +291,7 @@ test("右侧助手长对话按顺序显示，流错误保留原文，深浅主�
   await expect(region.getByText("workspace · 失败")).toHaveCount(1);
 });
 
-test("右侧助手拒绝发送时草稿可修正，子助手内容独立，回复不串线", async ({ page }) => {
+test("右侧助手拒绝发送时草稿可修正，忽略旧子助手事件，回复不串线", async ({ page }) => {
   await workspace(page, "assistant_child_77");
   const child = "child-77.jsonl";
   await page.route("**/api/agent", route => {
@@ -319,9 +319,8 @@ test("右侧助手拒绝发送时草稿可修正，子助手内容独立，回�
   const region = page.getByRole("region", { name: "对话消息" });
   await expect(region).toContainText("准备就绪");
   await expect(region).not.toContainText("子对话内容");
-  await button(page, "查看子对话 编剧").click();
-  await expect(region).toContainText("子对话内容");
-  await button(page, "返回主对话").click();
+  await expect(button(page, "查看子对话 编剧")).toHaveCount(0);
+  await expect(page.getByLabel("子助手进度")).toHaveCount(0);
   await expect(region).toContainText("修改稿");
 });
 

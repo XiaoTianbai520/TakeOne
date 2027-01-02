@@ -3,7 +3,7 @@ import { chooseOption } from "./selection";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "../browserTest";
 import { configuredMember } from "./account";
-import { generationScene, recordingProvider } from "./modelInput";
+import { recordingProvider } from "./modelInput";
 import { placeFixtures, uploadFixture } from "./placement";
 
 const video = readFileSync("tests/e2e/react/fixtures/blue-2.webm");
@@ -72,21 +72,17 @@ const content = [
   {type:"audio_url",role:"reference_audio",audio_url:{url:url(audio,"audio/ogg")}},
 ];
 
-test("生成计划明确指定支持全部直接参考的视频模型，保留已有节点和连线", async ({page}) => {
+test("手动生成支持全部直接参考的视频，保留其他节点和连线", async ({page}) => {
   const provider = await recordingProvider();
   try {
-    const {projectId,path,shot,doc,write,read} = await scene(page,"video_auto126",provider.baseUrl,true);
-    await write(doc);
-    await page.goto("/#/workspace?projectId="+projectId);
-    provider.shots.push({mediaType:"video",providerId:"theatre",modelId:"motion",generateAudio:false,
-      prompt:shot.data.prompt,mentions:shot.data.mentions});
-    const reply = await generationScene(page,projectId,path);
-    expect(provider.requests, reply.text).toEqual([{content,sound:false}]);
+    const {open,doc,read} = await scene(page,"video_auto126",provider.baseUrl);
+    await open();
+    await page.getByRole("button",{name:"生成",exact:true}).click();
+    await expect.poll(()=>provider.requests).toEqual([{content,sound:false}]);
+    await expect.poll(async () => (await read()).nodes.at(-1).data.outputs?.video?.value?.resultId).toBeTruthy();
     const saved = await read();
-    expect(saved.nodes.slice(0,-1)).toEqual(doc.nodes);
-    expect(saved.nodes.at(-1)).toMatchObject({type:"videoNode",data:{modelId:"motion",
-      outputs:{video:{value:{resultId:expect.any(String)}}}}});
-    expect(saved.edges.filter((edge:{target:string})=>edge.target===saved.nodes.at(-1).id)).toHaveLength(3);
+    expect(saved.nodes.slice(0,-1)).toEqual(doc.nodes.slice(0,-1));
+    expect(saved.edges).toEqual(doc.edges);
   } finally {provider.close();}
 });
 

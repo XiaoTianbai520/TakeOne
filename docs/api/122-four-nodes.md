@@ -83,15 +83,11 @@ bun run test:gate
 
 5. [生成请求恢复](generation-recovery.md)规定保护期、重试窗口和清理条件。requestStatus 与 retry 展示移动节点后按当前版本和尝试序号重试的分支。内容变化或到期由服务端核实并自动解除未受理绑定。页面不提供撤回入口，404 本身不授权重试。
 
-[助手样例](122/agent.json) 沿用 [#113](113-approval.md)。response.events 为按序解码的 NDJSON 关键帧，模拟时逐项 JSON 编码并追加换行。question 后等待 answer 或停止，再结束流。流内失败发 error 后 done。stop 是独立分支。
-
-- arrangeStoryboard 在已绑定画布上准备普通节点。shots 每项传 `{shotNumber,imageNodeId?,videoNodeId?,image?,video?}`，shotNumber 为字符串。image 和 video 可分别提供，结构均为 `{providerId,modelId,prompt,parameters?,mentions?}`。续编按节点 ID 校验，不按名称查找，不收 editorId。返回 `{shots,revision}`，每项含 shotNumber、实际的 imageNodeId 或 videoNodeId 及 status。
-- 服务端条件写入成功后通过 canvasCall 通知 canvasCommitted，取代 subjectCommitted。args 的 expected 与 committed 分别是写入前后的画布 revision 字符串。arrange 在独立分支从 "9" 写至 "10"，前端核对原画布后加载该版本，按同一 callId 经 POST /api/agent/canvasResult 回传版本或错误再继续流。只编排不发审批卡、媒体任务或合成。generationFailed 不写入画布。
-- execute 仍须明确授权。generateStoryboard 一次传入计划内全部 nodeIds，按主会话 callId 整批确认，每个节点 count=1，只有 approve 有效。就绪节点可以并行，依赖本批作品的节点在上游成功后由服务端核对并接续。未获准节点不补交。确认后内容改变需重新核对。停止按 sessionFile 和 runId 约束对话，不撤回已受理计划。[助手选材](113-approval.md#助手选材)仅限当前画布。私人附件分享及永久删除另行确认。
+[助手样例](122/agent.json) 采用[分镜确认契约](115-storyboard.md)。只有确认轮次提供画布编排，工具不触发生成和导出。服务端条件保存后通过 canvasCommitted 通知原画布，前端核对 expected 和 committed 并按 callId 回传。剧本确认和分镜确认分别绑定正文与画布版本。编排后可按固定批次提交，继续支持单节点防重与任务恢复。
 
 ## 拼接 · #128 / #129
 
-[拼接样例](122/splice.json) 复用 [#119](119-export.md) 的作业、成员授权、原件访问和成片定位。替换 [#117](117-timeline.md) 的剪辑草稿和 #119 的提交体。唯一入口为 POST /api/compositions。显式开始前的排序、裁剪、预览只在本地进行。助手仅在明确获准拼接时以同一身份、输入和幂等规则调用 composeVideo，getComposition 和 cancelComposition 只接受当前画布文件的作业。保留 canvasVideo 交付，不向助手返回库内成片详情和访问路径。
+创作者从多选视频的拼接入口明确提交导出。
 
 | 请求字段 | 规则 |
 | --- | --- |

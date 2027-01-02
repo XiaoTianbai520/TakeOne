@@ -3,7 +3,6 @@ package com.toonflow.server.agent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
-import com.toonflow.server.agent.multi.MultiAgentOrchestrator;
 import com.toonflow.server.agent.runtime.AgentExecutionService;
 import com.toonflow.server.agent.runtime.AgentModelFactory;
 import com.toonflow.server.agent.runtime.AgentSessionService;
@@ -101,7 +100,6 @@ class ComfyUiAndSkillGateTest {
                 mock(AgentModelFactory.class),
                 mock(AgentSessionService.class),
                 mock(AgentToolkitAssembler.class),
-                mock(MultiAgentOrchestrator.class),
                 mock(com.toonflow.server.agent.bridge.CanvasCallBridge.class),
                 mock(UserQuestionBridge.class),
                 mock(UserStreamRegistry.class),

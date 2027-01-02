@@ -70,11 +70,6 @@ public final class ConversationPolicy {
     }
 
     public String instructions() {
-        return (arrangeOnly && exportRequested ? "本轮可以导出成片，不调用媒体生成。" :
-                arrangeOnly ? "本轮只编排，保存草稿后停止，不调用媒体生成、重试或导出。" : "只按当前用户指令执行。")
-                + "仅在明确要求生成时，先完成全部编排。本轮主助手和子助手共用一次生成确认。"
-                + "多个独立新镜头一次调用 generateMediaBatch。图生视频先用 arrangeStoryboard 建立引用，再将所有要执行的图片、视频节点 ID 一次传给 generateStoryboard，包括等上游的节点。"
-                + "受理后立即告知后台排队，不能声称已完成、等待、重试或追加调用。拒绝或取消后保留草稿。"
-                + "只有本人可以确认永久删除和分享私人内容。禁止更改权限、密钥、模型供应商配置。\n";
+        return "分镜审核仅授权编排。只有本人可以确认永久删除和分享私人内容。禁止更改权限、密钥、模型供应商配置。\n";
     }
 }

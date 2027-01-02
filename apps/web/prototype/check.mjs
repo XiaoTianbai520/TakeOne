@@ -65,15 +65,7 @@ try {
   await button("关闭设置").click();
   await heading("欢迎回来，潮生").waitFor();
   await button("设置").click();
-  await button("个人记忆").click();
-  const memory = page.getByLabel("个人记忆内容");
-  await memory.fill("试写一段新记忆");
-  await button("外观").click();
-  await button("个人记忆").click();
-  assert.equal(await memory.inputValue(), "试写一段新记忆");
-  await button("保存个人记忆").click();
-  await page.getByText("个人记忆已保存").waitFor();
-  assert.ok(await memory.evaluate(field => document.activeElement === field));
+  assert.equal(await button("个人记忆").count(), 0);
   for (const [tab, name, edit, save] of [
     ["文本模型", "Google Gemini", "编辑", "保存修改"],
     ["媒体模型", "MiniMax H3", "配置", "保存配置"],
@@ -100,23 +92,30 @@ try {
   await page.getByRole("textbox", { name: "消息", exact: true }).fill("补充一段镜头");
   await button("发送消息").click();
   await messages.getByText(/离线示例回复/).nth(1).waitFor();
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("请生成一张图片和一段视频");
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("拆分三镜头：雨夜列车驶入站台。少女撑伞等待。列车停稳后，她收伞走向车门。");
   await button("发送消息").click();
-  const plan = page.getByRole("region", { name: "生成确认" });
-  await plan.getByText("共 2 项").waitFor();
-  await plan.locator("summary").first().click();
-  await plan.getByText("等待「海岬灯塔」生成").waitFor();
-  await plan.screenshot({ path: ".tmp/prototype-review/plan.png", animations: "disabled" });
-  await button("仅保留编排").click();
-  await plan.waitFor({ state: "hidden" });
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("请生成图片");
-  await button("发送消息").click();
-  await plan.waitFor();
-  await button("停止执行").click();
-  await plan.waitFor({ state: "hidden" });
+  await page.getByRole("region", { name: "剧本审核" }).waitFor();
+  assert.equal(await button("确认编排").count(),0);
+  await button("确认剧本").click();
+  const review = page.getByRole("region", { name: "分镜清单" });
+  await review.getByLabel("镜头 2 描述").fill("中景，少女撑伞望向列车");
+  await review.getByLabel("镜头 2 时长").fill("6");
+  await button("上移镜头 2").click();
+  assert.equal(await review.getByLabel("镜头 1 时长").inputValue(),"6");
+  await button("下移镜头 1").click();
+  await review.screenshot({ path: ".tmp/prototype-review/storyboard.png", animations: "disabled" });
+  await button("确认编排").click();
+  await messages.getByText(/已编排 3 个镜头/).waitFor();
+  await button("开始全部生成").click();
+  await button("取消剩余任务").click();
+  await messages.getByText(/已取消/).first().waitFor();
   await button("新建对话").click();
   await button("历史对话").click();
   await page.getByRole("menuitem", { name: /海边黄昏重逢/ }).click();
+  // 剧本与批次卡片使首条消息退出虚拟可见区。回到顶部核对原消息。
+  await messages.getByText(/已编排 3 个镜头/).waitFor();
+  await messages.focus();
+  await page.keyboard.press("Home");
   await messages.getByText(/离线示例回复/).nth(1).waitFor();
   assert.equal((await messages.innerText()).split(creation).length, 2);
   await page.goto(url.href + "?scene=home");
@@ -133,16 +132,13 @@ try {
   await page.getByRole("region", { name: "镜头 02 · 月台 视频提示词面板" }).waitFor();
   await button("画布管理").click();
   await button("打开助手").click();
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("生成镜头");
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("请生成镜头");
   await button("发送消息").click();
-  await button("开始全部生成").click();
-  await page.getByText("后台生成 · 0/2").click();
-  await button("取消剩余任务").waitFor();
-  await page.getByRole("complementary", {name: "AI 对话"}).screenshot({ path: ".tmp/prototype-review/plan-progress.png", animations: "disabled" });
-  await button("取消剩余任务").click();
-  await page.getByText("已取消", { exact: true }).waitFor();
-  await button("定位 镜头 03 · 灯塔").click();
-  await page.getByRole("region", { name: "镜头 03 · 灯塔 视频提示词面板" }).waitFor();
+  await messages.getByText(/离线示例回复/).first().waitFor();
+  assert.equal(await button("开始全部生成").count(), 0);
+  await button("快速搜索").click();
+  await page.getByLabel("搜索画布节点").fill("灯塔");
+  await page.getByLabel("搜索画布节点").press("Enter");
   await page.waitForFunction(() => {
     const stage = document.querySelector(".canvasStage").getBoundingClientRect();
     return [".react-flow__node.selected", ".nc-tools", ".nc-composer"].every((selector) => {

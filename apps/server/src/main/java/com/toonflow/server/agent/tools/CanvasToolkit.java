@@ -184,13 +184,14 @@ public class CanvasToolkit {
         return invoke("getNodeTools", args);
     }
 
-    @Tool(name = "addNode", description = "在激活画布坐标 position 新增节点，只支持 textNode 文本节点。媒体使用编排或生成工具。")
+    @Tool(name = "addNode", description = "在激活画布坐标 position 新增节点，只支持 textNode 文本节点。媒体节点须先确认分镜。")
     public String addNode(
             @ToolParam(name = "type", description = "节点类型名", required = true) String type,
             @ToolParam(name = "position", description = "画布坐标对象 {x, y}", required = true) Map<String, Object> position,
             @ToolParam(name = "label", description = "可选节点显示名称", required = false) String label
     ) {
         Map<String, Object> args = new LinkedHashMap<>();
+        if (!"textNode".equals(type)) throw new IllegalArgumentException("媒体节点须先确认分镜");
         args.put("type", type);
         args.put("position", position);
         putIfNotNull(args, "label", label);

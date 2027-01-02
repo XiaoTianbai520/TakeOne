@@ -105,32 +105,6 @@ export async function dressScene(page: Page, account: string, baseUrl: string, a
   return {projectId, path, read, write, prompt, mentions,ids};
 }
 
-export async function generationScene(
-  page: Page,
-  _projectId: number,
-  _path: string,
-  confirm = true,
-) {
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const panel = page.getByRole("complementary", { name: "AI 对话" });
-  if (!(await panel.isVisible())) {
-    await button("打开助手").click();
-    await expect(panel).toBeVisible();
-  }
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("选择素材，生成镜头");
-  const stream = page.waitForResponse(r => r.url().endsWith("/api/agent") && r.request().method() === "POST");
-  await button("发送消息").click();
-  const response = await stream;
-  expect(response.status()).toBe(200);
-  if (confirm) await button("开始全部生成").click();
-  await expect(page.getByRole("region", { name:"对话消息" }).getByRole("article").last()).toContainText("已处理",{timeout:30000});
-  await expect(button("停止执行")).toBeHidden({ timeout: 30000 });
-  if (confirm) await expect(page.getByText(/计划已结束 · /).first()).toBeVisible({ timeout: 30000 });
-  return {
-    text: (await page.getByRole("region", { name: "对话消息" }).textContent()) ?? "",
-  };
-}
-
 /** 按当前保存版本预览，由服务端登记和受理单件提交。仅用于没有打开工作台的契约场景。 */
 export async function submitImage(page:Page, projectId:number, path:string, nodeId="shot", replay=false) {
   const snapshot = (await (await page.request.get("/api/workspaces/files/read",{params:{projectId,path,snapshot:true}})).json()).data;

@@ -1,6 +1,6 @@
 ---
 name: canvas
-description: TakeOne 画布操作手册。用户要求查看当前画布、查找节点和连接、创建或修订剧本文本、组装主体或生成媒体时使用。
+description: TakeOne 画布操作手册。用户要求查看当前画布、查找节点和连接、创建或修订剧本文本、拆分或编排分镜时使用。
 metadata:
   version: "3.0.0"
   displayName: 画布操作手册
@@ -67,10 +67,10 @@ metadata:
 
 - `moveNodes({moves:[{nodeId,position:{x,y}}]})` 移动节点，组内坐标相对父组。`renameNodes({renames:[{nodeId,label}]})` 修改资产名称及其绑定提及。一次 1–64 项，节点 ID 不重复，失败时先核对目标和冲突。
 - `selectNodes({nodeIds})` 选择节点，空数组取消选择。`fitCanvas({nodeIds})` 展示指定节点，省略列表时适应全图。`arrangeCanvas({})` 自动排列并调整视口。视图操作需要打开本次发送时的画布。
-- 本轮不提供切换、新建、改名画布、删除节点和直接增删连线。用组装主体及生成工具建立所需连接。
+- 本轮不提供切换、新建、改名画布、删除节点和直接增删连线。在用户确认分镜后，通过编排工具建立所需连接。
 
 ## 当前画布的素材与生成
 
 只用 `findCanvasNodes` 和 `getCanvasNodes` 核对当前画布内的素材，以实际节点 ID 绑定。缺少素材时请用户先手动添加到当前画布，不能从素材库代选、代放或整理原件。详见[画布执行](../workflow/references/canvasExecution.md)。
 
-只编排分镜时用 `listMediaModels` 和 `arrangeStoryboard` 建立各组图片、视频与同一剪辑器的连接。已有生成节点只在用户明确要求时通过 `generateStoryboard` 执行，把本批全部目标和有依赖的下游节点一起列入生成计划，一次确认。新建单项或批量生成见[生成授权](../workflow/SKILL.md#生成授权)。剪辑修改与导出分别处理，详见[剪辑与导出](../workflow/references/ffmpegAssembly.md)。
+收到创意用 draftScript 交付剧本。创作者确认后才可用 draftStoryboard 提交描述和时长供创作者审核。确认后仅用 listMediaModels 和 arrangeStoryboard 编排。生成、重试和拼接由创作者手动操作。文本用 readCanvasText、writeCanvasText。

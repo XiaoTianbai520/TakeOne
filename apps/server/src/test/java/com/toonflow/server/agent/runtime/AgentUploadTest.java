@@ -17,7 +17,7 @@ class AgentUploadTest {
     void unreadableImagesCannotBeSilentlySentAsNames() {
         var json = new ObjectMapper();
         var library = mock(AssetLibraryService.class);
-        var service = new AgentExecutionService(null, null, null, null, null, null, null, null,
+        var service = new AgentExecutionService(null, null, null, null, null, null, null,
                 library, null, null, null, json);
         var mentions = json.createArrayNode();
         mentions.addObject().put("id", "photo").putObject("source").put("kind", "asset")

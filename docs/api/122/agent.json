@@ -7,12 +7,25 @@
         "projectId": 8,
         "sessionFile": "a.jsonl",
         "canvas": {
-          "id": "book.json"
+          "id": "book.json",
+          "confirmedStoryboard": {
+            "id": "test-board",
+            "shots": [
+              {
+                "description": "雨夜列车进站",
+                "duration": 5
+              },
+              {
+                "description": "少女撑红伞等车",
+                "duration": 6
+              }
+            ]
+          }
         },
         "providerId": "studio",
         "modelId": "write",
         "operation": "arrange",
-        "prompt": "只编排 01、02 两镜图片"
+        "prompt": "只编排已确认的两镜"
       }
     },
     "response": {
@@ -42,95 +55,6 @@
       ]
     }
   },
-  "execute": {
-    "request": {
-      "method": "POST",
-      "url": "/api/agent",
-      "body": {
-        "projectId": 8,
-        "sessionFile": "a.jsonl",
-        "canvas": {
-          "id": "book.json"
-        },
-        "providerId": "studio",
-        "modelId": "write",
-        "operation": "execute",
-        "prompt": "生成 01、02 两镜图片"
-      }
-    },
-    "response": {
-      "status": 200,
-      "events": [
-        {
-          "type": "session",
-          "file": "a.jsonl",
-          "runId": "run-make"
-        },
-        {
-          "type": "question",
-          "callId": "afc4b141-8225-4b27-917f-46d2951ce182",
-          "toolCallId": "tool-1",
-          "title": "生成计划",
-          "question": "核对后整批提交，受理后可关闭页面。",
-          "options": [
-            "确认生成",
-            "拒绝"
-          ],
-          "generation": [
-            {
-              "nodeId": "i1",
-              "mediaType": "image",
-              "providerId": "studio",
-              "modelId": "photo",
-              "modelLabel": "受控图片",
-              "prompt": "海面 01",
-              "parameters": {
-                "ratio": "16:9"
-              },
-              "count": 1
-            },
-            {
-              "nodeId": "i2",
-              "mediaType": "image",
-              "providerId": "studio",
-              "modelId": "photo",
-              "modelLabel": "受控图片",
-              "prompt": "海面 02",
-              "parameters": {
-                "ratio": "16:9"
-              },
-              "count": 1
-            }
-          ]
-        },
-        {
-          "type": "done"
-        }
-      ]
-    }
-  },
-  "answer": {
-    "request": {
-      "method": "POST",
-      "url": "/api/agent/answer",
-      "body": {
-        "projectId": 8,
-        "sessionFile": "a.jsonl",
-        "callId": "afc4b141-8225-4b27-917f-46d2951ce182",
-        "decision": "approve"
-      }
-    },
-    "response": {
-      "status": 200,
-      "body": {
-        "code": 200,
-        "data": {
-          "answer": "确认生成"
-        },
-        "message": "成功"
-      }
-    }
-  },
   "stop": {
     "request": {
       "method": "POST",
@@ -138,7 +62,7 @@
       "body": {
         "projectId": 8,
         "sessionFile": "a.jsonl",
-        "runId": "run-make"
+        "runId": "run-prepare"
       }
     },
     "response": {
@@ -149,6 +73,100 @@
           "stopped": true
         },
         "message": "成功"
+      }
+    }
+  },
+  "draft": {
+    "name": "draftStoryboard",
+    "args": {
+      "shots": [
+        {
+          "description": "雨夜列车进站",
+          "duration": 5
+        },
+        {
+          "description": "少女撑伞等车",
+          "duration": 5
+        }
+      ]
+    },
+    "result": {
+      "id": "test-board",
+      "path": "book.json",
+      "fileId": "file",
+      "revision": "9",
+      "shots": [
+        {
+          "description": "雨夜列车进站",
+          "duration": 5
+        },
+        {
+          "description": "少女撑伞等车",
+          "duration": 5
+        }
+      ]
+    }
+  },
+  "script": {
+    "name": "draftScript",
+    "args": {
+      "text": "列车雨夜进站，少女在站台等车。"
+    },
+    "result": {
+      "id": "script-1",
+      "delivery": {
+        "projectId": 8,
+        "canvasFileId": "file",
+        "canvasPath": "book.json",
+        "nodeId": "script",
+        "path": "assets/script/content.md",
+        "fileId": "body",
+        "revision": "1"
+      }
+    }
+  },
+  "split": {
+    "request": {
+      "url": "/api/agent",
+      "method": "POST",
+      "body": {
+        "projectId": 8,
+        "sessionFile": "a.jsonl",
+        "providerId": "studio",
+        "modelId": "write",
+        "prompt": "确认剧本，拆分分镜",
+        "operation": "split",
+        "canvas": {
+          "id": "book.json",
+          "confirmedScript": {
+            "id": "script-1",
+            "revision": "2"
+          }
+        }
+      }
+    }
+  },
+  "batch": {
+    "id": "12952e59-41fa-4278-86a6-2e5669f23821",
+    "nodeIds": [
+      "v1",
+      "i2",
+      "v2"
+    ],
+    "fileId": "file",
+    "path": "book.json",
+    "revision": "10"
+  },
+  "start": {
+    "request": {
+      "method": "POST",
+      "url": "/api/ai/media/plans/12952e59-41fa-4278-86a6-2e5669f23821/start",
+      "body": {
+        "projectId": 8,
+        "sessionFile": "a.jsonl",
+        "fileId": "file",
+        "path": "book.json",
+        "revision": "10"
       }
     }
   }

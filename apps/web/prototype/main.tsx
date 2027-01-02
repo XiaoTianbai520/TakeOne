@@ -12,7 +12,7 @@ import { AccountSettings } from "@/settings/appearance";
 import { projectsUrl, type ListedProject as Project } from "@/projects";
 import type { Settings } from "@/settings/store";
 import { offlineLibrary } from "./library";
-import { assistantRequest, previewReply, previewPlan } from "./assistant";
+import { assistantRequest, previewBatch, previewReply } from "./assistant";
 import Workspace from "@/canvas/workspace";
 import { Login } from "@/login";
 import { personalSections } from "@/settings/personal";
@@ -82,7 +82,6 @@ const media = [
   rules: [{ field: "apiKey", title: "API Key", type: "password" }],
   supportsBalance: id === "video",
 }));
-const docs: Record<string, string> = { memory: "喜欢以分镜表整理镜头，保留环境音与对白。", agents: "先确认故事背景，再安排拍摄计划。" };
 const skills = [
   { name: "workflow", displayName: "视频制作工作流", version: "2.8.0", scope: "builtin", enabled: true, description: "从剧本和分镜开始，分阶段编排镜头、生成媒体并拼接成片。" },
   { name: "canvas", displayName: "画布操作", scope: "builtin", enabled: true, description: "在当前画布查找、整理和编辑创作节点。" },
@@ -117,7 +116,7 @@ function memberNames(project: Project): string[] {
 function mock(method: string, path: string, payload: any, args: any) {
   if (path.startsWith("/api/workspaces/text/")) return textRequest(path, payload);
   if (path.startsWith("/api/agent/")) return assistantRequest(path, method === "get" ? args : payload);
-  if (path.startsWith("/api/ai/media/plans")) return previewPlan(path, method === "get" ? args : payload);
+  if (path.startsWith("/api/ai/media/plans/")) return previewBatch(path);
   if (path === "/api/ai/media/models")
     return [
       {
@@ -182,8 +181,6 @@ function mock(method: string, path: string, payload: any, args: any) {
     void queryClient.invalidateQueries({ queryKey: ["projects", user.id] });
     return user;
   }
-  if (path === "/api/settings/personalization/get") return { content: docs[args.document], revision: "1" };
-  if (path === "/api/settings/personalization/save") return { content: (docs[payload.document] = payload.content), revision: "2" };
   if (path.startsWith("/api/skills/") && user.role === "admin") {
     if (path === "/api/skills/get") return skills.filter(item => item.scope === args.scope).map(item => ({ ...item }));
     const skill = skills.find(item => item.name === (args.name ?? payload.name));
@@ -294,6 +291,7 @@ api.defaults.adapter = async (config) => {
 const memory = new Map<string, string>();
 Object.defineProperty(window, "sessionStorage", {
   value: {
+    removeItem: (key: string) => memory.delete(key),
     getItem: (key: string) => memory.get(key) ?? null,
     setItem: (key: string, value: string) => memory.set(key, value),
   },

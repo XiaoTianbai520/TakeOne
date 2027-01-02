@@ -68,56 +68,40 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     });
     const assistant = createAssistant(user.id,8,()=>editor);
     try {
-      await assistant.send({prompt:expected.prompt,providerId:"studio",modelId:"write"});
+      await assistant.send({prompt:expected.prompt,providerId:"studio",modelId:"write",confirmedStoryboard:expected.canvas.confirmedStoryboard});
       expect(calls).toEqual([[request.url, expected]]);
       expect(replies).toEqual([{projectId:8,callId:response.events[1].callId,result:"10"}]);
     } finally { assistant.dispose(); }
   });
 
-  it.each([true,false])("准备生成在写入成功后才发布整批节点与连线，冲突 %s", async conflict => {
+  it.each(["imageNode","videoNode","audioNode"])("普通添加工具不能绕过审核创建 %s", async type => {
+    const saved = canvas.reload.response.body.data;
+    const files = projectFiles(8,user.id);
+    const document = JSON.parse(saved.text);
+    files.writeJsonSnapshot = async () => "10";
+    const editor = createEditor(files,"book.json",{...saved,document});
+    const replies:unknown[] = [];
+    vi.spyOn(api,"request").mockImplementation(async config => { replies.push(config.data); return ok(true); });
+    await canvasCall(editor,user.id,{type:"canvasCall",callId:"old",name:"addNode",
+      args:{type,position:{x:0,y:0}}},new AbortController().signal);
+    expect(replies).toEqual([{projectId:8,callId:"old",error:"媒体节点须先确认分镜"}]);
+    expect(editor.store.getState().document).toBe(document);
+  });
+
+  it.each(["prepareGeneration","checkGeneration"])("拒绝旧调用 %s，不改变节点与撤销记录", async name => {
     const saved = canvas.reload.response.body.data;
     const files = projectFiles(8,user.id);
     const document = JSON.parse(saved.text);
     const editor = createEditor(files,"book.json",{...saved,document});
-    const started = Promise.withResolvers<void>();
-    const pending = Promise.withResolvers<string>();
-    const stale = new Error("409");
-    files.isRevisionConflict = error => error === stale;
-    let version = 10;
-    files.writeJsonSnapshot = async () => {
-      started.resolve();
-      return version++ === 10 ? pending.promise : String(version);
-    };
     const replies:unknown[] = [];
     vi.spyOn(api,"request").mockImplementation(async config => {
       replies.push(config.data);
       return ok(true);
     });
-    const shot = {nodeId:"next",mediaType:"video",count:1,providerId:"studio",modelId:"clip",prompt:"@海",
-      parameters:{mentions:[{sourceId:"img",start:0,end:2}]}};
-    const result = canvasCall(editor,user.id,{type:"canvasCall",callId:"prepare",name:"prepareGeneration",
-      args:{shots:[shot]}},new AbortController().signal);
-    await started.promise;
-    const state = editor.store.getState;
-    expect(state().document).toBe(document);
-    expect(state().canUndo).toBe(false);
-    editor.edit(doc => ({...doc,nodes:doc.nodes.map(node => node.id==="img" ?
-      {...node,position:{x:900,y:300}} : node)}),true);
-    const manual = state().document;
-    if (conflict) pending.reject(stale);
-    else pending.resolve("10");
-    await result;
-    if (conflict) {
-      expect(replies[0]).toMatchObject({error:expect.any(String)});
-      expect(state().document).toBe(manual);
-    } else {
-      expect(replies[0]).toMatchObject({result:{fileId:saved.fileId}});
-      expect(state().document.nodes.at(-1)?.id).toBe("next");
-      expect(state().document.edges.at(-1)).toMatchObject({source:"img",target:"next"});
-      expect(state().document.nodes[1].position).toEqual({x:900,y:300});
-      await editor.undo();
-      expect(state().document).toEqual(manual);
-    }
+    await canvasCall(editor,user.id,{type:"canvasCall",callId:"old",name,args:{shots:[]}},new AbortController().signal);
+    expect(replies).toEqual([{projectId:8,callId:"old",error:"请在媒体节点手动生成"}]);
+    expect(editor.store.getState().document).toBe(document);
+    expect(editor.store.getState().canUndo).toBe(false);
   });
 
   it("助手登记生成标记只同步服务端版本，不能用撤销删除在途标记", async () => {
@@ -136,71 +120,22 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     expect(editor.store.getState().document.nodes[3].data?.generation).toEqual({owner:user.id,key:"movie"});
   });
 
-  it("审批后只确认已保存的目标，不由前端写恢复键，缺少目标时整批拒绝", async () => {
+  it("编排回执到达时保留并发手工编辑", async () => {
     const saved = canvas.reload.response.body.data;
     const files = projectFiles(8,user.id);
     const document = JSON.parse(saved.text);
-    document.nodes[3].data.generation = {owner:user.id,key:"failed"};
     const editor = createEditor(files,"book.json",{...saved,document});
-    const writes:unknown[] = [];
-    files.writeJsonSnapshot = async (path,data,revision,fileId) => {
-      writes.push({path,data,revision,fileId});
-      return "10";
-    };
+    const pending = Promise.withResolvers<typeof saved & { encoding:"utf-8" }>();
+    files.readTextSnapshot = () => pending.promise;
     const replies:unknown[] = [];
-    vi.spyOn(api,"request").mockImplementation(async config => {
-      expect(config.url).toBe("/api/agent/canvasResult");
-      replies.push(config.data);
-      return ok(true);
-    });
-    const check = (nodeId:string) => canvasCall(editor,user.id,{type:"canvasCall",callId:"retry",name:"checkGeneration",
-      args:{fileId:saved.fileId,revision:saved.revision,jobs:[{nodeId,key:"photo"},{nodeId:"v1",key:"movie"}]}},
-      new AbortController().signal);
-    await check("missing");
-    expect(writes).toHaveLength(0);
-    expect(replies[0]).toMatchObject({error:expect.any(String)});
-    await check("img");
-    expect(writes).toHaveLength(0);
-    expect(editor.store.getState().document).toEqual(document);
-    expect(replies[1]).toMatchObject({result:{fileId:saved.fileId,revision:saved.revision}});
-    editor.edit(doc=>({...doc,viewport:{x:1,y:2,zoom:1}}));
-    await check("img");
-    expect(replies[2]).toMatchObject({error:expect.any(String)});
-    expect(writes).toHaveLength(1);
-  });
-
-  it("助手保存期间人工新建同名节点，保留人工名称并更新批内提及及其位置", async () => {
-    const saved = canvas.reload.response.body.data;
-    const files = projectFiles(8,user.id);
-    const editor = createEditor(files,"book.json",{...saved,document:JSON.parse(saved.text)});
-    const started = Promise.withResolvers<void>();
-    const pending = Promise.withResolvers<string>();
-    let writes = 0;
-    files.writeJsonSnapshot = async () => {
-      started.resolve();
-      return ++writes === 1 ? pending.promise : String(9+writes);
-    };
-    vi.spyOn(api,"request").mockImplementation(async () => ok(true));
-    const shot = {count:1,providerId:"studio",modelId:"clip"};
-    const result = canvasCall(editor,user.id,{type:"canvasCall",callId:"prepare",name:"prepareGeneration",
-      args:{shots:[
-        {...shot,nodeId:"photo",mediaType:"image",prompt:"岸",parameters:{}},
-        {...shot,nodeId:"movie",mediaType:"video",prompt:"@图片@海",parameters:{mentions:[
-          {sourceId:"photo",start:0,end:3},{sourceId:"img",start:3,end:5},
-        ]}},
-      ]}},new AbortController().signal);
-    await started.promise;
-    editor.edit(doc => ({...doc,nodes:[...doc.nodes,{id:"manual",type:"imageNode",width:304,height:178,
-      position:{x:0,y:0},data:{label:"图片",prompt:"",parameters:{},mentions:[]}}]}),true);
-    pending.resolve("10");
+    vi.spyOn(api,"request").mockImplementation(async config => { replies.push(config.data); return ok(true); });
+    const result = canvasCall(editor,user.id,{type:"canvasCall",callId:"save",name:"canvasCommitted",
+      args:{expected:saved.revision,committed:"10"}},new AbortController().signal);
+    editor.edit(doc => ({...doc,viewport:{x:17,y:12,zoom:1}}),true);
+    pending.resolve({...saved,encoding:"utf-8",revision:"10"});
     await result;
-    const {nodes} = editor.store.getState().document;
-    expect(nodes.find(node => node.id==="manual")?.data?.label).toBe("图片");
-    expect(nodes.find(node => node.id==="photo")?.data?.label).toBe("图片 1");
-    expect(nodes.at(-1)?.data).toMatchObject({prompt:"@图片 1@海",mentions:[
-      {sourceId:"photo",start:0,end:5},{sourceId:"img",start:5,end:7},
-    ]});
-    expect(writes).toBe(2);
+    expect(editor.store.getState().document.viewport.x).toBe(17);
+    expect(replies).toEqual([expect.objectContaining({error:expect.stringContaining("冲突")})]);
   });
 
   it("首条消息无审批模式并在流中记录 runId", async () => {
@@ -332,7 +267,7 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     }
   });
 
-  it("生成确认提交 decision 并始终携带主对话 sessionFile（含子助手卡片），且防重复提交", async () => {
+  it("普通问答防重且不发送生成决策", async () => {
     const answerPayloads: unknown[] = [];
     vi.spyOn(api, "request").mockImplementation(async config => {
       if (config.url === "/api/agent/get") {
@@ -348,34 +283,14 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
     const assistant = createAssistant(user.id, 9);
     try {
       await assistant.select("main.jsonl");
-      // 模拟正在查看子助手对话时提交子助手的生成确认卡
-      assistant.update("sub.jsonl", { file: "sub.jsonl", name: "分镜子助手", parentFile: "main.jsonl", messages: [], running: true });
-      assistant.switchRelated("sub.jsonl");
-
-      await Promise.all([
-        assistant.decide("call-sub-1", "approve", "sub.jsonl"),
-        assistant.decide("call-sub-1", "approve", "sub.jsonl"),
-      ]);
-      await assistant.decide("call-sub-1", "approve", "sub.jsonl");
-
-      expect(answerPayloads).toEqual([{
-        projectId: 9,
-        sessionFile: "main.jsonl",
-        callId: "call-sub-1",
-        decision: "approve",
-      }]);
-      expect(Object.keys(answerPayloads[0] as object).sort()).toEqual(["callId", "decision", "projectId", "sessionFile"]);
-
-      // 普通 askUser 仍沿用原字段，不含 decision
-      await assistant.answer("call-ask-1", { answer: "海边" });
-      expect(answerPayloads[1]).toEqual({ projectId: 9, callId: "call-ask-1", answer: "海边" });
-      expect("decision" in (answerPayloads[1] as object)).toBe(false);
+      await Promise.all([assistant.answer("call-ask-1", { answer: "海边" }), assistant.answer("call-ask-1", { answer: "海边" })]);
+      expect(answerPayloads).toEqual([{ projectId: 9, callId: "call-ask-1", answer: "海边" }]);
     } finally {
       assistant.dispose();
     }
   });
 
-  it("子对话点击停止仍停止主对话运行", async () => {
+  it("忽略旧协作事件并可停止本轮", async () => {
     let releaseStream!: () => void;
     const hold = new Promise<void>(resolve => { releaseStream = resolve; });
     const stopPayloads: unknown[] = [];
@@ -400,10 +315,11 @@ describe("createAssistant 对话审批、确认与停止运行时", () => {
       await assistant.select("main.jsonl");
       const sending = assistant.send({ prompt: "委派编剧", providerId: "p", modelId: "m" });
       await vi.waitFor(() => {
-        expect(assistant.store.getState().threads["sub.jsonl"]?.parentFile).toBe("main.jsonl");
+        expect(assistant.store.getState().threads["main.jsonl"]?.runId).toBe("run-sub-stop");
       });
 
-      await assistant.stop("sub.jsonl");
+      expect(assistant.store.getState().threads["sub.jsonl"]).toBeUndefined();
+      await assistant.stop("main.jsonl");
       releaseStream();
       await sending;
 

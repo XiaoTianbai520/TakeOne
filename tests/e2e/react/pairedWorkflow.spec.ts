@@ -23,7 +23,7 @@ const hidden = "# 初稿\n留待下一集 🌊\n";
 const chapter = "# 终章\n远帆驶入晚霞。\n";
 const button = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true });
 const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
-const shots = ["01", "02", "03"].map((shotNumber, i) => ({
+const shots = ["1", "2", "3"].map((shotNumber, i) => ({
   shotNumber,
   image: { providerId: "studio", modelId: "photo", prompt: ["蓝色海面", "帆影远去", "晚霞落下"][i], parameters: { size: "2K" } },
   video: { providerId: "studio", modelId: "clip", prompt: ["推进海面", "跟拍帆影", "拉远晚霞"][i], parameters: { duration: 5, resolution: "720p" } },
@@ -178,6 +178,7 @@ async function controlledProvider() {
       expect((await page.request.put("/api/settings/save", { data: { settings } })).status()).toBe(200);
       expect((await page.request.post("/api/providers/media/add", { data: { source } })).status()).toBe(200);
     },
+    queue(...tools: Tool[]) { expect(pending).toHaveLength(0); pending = tools; },
     async send({ page, projectId }: Member, prompt: string, ...tools: Tool[]) {
       expect(pending).toHaveLength(0);
       if (tools.some(tool => tool.name === "readCanvasText")) {
@@ -318,10 +319,24 @@ async function arrange(owner: Member, provider: Provider, requests: string[], te
     const reads = [texts.source, texts.copy].map(({ nodeId }) => ({
       name: "readCanvasText", args: { path, canvasFileId: texts.fileId, nodeId },
     }));
-    await provider.send(owner, prompt, ...reads, { name: "listMediaModels", args: {} },
+    const reviewed = shots.map(shot => ({
+      description:board ? shot.image.prompt : shot.video.prompt, duration:5,
+    }));
+    await provider.send(owner, prompt, ...reads, {name:"draftScript",args:{nodeId:texts.source.nodeId}});
+    await expect(button(page,"停止执行")).toBeHidden({timeout:30000});
+    await expect(button(page,"确认剧本").last()).toBeEnabled({timeout:30000});
+    provider.queue({name:"draftStoryboard",args:{shots:reviewed}});
+    await button(page,"确认剧本").last().click();
+    await expect(button(page,"停止执行")).toBeHidden({timeout:30000});
+    const confirm = button(page,"确认编排").last();
+    await expect(confirm).toBeEnabled({timeout:30000});
+    expect((await read(owner)).doc).toEqual(before.doc);
+    expect(provider.media).toEqual([]);
+    provider.queue({ name:"listMediaModels", args:{} },
       { name: "arrangeStoryboard", args: { shots: board ? board.pairs.map(({ image, video }, index) => ({
-        shotNumber: shots[index].shotNumber, imageNodeId: image, videoNodeId: video, image: shots[index].image,
+        imageNodeId:image, videoNodeId:video, image:shots[index].image,
       })) : shots } });
+    await confirm.click();
     await expect(button(page, "停止执行")).toBeHidden({ timeout: 30_000 });
     await expect(page.getByRole("region", { name: "生成确认" })).toHaveCount(0);
     const saved = await read(owner);
@@ -358,46 +373,19 @@ type Board = ReturnType<typeof storyboard>;
 async function generate(owner: Member, peer: Member, provider: Provider, requests: string[], board: Board) {
   const { image, video } = board.pairs[0];
   const { page, projectId } = owner;
-  await assistant(page);
-  await expect(button(page, "切换审批模式")).toHaveCount(0);
   const approvedFile = await read(owner);
-  await provider.send(owner, "请只生成第 1 镜的图片一张。",
-    { name: "generateStoryboard", args: { nodeIds: [image] } });
-  const card = page.getByRole("region", { name: "生成确认" });
-  await expect(card).toContainText("1 张");
-  await expect(card).toContainText("底图");
-  await expect(card).toContainText("2K");
-  await expect(card.getByLabel("提示词原文")).toHaveJSProperty("textContent", shots[0].image.prompt);
-  await witness(card, "03-dark-approval");
   expect(provider.media).toEqual([]);
   expect(requests).toEqual([]);
   expect((await list(peer)).total).toBe(0);
-  const answer = postResponse(page, "/api/agent/answer");
-  const writes: string[] = [];
-  page.on("request", request => {
-    if (request.method()==="PUT" && new URL(request.url()).pathname==="/api/workspaces/files/write"
-        && request.postData()?.includes('"generation"')) writes.push(request.url());
-  });
-  const saving = page.waitForResponse(async response => {
-    const url = new URL(response.url());
-    if (url.pathname!=="/api/workspaces/files/read" || url.searchParams.get("path")!==path ||
-        !url.searchParams.has("snapshot") || !response.ok()) return false;
-    const snapshot = (await response.json()).data;
-    return snapshot.fileId===approvedFile.fileId && snapshot.revision===String(Number(approvedFile.revision)+1);
-  });
-  await button(card, "开始全部生成").click();
-  const receipt = await answer;
-  expect(receipt.status()).toBe(200);
-  const decision = receipt.request().postDataJSON();
-  expect(decision).toMatchObject({ projectId, decision: "approve" });
-  await expect(button(page, "停止执行")).toBeHidden({ timeout: 30_000 });
-  expect((await page.request.post("/api/agent/answer", { data: decision })).status()).toBe(404);
-  await expect.poll(() => provider.media).toEqual([{ url: "/draw", prompt: "蓝色海面", n: 1, size: "2K" }]);
-  const persist = (await (await saving).json()).data;
-  expect(writes).toEqual([]);
-  const starting = JSON.parse(persist.text).nodes.filter((n: CanvasNode) => "generation" in n.data);
-  expect(starting.map((n: CanvasNode) => n.id)).toEqual([image]);
-  const idempotencyKey = starting[0].data.generation.key;
+  await button(page,"快速搜索").click();
+  await page.getByLabel("搜索画布节点").fill("镜头 1 图片");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("创作提示词")).toHaveValue(shots[0].image.prompt);
+  await witness(page.locator("body"), "03-dark-manual");
+  const submission = page.waitForRequest(r=>r.method()==="POST" && new URL(r.url()).pathname==="/api/ai/media/tasks");
+  await button(page,"生成").click();
+  const idempotencyKey = (await submission).postDataJSON().idempotencyKey;
+  expect(idempotencyKey).toBeTruthy();
   const loadTask = () => page.request.get("/api/ai/media/tasks/by-key", { params: { projectId, idempotencyKey } });
   await expect.poll(async () => (await (await loadTask()).json()).data.status).toBe("completed");
   const task = await loadTask();
@@ -412,6 +400,7 @@ async function generate(owner: Member, peer: Member, provider: Provider, request
   expect(resultFiles).toHaveLength(1);
   const result = { url: resultFiles[0], resultId: resultAssets[0].resultId, version: resultAssets[0].version, mimeType: "image/png" };
   const assetId = resultAssets[0].assetId;
+  await expect.poll(async () => find((await read(peer)).doc,image).data.outputs?.image?.value?.url).toBeTruthy();
   const saved = await read(peer);
   expect(find(saved.doc, image).data.outputs?.image.value).toMatchObject(result);
   expect(storyboard(saved.doc)).toEqual(board);
@@ -425,7 +414,7 @@ async function generate(owner: Member, peer: Member, provider: Provider, request
   expect((await preview.json()).data.fields.images[0].path).toBe(result.url);
   const still = await bytes(peer, result.url);
   expect(still.equals(provider.png)).toBe(true);
-  expect(requests).toEqual(["/api/agent/answer"]);
+  expect(requests).toEqual(["/api/ai/media/tasks"]);
   return { still, result, assetId };
 }
 
@@ -811,7 +800,7 @@ async function finalRead(peer: Member, texts: Awaited<ReturnType<typeof share>>,
   expect((await list(peer)).total).toBe(3);
 }
 
-test("同项目双人全链路｜私人选段、分镜审批、接续拼接、成片与历史复用", async ({ page, browser }) => {
+test("同项目双人全链路｜私人选段、分镜审核、接续拼接、成片与历史复用", async ({ page, browser }) => {
   test.setTimeout(240_000);
   const other = await browser.newPage();
   const provider = await controlledProvider();
@@ -834,14 +823,14 @@ test("同项目双人全链路｜私人选段、分镜审批、接续拼接、�
     const owner = { page, projectId };
     const peer = { page: other, projectId };
     const texts = await test.step("本人确认私人章节，成员只能读到公开副本", () => share(owner, peer));
-    const board = await test.step("两种模式分别只编排三镜头", () => arrange(owner, provider, requests, texts));
-    const generated = await test.step("本人授权第一镜一张图，检查下游引用", () => generate(owner, peer, provider, requests, board));
+    const board = await test.step("审核后编排三镜头并按原节点续编", () => arrange(owner, provider, requests, texts));
+    const generated = await test.step("本人点击生成第一镜一张图，检查下游引用", () => generate(owner, peer, provider, requests, board));
     const clips = await test.step("成员共享两段有独立结果身份的视频", () => roughCut(owner, peer, generated.still));
     const films = await test.step("另一成员接续拼接、导出两版并重放第二次请求", () => handover(peer, clips));
     const copy = await test.step("历史定位、重开、下载与重新添加成片", () => reuse(owner, board, texts.fileId, films));
     await test.step("编辑成员重开后核对同一项目的所有交付", () => finalRead(peer, texts, board, generated, films, copy));
     expect(provider.received.hidden).toBe(false);
-    expect(requests).toEqual(["/api/agent/answer", jobs, jobs]);
+    expect(requests).toEqual(["/api/ai/media/tasks", jobs, jobs]);
     await expect.poll(() => provider.media).toEqual([{ url: "/draw", prompt: "蓝色海面", n: 1, size: "2K" }]);
   } finally {
     await other.close();

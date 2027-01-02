@@ -107,35 +107,14 @@ test("个人设置 · 账号资料和界面偏好可更改，保留原有配置�
   expect(after).toMatchObject({ ui, general: { ...general, canvasEdgeColorMode: "none" }, providers: before.providers });
 });
 
-test("个人设置 · 个人记忆可保存、停用和重开，冲突时不丢草稿", async ({ page }) => {
+test("个人设置 · 停用记忆入口与读写接口", async ({ page }) => {
   await configuredMember(page, "memory_68");
   await page.goto("/#/home");
-  const panel = await openPanel(page, "个人记忆");
-  const memory = panel.getByLabel("个人记忆内容");
-  await memory.fill("偏爱黑白场景");
-  const save = panel.getByRole("button", { name: "保存个人记忆" });
-  await save.click();
-  await expect(panel.getByText("个人记忆已保存")).toBeVisible();
-  await panel.getByText("启用个人记忆", { exact: true }).click();
-  await expect(panel.getByRole("switch", { name: "启用个人记忆" })).not.toBeChecked();
-  await page.reload();
-  await openPanel(page, "个人记忆");
-  await expect(memory).toHaveValue("偏爱黑白场景");
-  const snapshot = await page.request.get("/api/settings/personalization/get?document=memory");
-  const revision = (await snapshot.json()).data.revision;
-  await expect(await page.request.put("/api/settings/personalization/save", {
-    data: { document: "memory", content: "他处更新", revision },
-  })).toBeOK();
-  await memory.fill("本页草稿");
-  await save.click();
-  await expect(panel.getByRole("alert")).toContainText("草稿");
-  await expect(memory).toHaveValue("本页草稿");
-  await panel.getByRole("button", { name: "重新加载个人记忆" }).click();
-  await panel.getByRole("button", { name: "放弃修改并加载" }).click();
-  await expect(memory).toHaveValue("他处更新");
-  await panel.getByRole("button", { name: "删除个人记忆" }).click();
-  await panel.getByRole("button", { name: "取消" }).click();
-  await expect(memory).toHaveValue("他处更新");
+  const panel = await openPanel(page, "界面偏好");
+  await expect(panel.getByRole("button",{name:"个人记忆"})).toHaveCount(0);
+  expect((await page.request.get("/api/settings/personalization/get?document=memory")).status()).toBe(404);
+  expect([404,405]).toContain((await page.request.put("/api/settings/personalization/save",
+    {data:{document:"memory",content:"样本"}})).status());
 });
 
 test("技能管理 · 普通项目所有者在首页和画布均无入口，管理员可全站启停并排查内置技能", async ({ page, browser }) => {
@@ -149,7 +128,7 @@ test("技能管理 · 普通项目所有者在首页和画布均无入口，管�
   });
   for (const route of ["/#/home", "/#/workspace?projectId=" + projectId]) {
     await page.goto(route);
-    const panel = await openPanel(page, "个人记忆");
+    const panel = await openPanel(page, "界面偏好");
     await expect(panel.getByRole("button", { name: /技能/ })).toHaveCount(0);
     await page.screenshot({ path: ".tmp/react/skills-user-" + (route.includes("home") ? "home" : "canvas") + ".png", animations: "disabled" });
     await panel.getByRole("button", { name: "关闭设置" }).click();

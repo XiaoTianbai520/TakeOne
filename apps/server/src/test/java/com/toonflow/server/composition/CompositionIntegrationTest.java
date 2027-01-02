@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.toonflow.server.ToonflowServerApplication;
 import com.toonflow.server.agent.bridge.CanvasCallBridge;
-import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.agent.tools.ConversationPolicy;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import io.agentscope.core.message.TextBlock;
@@ -16,7 +15,7 @@ import io.agentscope.core.tool.ToolCallParam;
 import java.io.UncheckedIOException;
 import java.util.concurrent.CompletableFuture;
 import com.toonflow.server.agent.tools.AgentToolContext;
-import com.toonflow.server.agent.tools.AgentToolkitAssembler;
+import com.toonflow.server.agent.tools.HistoricalTools;
 import com.toonflow.server.agent.tools.CompositionToolkit;
 import com.toonflow.server.service.asset.AssetRepository;
 import com.toonflow.server.service.composition.CompositionService;
@@ -785,9 +784,9 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                     new CompletableFuture<>(), () -> {});
             var context = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(auth)
                     .initialCanvasId(source.path()).canvasSession(session).build();
-            var assembler = bean(AgentToolkitAssembler.class);
+            var assembler = new HistoricalTools(this::bean);
             var primary = assembler.assemble(context);
-            var specialist = assembler.assembleForRole(context, List.of(), SpecialistRole.POST_EDITOR, null);
+            var specialist = assembler.assemble(context);
             for (var tools : List.of(primary, specialist)) {
                 assertThat(tools.getToolNames()).contains("composeVideo", "getComposition", "cancelComposition")
                         .doesNotContain("getVideoEditorDraft", "updateVideoEditorDraft");
@@ -799,8 +798,7 @@ class CompositionIntegrationTest extends AbstractServerIntegrationTest {
                     new CompletableFuture<>(), () -> {});
             var pending = AgentToolContext.builder(aliceId, workspace).projectId(projectId).policy(waiting)
                     .initialCanvasId(source.path()).canvasSession(session).build();
-            for (var tools : List.of(assembler.assemble(pending),
-                    assembler.assembleForRole(pending, List.of(), SpecialistRole.POST_EDITOR, null))) {
+            for (var tools : List.of(assembler.assemble(pending))) {
                 assertThat(compose(tools, args, call).path("errorCode").asText()).isEqualTo("EXPORT_NOT_AUTHORIZED");
             }
             var job = compose(primary, args, call);

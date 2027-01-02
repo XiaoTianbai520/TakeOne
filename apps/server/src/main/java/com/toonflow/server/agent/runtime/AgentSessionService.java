@@ -42,7 +42,8 @@ public class AgentSessionService {
     private static final Pattern SESSION_FILE_PATTERN = Pattern.compile("^[\\w-]+\\.jsonl$");
     // 历史记录仍供本人回看。技能来源、角色和开关可能已变，续聊时须按当前权限重新读取。
     // 与已移除的库操作一样，技能调用的写入参数和读取结果都不进入后续模型上下文。
-    private static final Set<String> NON_REPLAYABLE_TOOLS = Set.of("skillOperator", "searchLibraryAssets", "placeCanvasMedia",
+    private static final Set<String> NON_REPLAYABLE_TOOLS = Set.of("skillOperator", "memory", "memoryOperator", "subAgent",
+            "runPipeline", "generateImage", "generateVideo", "generateAudio", "generateStoryboard", "generateMediaBatch", "searchLibraryAssets", "placeCanvasMedia",
             "listLibraryFolders", "organizeLibraryAsset", "copyLibraryAssetToProject", "deleteLibraryAsset",
             "downloadImage", "ffmpeg", "ffprobe");
     private static final Set<String> SELECTION_TOOLS = Set.of("getCompositionInputs",

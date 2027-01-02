@@ -2,12 +2,7 @@ package com.toonflow.server.agent.tools;
 
 import com.toonflow.server.service.workspace.ProjectAccessService;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.toonflow.server.agent.mapper.AgentMemoryMapper;
-import com.toonflow.server.agent.multi.ReportToolkit;
-import com.toonflow.server.agent.multi.SpecialistRole;
 import com.toonflow.server.media.service.DeclarativeMediaProviderEngine;
-import com.toonflow.server.media.service.MediaTaskService;
-import com.toonflow.server.service.composition.CompositionService;
 import com.toonflow.server.service.skill.SkillService;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.service.workspacefile.CanvasTextService;
@@ -15,7 +10,6 @@ import io.agentscope.core.tool.Toolkit;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Objects;
 
 /**
  * AgentScope 领域工具包总装入口：供 {@code AgentExecutionService} 为单次对话按需组装隔离的 {@link Toolkit}。
@@ -26,33 +20,31 @@ public class AgentToolkitAssembler {
     private final WorkspaceFileService workspaceFileService;
     private final CanvasTextService texts;
     private final ProjectAccessService projects;
-    private final CompositionService compositionService;
     private final SkillService skillService;
-    private final AgentMemoryMapper agentMemoryMapper;
     private final DeclarativeMediaProviderEngine mediaEngine;
-    private final MediaTaskService mediaTaskService;
     private final ObjectMapper objectMapper;
 
     public AgentToolkitAssembler(
             WorkspaceFileService workspaceFileService,
             CanvasTextService texts,
             ProjectAccessService projects,
-            CompositionService compositionService,
             SkillService skillService,
-            AgentMemoryMapper agentMemoryMapper,
             DeclarativeMediaProviderEngine mediaEngine,
-            MediaTaskService mediaTaskService,
             ObjectMapper objectMapper
     ) {
         this.workspaceFileService = workspaceFileService;
         this.texts = texts;
         this.projects = projects;
-        this.compositionService = compositionService;
         this.skillService = skillService;
-        this.agentMemoryMapper = agentMemoryMapper;
         this.mediaEngine = mediaEngine;
-        this.mediaTaskService = mediaTaskService;
         this.objectMapper = objectMapper;
+    }
+
+    public Toolkit splitScript(AgentToolContext context) {
+        if (context.canvasSession() == null || context.readOnly()) throw new IllegalArgumentException("请在原画布确认剧本");
+        var toolkit = new Toolkit();
+        toolkit.registerTool(new ReviewTools(context, workspaceFileService, projects, objectMapper, mediaEngine));
+        return toolkit;
     }
 
     private void registerWorkspace(Toolkit toolkit, AgentToolContext context) {
@@ -73,77 +65,49 @@ public class AgentToolkitAssembler {
      * 为当前执行上下文组装 AgentScope {@link Toolkit}，并可选注册动态画布节点工具。
      */
     public Toolkit assemble(AgentToolContext context, List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools) {
-        // 主助手和通用协作者共享画布工具边界。递归委派只在主助手调用方单独注册。
-        return assembleForRole(context, dynamicNodeTools, SpecialistRole.GENERAL, null);
+        return assemble(context, dynamicNodeTools, null);
     }
 
-    /**
-     * 为专职子 Agent 按角色白名单组装隔离 {@link Toolkit}（最小权限原则，绝不注入递归委派工具）。
-     */
-    public Toolkit assembleForRole(
-            AgentToolContext context,
-            List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
-            SpecialistRole role,
-            ReportToolkit reportToolkit
-    ) {
-        Objects.requireNonNull(context, "context 不能为空");
-        SpecialistRole effectiveRole = role == null ? SpecialistRole.GENERAL : role;
-        Toolkit toolkit = new Toolkit();
-
-        if (effectiveRole.allows("workspace")) {
-            registerWorkspace(toolkit, context);
+    /** 每个请求独立组装，审核仅授权当前画布的条件写入。 */
+    public Toolkit assemble(AgentToolContext context, List<CanvasToolkit.DynamicNodeToolSpec> dynamicNodeTools,
+                            StoryboardReview review) {
+        var toolkit = new Toolkit();
+        var skills = new SkillToolkit(context, skillService, objectMapper);
+        var canvas = context.canvasSession() == null ? null : new CanvasToolkit(context.canvasSession(), objectMapper,
+                () -> projects.authorizeCanvas(context.projectId(), context.userId()));
+        if (review != null) {
+            if (canvas == null || context.readOnly()) throw new IllegalArgumentException("请在可编辑画布确认分镜");
+            var queries = new Toolkit();
+            queries.registerTool(canvas);
+            for (var name : queries.getToolNames()) {
+                var tool = queries.getTool(name);
+                if (tool.isReadOnly()) toolkit.registerAgentTool(tool);
+            }
+            toolkit.registerTool(new SkillToolkit.Reader(skills));
+            toolkit.registerTool(new ReviewTools.Arrangement(
+                    new ReviewTools(context, workspaceFileService, projects, objectMapper, mediaEngine), review));
+            return toolkit;
         }
-        if (effectiveRole.allows("composition")) {
-            new CompositionToolkit(context, compositionService, objectMapper).register(toolkit);
+        registerWorkspace(toolkit, context);
+        if (context.readOnly() || !skillService.canManage(context.userId())) {
+            toolkit.registerTool(new SkillToolkit.Reader(skills));
+        } else {
+            toolkit.registerTool(skills);
         }
-        if (effectiveRole.allows("skill")) {
-            var skills = new SkillToolkit(context, skillService, objectMapper);
-            if (context.readOnly() || !skillService.canManage(context.userId())) {
-                toolkit.registerTool(new SkillToolkit.Reader(skills));
-            } else {
-                toolkit.registerTool(skills);
+        toolkit.registerTool(new WebToolkit(objectMapper));
+        if (canvas != null) {
+            toolkit.registerTool(canvas);
+            if (dynamicNodeTools != null) {
+                for (var spec : dynamicNodeTools) canvas.registerDynamicNodeTool(toolkit, spec);
+            }
+            if (!context.readOnly()) {
+                toolkit.registerTool(new ReviewTools.Script(
+                        new ReviewTools(context, workspaceFileService, projects, objectMapper, mediaEngine), canvas));
             }
         }
-        if (effectiveRole.allows("memory") && context.memoryEnabled()) {
-            toolkit.registerTool(new MemoryToolkit(context, agentMemoryMapper, objectMapper));
-        }
-        if (effectiveRole.allows("web")) {
-            toolkit.registerTool(new WebToolkit(objectMapper));
-        }
-        GenerationAuthorizationGate authGate = new GenerationAuthorizationGate(context, workspaceFileService, objectMapper,
-                projects);
-        if (effectiveRole.allows("media")) {
-            CallBoundTool.register(toolkit, context, bound -> new MediaGenerationToolkit(
-                    bound, mediaEngine, mediaTaskService, authGate.forCall(bound), objectMapper));
-        }
-        if (context.canvasSession() != null && (effectiveRole.allows("canvas") || effectiveRole.allows("composition"))) {
-            toolkit.registerTool(new CompositionInputs(context, workspaceFileService, projects, objectMapper));
-        }
-        if (context.canvasSession() != null && (effectiveRole.allows("canvas") || effectiveRole.allows("canvasRead"))) {
-            CanvasToolkit canvasToolkit = new CanvasToolkit(context.canvasSession(), objectMapper,
-                    () -> projects.authorizeCanvas(context.projectId(), context.userId()));
-            if (effectiveRole.allows("canvas")) {
-                toolkit.registerTool(canvasToolkit);
-                if (effectiveRole.allows("media")) CallBoundTool.register(toolkit, context, bound -> new StoryboardToolkit(
-                        bound, workspaceFileService, projects, objectMapper, mediaEngine, mediaTaskService, authGate.forCall(bound)));
-                if (dynamicNodeTools != null) {
-                    for (CanvasToolkit.DynamicNodeToolSpec spec : dynamicNodeTools) {
-                        canvasToolkit.registerDynamicNodeTool(toolkit, spec);
-                    }
-                }
-            } else {
-                var definitions = new Toolkit();
-                definitions.registerTool(canvasToolkit);
-                toolkit.registerAgentTool(definitions.getTool("findCanvasNodes"));
-                toolkit.registerAgentTool(definitions.getTool("getCanvasNodes"));
-            }
-        }
-        if (effectiveRole.allows("askUser") && context.questionSession() != null) {
+        if (context.questionSession() != null) {
             CallBoundTool.register(toolkit, context, bound -> new AskUserToolkit(
                     bound.questionSession(), objectMapper, bound.activeToolCallIdSupplier()));
-        }
-        if (effectiveRole.allows("report") && reportToolkit != null) {
-            toolkit.registerTool(reportToolkit);
         }
         return toolkit;
     }

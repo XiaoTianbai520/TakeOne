@@ -100,7 +100,7 @@ public class GenerationRequests {
         List<Work> work;
         try {
             work = register(owner,target,List.of(new AgentRequest(type,body,id,
-                    new CanvasTarget(target.path(),target.fileId(),Long.parseLong(target.revision()),node))),false);
+                    new CanvasTarget(target.path(),target.fileId(),Long.parseLong(target.revision()),node))),null);
         } catch (BusinessException failure) {
             var concurrent = store.find(owner,id,false);
             if (concurrent != null) return replay(access,id,initial,concurrent);
@@ -120,7 +120,7 @@ public class GenerationRequests {
         verify.run();
         var ref = batch.getFirst().target();
         var target = new Canvas(project,ref.path(),ref.fileId(),Long.toString(ref.revision()));
-        var work = register(user,target,batch,true);
+        var work = register(user,target,batch,UUID.randomUUID());
         execute(work,true,verify,registered);
         return work.getFirst().row().batch();
     }
@@ -135,6 +135,59 @@ public class GenerationRequests {
 
     public List<GenerationPlan.Item> plans(ProjectAccess access, String fileId) {
         return store.plans(access.userId(), access.projectId(), fileId);
+    }
+
+    public List<GenerationPlan.Item> fixedStatus(ProjectAccess access, String file, UUID id) {
+        return store.plans(access.userId(), access.projectId(), file, id);
+    }
+
+    /** 节点集合只来自原编排回执。服务端从同一份已保存的画布重新构建输入。 */
+    public List<GenerationPlan.Item> startFixed(ProjectAccess access, Canvas canvas, UUID id, List<String> ids)
+            throws IOException {
+        long owner = access.userId();
+        long project = access.projectId();
+        if (canvas.projectId() != project || ids.isEmpty() || ids.size() > 192) throw CanvasInput.invalid();
+        var accepted = fixedStatus(access, canvas.fileId(), id);
+        if (!accepted.isEmpty()) return accepted;
+        var snapshot = files.readSnapshot(project, canvas.path(), null, owner, canvas.fileId(), canvas.revision());
+        var nodes = CanvasMentions.validate(CanvasMedia.requireDocument(json.readTree(snapshot.text())));
+        var requests = new ArrayList<AgentRequest>();
+        try {
+            var links = GenerationPlan.dependencies(nodes, ids);
+            for (var node : ids) {
+                var target = nodes.get(node);
+                var data = target.path("data");
+                String type = CanvasMentions.outputOf(target);
+                if (data.has("generation")) throw new BusinessException(409,
+                        "「" + CanvasMedia.label(target) + "」已有任务，请先核对进度", null);
+                String key = "board." + id + "." + requests.size();
+                var body = payload(canvas, node, type, key, data);
+                if (body == null) throw new BusinessException(400,
+                        "请检查「" + CanvasMedia.label(target) + "」的模型与提示词", null);
+                MediaTaskService.validateTypeAndModel(type, body);
+                if (links.get(node).isEmpty()) {
+                    var preview = tasks.preview(owner, project, type, body);
+                    preview.requireReady();
+                    body.setAll(preview.fields());
+                } else {
+                    String version = tasks.modelRevision(owner, type, body);
+                    body.put("revision", version);
+                    body.put("planDigest", GenerationPlan.deferredDigest(files, owner, project, nodes,
+                            node, links.get(node), version));
+                }
+                requests.add(new AgentRequest(type, body, key, new CanvasTarget(canvas.path(), canvas.fileId(),
+                        Long.parseLong(canvas.revision()), node)));
+            }
+            var work = register(owner, canvas, requests, id);
+            execute(work, true, () -> requireActive(owner), revision -> {});
+        } catch (IllegalArgumentException invalid) {
+            throw new BusinessException(400, invalid.getMessage(), null);
+        } catch (BusinessException conflict) {
+            var concurrent = fixedStatus(access, canvas.fileId(), id);
+            if (!concurrent.isEmpty()) return concurrent;
+            throw conflict;
+        }
+        return fixedStatus(access, canvas.fileId(), id);
     }
 
     public void cancelRemaining(ProjectAccess access, String fileId, UUID planId) {
@@ -165,7 +218,8 @@ public class GenerationRequests {
         return attached;
     }
 
-    private List<Work> register(long owner,Canvas target,List<AgentRequest> batch,boolean agent) {
+    private List<Work> register(long owner,Canvas target,List<AgentRequest> batch,UUID group) {
+        boolean agent = group != null;
         return tx.execute(ignored -> {
             var locked = files.lockGeneration(target,owner);
             var nodes = CanvasMentions.validate(locked.document());
@@ -199,7 +253,6 @@ public class GenerationRequests {
                 data.putObject("generation").put("owner",owner).put("key",key(request.key()));
             }
             var revision = files.saveGeneration(locked,owner);
-            var group = agent ? UUID.randomUUID() : null;
             var work = new ArrayList<Work>();
             for (var request : batch) {
                 var node = request.target().nodeId();
@@ -307,14 +360,17 @@ public class GenerationRequests {
     ObjectNode draft(Row row, LockedCanvas locked) {
         var target = locked.identity();
         var node = CanvasMentions.validate(locked.document()).get(row.node());
-        var data = node.get("data");
-        ObjectNode body = json.createObjectNode().put("projectId",row.project()).put("mediaType",row.type())
-                .put("idempotencyKey",row.key());
+        return payload(target, row.node(), row.type(), row.key(), node.get("data"));
+    }
+
+    private ObjectNode payload(Canvas target, String node, String type, String key, JsonNode data) {
+        ObjectNode body = json.createObjectNode().put("projectId", target.projectId()).put("mediaType", type)
+                .put("idempotencyKey", key);
         body.set("providerId",data.path("providerId"));
         body.set("modelId",data.path("modelId"));
         if (data.path("parameters").isObject()) body.setAll((ObjectNode)data.get("parameters"));
-        body.putObject("canvasInput").put("path",target.path()).put("fileId",row.file())
-                .put("revision",target.revision()).put("nodeId",row.node());
+        body.putObject("canvasInput").put("path",target.path()).put("fileId",target.fileId())
+                .put("revision",target.revision()).put("nodeId",node);
         if (!data.has("providerId") || data.path("prompt").asText().isBlank()) return null;
         return body;
     }

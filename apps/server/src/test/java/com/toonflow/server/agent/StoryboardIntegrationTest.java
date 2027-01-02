@@ -12,7 +12,7 @@ import com.toonflow.server.agent.bridge.CanvasCallBridge;
 import com.toonflow.server.agent.bridge.UserQuestionBridge;
 import com.toonflow.server.agent.tools.AgentToolContext;
 import com.toonflow.server.agent.tools.ConversationPolicy;
-import com.toonflow.server.agent.tools.AgentToolkitAssembler;
+import com.toonflow.server.agent.tools.HistoricalTools;
 import com.toonflow.server.service.workspacefile.WorkspaceFileService;
 import com.toonflow.server.support.AbstractServerIntegrationTest;
 import com.toonflow.server.support.TestHttp;
@@ -170,7 +170,7 @@ class StoryboardIntegrationTest extends AbstractServerIntegrationTest {
                     .policy(ConversationPolicy.forMessage("execute", instruction,
                             new java.util.concurrent.CompletableFuture<>(), () -> {}))
                     .canvasSession(canvas).questionSession(session).build();
-            var tools = bean(AgentToolkitAssembler.class).assemble(context);
+            var tools = new HistoricalTools(this::bean).assemble(context);
             assertThat(tools.getToolNames()).contains(name);
             var use = ToolUseBlock.builder().id(UUID.randomUUID().toString()).name(name).input(args).build();
             var reply = tools.callTool(ToolCallParam.builder().toolUseBlock(use).input(args).build())

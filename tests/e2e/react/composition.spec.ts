@@ -1,71 +1,26 @@
-import { createServer } from "node:http";
 import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 import { placeFixtures } from "./placement";
 import { completed, edit, history, jobs, path, prepare, query, read, write, type Shot } from "./spliceFixture";
 
-test("助手仅凭本轮授权拼接，交付重开、撤权隔离与私人保存的独立成片", async ({page,browser})=>{
+test("手动拼接三段视频，下载、撤权隔离与私人保存的独立成片", async ({page,browser})=>{
   test.setTimeout(180_000);
-  let step = 0;
-  const replies:string[] = [];
-  const calls:string[] = [];
-  const args:Record<string,unknown> = {};
-  const provider = createServer(async (req,res)=>{
-    let body = "";
-    req.setEncoding("utf8");
-    for await (const bytes of req) body += bytes;
-    const last = JSON.parse(body).messages.at(-1);
-    if (last.role === "tool") replies.push(JSON.stringify(last.content).replaceAll("\\",""));
-    const name = ["getCompositionInputs","composeVideo"][step++];
-    const delta = name ? { tool_calls:[{index:0,id:"call_compose_"+step,type:"function",
-      function:{name,arguments:JSON.stringify(step===1 ? {} : args)}}]} : {content:"提交结束"};
-    res.writeHead(200,{"Content-Type":"text/event-stream"});
-    for (const choice of [{delta:{role:"assistant",...delta},finish_reason:null},
-      {delta:{},finish_reason:name?"tool_calls":"stop"}]) {
-      res.write("data: "+JSON.stringify({id:"chatcmpl-compose",object:"chat.completion.chunk",
-        created:Math.floor(Date.now()/1000),model:"studio",choices:[{index:0,...choice}]})+"\n\n");
-    }
-    res.end("data: [DONE]\n\n");
-  });
-  await new Promise<void>(resolve=>provider.listen(0,"127.0.0.1",resolve));
   const other = await browser.newPage();
   try {
-    const address = provider.address();
-    if (!address || typeof address === "string") throw new Error("测试模型启动失败");
     await configuredMember(page,"movie_128");
-    await expect(await page.request.put("/api/settings/save",{data:{settings:{providers:[{
-      id:"local",label:"测试模型",protocol:"openai-completions",apiUrl:"http://127.0.0.1:"+address.port+"/v1",
-      apiKey:"local-only",enabled:true,models:[{id:"studio",label:"测试助手"}],
-    }]}}})).toBeOK();
     const canvas = await prepare(page);
-    const {projectId,payload} = canvas;
-    const {canvasFileId,canvasRevision,clips,aspectRatio,keepOriginalAudio} = payload;
-    Object.assign(args,{canvasFileId,canvasRevision,clips,aspectRatio,keepOriginalAudio});
-    page.on("request",req=>{
-      const pathname = new URL(req.url()).pathname;
-      if (req.method()==="POST" && [jobs,"/api/ai/media/tasks"].includes(pathname)) calls.push(pathname);
-    });
-    const button = (name:string)=>page.getByRole("button",{name,exact:true});
-    await button("打开助手").click();
-    await page.getByRole("textbox",{name:"消息",exact:true}).fill("不要生成视频，请拼接视频，依次为绿、红、蓝，红段裁去开头两秒。");
-    await button("发送消息").click();
-    await expect(page.getByText("提交结束")).toBeVisible({timeout:30_000});
-    expect(replies[0]).toContain(canvasFileId);
-    for(const clip of clips) expect(replies[0]).toContain(clip.resultId);
-    const jobId = replies[1]?.match(/"jobId":"([a-f0-9-]+)"/)?.[1];
-    expect(jobId,replies.join("\n")).toBeTruthy();
-    const job = await completed(canvas,jobId!);
-    const delivery = button("在画布查看成片");
-    await delivery.click();
-    await expect(page.getByRole("region",{name:"拼接视频 视频提示词面板"})).toBeVisible();
-    await expect(page.getByRole("status").filter({hasText:"已保存"})).toBeVisible();
+    const {projectId} = canvas;
+    const before = JSON.parse((await read(canvas)).text);
+    const modal = await edit(page);
+    await modal.getByRole("button",{name:"播放预览"}).click();
+    await expect(modal.getByLabel("拼接预览")).toHaveJSProperty("paused",false);
+    const receipt = page.waitForResponse(r=>new URL(r.url()).pathname===jobs && r.request().method()==="POST");
+    await modal.getByRole("button",{name:"开始拼接"}).click();
+    const jobId = (await (await receipt).json()).data.id;
+    const job = await completed(canvas,jobId);
     await page.reload();
-    await button("打开助手").click();
-    await expect(delivery).toBeVisible();
-    await delivery.click();
-    await expect(page.getByRole("region",{name:"拼接视频 视频提示词面板"})).toBeVisible();
-    expect(calls).toEqual([]);
     const doc = JSON.parse((await read(canvas)).text);
+    expect(doc.nodes.slice(0,3)).toEqual(before.nodes);
     const exports = doc.nodes.filter((n:Shot)=>n.data.origin==="composed");
     expect(exports).toHaveLength(1);
     expect(exports[0].id).toBe(job.result.exportedNodeId);
@@ -76,7 +31,7 @@ test("助手仅凭本轮授权拼接，交付重开、撤权隔离与私人保�
     const data = (await (await other.request.get(jobs+"/"+jobId)).json()).data;
     expect(data.idempotencyKey ?? null).toBeNull();
     const asset = (await (await other.request.get(history+"/"+job.outputAssetId)).json()).data;
-    expect(asset).toMatchObject({assistant:true,origin:"composed",canLocateOnCanvas:true});
+    expect(asset).toMatchObject({assistant:false,origin:"composed",canLocateOnCanvas:true});
     const original = await other.request.get(raw);
     await expect(original).toBeOK();
     const saved = await other.request.post("/api/asset-library/saved",{data:{
@@ -103,8 +58,6 @@ test("助手仅凭本轮授权拼接，交付重开、撤权隔离与私人保�
     expect((await media.body()).equals(await original.body())).toBe(true);
     expect((await page.request.get("/api/workspaces/files/read",{params:{projectId:sequel,path}})).status()).toBe(403);
   } finally {
-    provider.closeAllConnections();
-    provider.close();
     await other.close();
   }
 });

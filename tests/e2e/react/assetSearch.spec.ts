@@ -3,7 +3,7 @@ import { expect, test } from "../browserTest";
 import { configuredMember } from "./account";
 import { placeFixtures, uploadFixture } from "./placement";
 
-test("主助手和子助手只看当前画布，手动放入的节点可被引用", async ({ page }) => {
+test("单助手只看当前画布，手动放入的节点可被引用", async ({ page }) => {
   test.setTimeout(90000);
   const results: string[] = [];
   const catalogs: string[][] = [];
@@ -15,13 +15,11 @@ test("主助手和子助手只看当前画布，手动放入的节点可被引�
     const body = JSON.parse(raw);
     const last = body.messages.at(-1);
     const content = JSON.stringify(last.content);
-    const sub = content.includes("委派查找");
     const invoke = last.role === "user";
     if (invoke) catalogs.push(body.tools.map((tool: { function: { name: string } }) => tool.function.name));
     if (last.tool_call_id?.startsWith("nodes_")) results.push(content);
-    const tool = { index: 0, id: (sub ? "delegate_" : "nodes_") + (++calls), type: "function", function: sub
-      ? { name: "subAgent", arguments: JSON.stringify({ tasks: [{ name: "核对画布", task: "查看当前节点", role: content.includes("列车") ? "scriptwriter" : "prompt_designer" }] }) }
-      : { name: "findCanvasNodes", arguments: "{}" } };
+    const tool = { index: 0, id: "nodes_" + (++calls), type: "function",
+      function: { name: "findCanvasNodes", arguments: "{}" } };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     for (const choice of [
       { delta: { role: "assistant", ...(invoke ? { tool_calls: [tool] } : { content: "完成选材" }) }, finish_reason: null },
@@ -81,14 +79,10 @@ test("主助手和子助手只看当前画布，手动放入的节点可被引�
       for (const item of [local, pending, extra]) expect(results[index]).not.toContain(item.id);
       await expect(button("停止执行")).toBeHidden();
     }
-    expect(catalogs).toHaveLength(6);
-    for (const index of [2, 5]) {
-      expect(catalogs[index]).not.toContain("addNode");
-      expect(catalogs[index]).not.toContain("generateImage");
-    }
+    expect(catalogs).toHaveLength(4);
     for (const names of catalogs) {
       expect(names).toContain("findCanvasNodes");
-      for (const name of ["searchLibraryAssets", "placeCanvasMedia", "listLibraryFolders", "copyLibraryAssetToProject",
+      for (const name of ["subAgent", "runPipeline", "generateImage", "searchLibraryAssets", "placeCanvasMedia", "listLibraryFolders", "copyLibraryAssetToProject",
         "organizeLibraryAsset", "deleteLibraryAsset", "downloadImage", "ffprobe", "ffmpeg"]) {
         expect(names).not.toContain(name);
       }

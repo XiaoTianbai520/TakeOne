@@ -18,6 +18,9 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.UUID;
+import com.fasterxml.jackson.databind.JsonNode;
 
 /** 一次编排对应一次条件保存。只在发起本轮对话时绑定的画布上工作。 */
 public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService files, ProjectAccessService projects,
@@ -69,7 +72,7 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
             if (!nodes.containsKey(id) || !List.of("imageNode", "videoNode", "audioNode")
                     .contains(nodes.get(id).path("type").asText())) throw new IllegalArgumentException("请选择本画布媒体节点");
             var reasons = CanvasConnections.waiting(doc, nodes, id, selected);
-            if (reasons.isEmpty()) ready.add(board.prepare(id, context.projectId(), mapper));
+            if (reasons.isEmpty()) ready.add(prepare(board, nodes.get(id), id, context.projectId(), mapper));
             else missing.add(Map.of("nodeId", id, "status", "等待输入", "reasons", reasons));
         }
         if (!missing.isEmpty()) return missing;
@@ -80,4 +83,25 @@ public record StoryboardToolkit(AgentToolContext context, WorkspaceFileService f
         if (context.readOnly()) throw new IllegalStateException("请在当前可编辑的画布中操作分镜");
         return CanvasSnapshot.read(context, files, projects, mapper, nodeIds);
     }
+
+    private static Shot prepare(Storyboard board, com.fasterxml.jackson.databind.JsonNode node, String id, long project, ObjectMapper mapper) {
+        var data = node.get("data");
+        String type = CanvasMentions.outputOf(node);
+        var model = board.model(type, data);
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("projectId", project);
+        payload.put("mediaType", type);
+        for (String key : List.of("providerId", "modelId", "prompt", "mentions")) {
+            payload.put(key, mapper.convertValue(data.get(key), Object.class));
+        }
+        data.get("parameters").properties().forEach(item ->
+                payload.put(item.getKey(), mapper.convertValue(item.getValue(), Object.class)));
+        return new Shot(id, UUID.randomUUID().toString(), type, label(model), Map.copyOf(payload));
+    }
+
+    private static String label(JsonNode model) {
+        return "personal".equals(model.path("workflowScope").asText()) ? model.get("modelId").textValue()
+                : model.path("label").asText(model.get("modelId").textValue());
+    }
+
 }

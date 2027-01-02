@@ -1,8 +1,7 @@
 import { Button, Label, Switch } from "@heroui/react";
-import { Bot, Brain, Pencil, Plus, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
+import { Bot, Pencil, Plus, SlidersHorizontal, Trash2, UserRound } from "lucide-react";
 import { useState } from "react";
 import { errorText } from "../session";
-import { Memory } from "./memory";
 import { Profile, Preferences } from "./profile";
 import { ProviderForm } from "./providerForm";
 import { providers, saveProvider, type Provider } from "./providers";
@@ -75,8 +74,4 @@ export const personalSections: SettingsSection[] = [
   { id: "preferences", label: "界面偏好", icon: SlidersHorizontal, component: Preferences },
   { id: "profile", label: "个人账号", icon: UserRound, component: Profile },
   { id: "textModels", label: "文本模型", icon: Bot, component: TextModels },
-];
-
-export const assistantSections: SettingsSection[] = [
-  { id: "memory", label: "个人记忆", icon: Brain, component: Memory },
 ];

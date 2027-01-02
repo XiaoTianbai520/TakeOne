@@ -1,8 +1,6 @@
 // 前端 Agent 契约：与 Java Agent 运行时 的 NDJSON 事件帧严格一一对应。
 // 这里只放浏览器可直接使用的纯类型，禁止引入 Bun / Node 运行时依赖，供会话、流式回复、@ 引用与工具卡片共用。
 
-export type AgentApprovalDecision = "approve" | "reject" | "cancel" | "skip";
-
 export type AgentQuestionField = {
   field: string;
   title: string;
@@ -12,23 +10,8 @@ export type AgentQuestionField = {
   placeholder?: string;
 };
 
-export type AgentGeneration = {
-  name?: string;
-  dependsOn?: string[];
-  frames?: { sourceId: string; name: string; sha256: string; jpeg: string }[];
-  references?: string[];
-  nodeId: string;
-  mediaType: "image" | "video" | "audio";
-  modelLabel: string;
-  providerId: string;
-  modelId: string;
-  count: number;
-  prompt: string;
-  parameters: Record<string, unknown>;
-};
-
 export type AgentQuestionRequest = {
-  generation?: AgentGeneration[];
+  generation?: unknown[];
   title: string;
   question: string;
   options?: string[];

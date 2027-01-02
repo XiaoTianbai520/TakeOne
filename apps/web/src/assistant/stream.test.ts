@@ -36,39 +36,19 @@ test("session 帧不修改已有消息", () => {
   expect(next.messages).toEqual([]);
 });
 
-test("question 帧将生成确认卡绑定到对应工具，done 帧结束未完成工具", () => {
+test("question 帧将普通追问绑定到工具，done 帧结束未完成工具", () => {
   const base: AgentConversation = { file: "a.jsonl", name: "测试对话", messages: [] };
   const withTool = receive(base, {
-    type: "tool",
-    blockId: "tool-1",
-    tool: { id: "tool-1", name: "generateMediaBatch", status: "running" },
+    type: "tool", blockId: "tool-1", tool: { id: "tool-1", name: "askUser", status: "running" },
   });
   const withQuestion = receive(withTool, {
-    type: "question",
-    callId: "call-1",
-    toolCallId: "tool-1",
-    title: "生成确认",
-    question: "请核对本次生成内容。",
-    options: ["确认使用关键帧并生成", "拒绝"],
-    generation: [{
-      nodeId: "shot-1",
-      mediaType: "image",
-      providerId: "studio",
-      modelId: "img",
-      modelLabel: "镜头图",
-      prompt: "  雨夜\n远景",
-      parameters: { ratio: "16:9" },
-      count: 1,
-      references: ["海面 · 视频关键帧"],
-      frames: [{ sourceId: "sea", name: "海面", sha256: "abc", jpeg: "Zm9v" }],
-    }],
+    type: "question", callId: "call-1", toolCallId: "tool-1", title: "景别", question: "请选择景别", options: ["近景", "远景"],
   });
   const part = withQuestion.messages[0]?.parts?.[0];
   expect(part?.type).toBe("tool");
   if (part?.type === "tool") {
     expect(part.tool.question?.callId).toBe("call-1");
-    expect(part.tool.question?.generation?.[0]?.prompt).toBe("  雨夜\n远景");
-    expect(part.tool.question?.generation?.[0]?.frames).toHaveLength(1);
+    expect(part.tool.question?.options).toEqual(["近景", "远景"]);
   }
   const finished = receive(withQuestion, { type: "done" });
   expect(finished.running).toBe(false);
