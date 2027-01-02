@@ -107,16 +107,18 @@ class AgentAssetToolAuthorizationTest {
     void workflowGuidesTeachTheCurrentCanvasAndConversationContract() throws Exception {
         Path root = findRepoRoot().resolve("packages/skills");
         for (String name : List.of("canvas/SKILL.md", "workflow/SKILL.md", "workflow/references/canvasExecution.md",
-                "workflow/references/ffmpegAssembly.md", "workflow/references/stateAndDelivery.md")) {
+                "workflow/references/ffmpegAssembly.md", "workflow/references/stateAndDelivery.md",
+                "workflow/references/localComfyWorkflow.md", "canvas/references/videoProduction.md")) {
             String guidance = Files.readString(root.resolve(name));
             assertThat(guidance).as(name).doesNotContain("productionState.md", "production-state.md",
-                    "文档工作台", "项目文件", "状态文件", "剩余次数", "追加次数", "自主任务",
+                    "文档工作台", "项目文件", "状态文件", "剩余次数", "追加次数", "自主任务", "自主模式", "需审批", "审批模式",
                     "`read({path})`", "`write`", "`clipsJson`", "`audioJson`");
         }
         assertThat(Files.readString(root.resolve("workflow/references/assets.md")))
                 .contains("手动添加到当前画布").doesNotContain("可访问的素材库", "引用素材库里的图片");
         assertThat(Files.readString(root.resolve("workflow/SKILL.md"))).contains(
-                "需审批", "自主模式", "arrangeStoryboard", "generateStoryboard", "readCanvasText", "writeCanvasText");
+                "一轮内主助手和子助手共用一份生成计划", "一次确认", "受理后停止对话不撤回计划", "取消剩余任务",
+                "arrangeStoryboard", "generateStoryboard", "readCanvasText", "writeCanvasText");
         assertThat(Files.readString(root.resolve("workflow/references/ffmpegAssembly.md"))).contains(
                 "getCompositionInputs", "canvasFileId", "canvasRevision", "composeVideo",
                 "getComposition", "idempotencyKey", "clips", "keepOriginalAudio", "aspectRatio")
